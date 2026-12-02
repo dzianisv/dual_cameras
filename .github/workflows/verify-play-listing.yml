@@ -1,0 +1,42 @@
+name: Verify Play listing
+
+# Read-only verification of the live StoryCam Play listing (en-US +
+# ru-RU) via the Android Publisher API with the repo service account
+# (PLAY_STORE_SERVICE_ACCOUNT_JSON). Manual dispatch only.
+# Exists because the cloud-browser Console session signs out
+# unpredictably and the saved password is stale by owner decision
+# (never reset, never ask) — the API route needs no UI session.
+# The script opens an edit, reads the listings, phone screenshots
+# and production track, then discards the edit — nothing is
+# committed and the live listing is never changed. The job fails
+# (exit 4) when the live screenshot sha1 order differs from the
+# Sierra set in cards_dir.
+on:
+  workflow_dispatch:
+    inputs:
+      cards_dir:
+        description: "Directory with 01-05 EN/RU card PNGs"
+        required: false
+        default: "docs/play-assets/screenshots/2026-12-02"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Install Google API client
+        run: python3 -m pip install --quiet google-api-python-client google-auth
+
+      - name: Verify live Play listing (read-only)
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 tools/verify_play_listing.py \
+            --package app.storycam \
+            --dir "${{ inputs.cards_dir }}"
