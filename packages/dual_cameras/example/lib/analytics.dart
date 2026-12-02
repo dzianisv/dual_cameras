@@ -104,6 +104,12 @@ class Analytics {
   static Future<void> _defaultInitializer(String apiKey) async {
     final config = PostHogConfig(apiKey)
       ..host = _host
+      // Verification builds only (issue #126): POSTHOG_DEBUG=true turns
+      // on the SDK's native debug logging so CI can prove events are
+      // captured and flushed from logcat. Default false — production
+      // builds never define it and behave exactly as before.
+      ..debug = const bool.fromEnvironment('POSTHOG_DEBUG',
+          defaultValue: false)
       ..captureApplicationLifecycleEvents = false
       ..sessionReplay = false
       // The only way to opt out of the SDK's experimental Windows/Linux
