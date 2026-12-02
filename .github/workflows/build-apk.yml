@@ -168,7 +168,7 @@ jobs:
           echo "AAB OK: app.storycam + arm64-v8a, $(du -h "$AAB" | cut -f1)"
 
       # APK asset name is storycam-<version>-arm64.apk (versionName from
-      # pubspec.yaml). The static paths below name 0.5.19 literally — on a
+      # pubspec.yaml). The static paths below name 0.5.20 literally — on a
       # version bump, update them here, in the release files list, and in
       # website/latest.html, exactly as the release checklist already does.
       - name: Prepare APK artifact
@@ -186,9 +186,9 @@ jobs:
       - name: Upload StoryCam APK
         uses: actions/upload-artifact@v4
         with:
-          name: storycam-0.5.19-arm64-${{ github.sha }}
+          name: storycam-0.5.20-arm64-${{ github.sha }}
           path: |
-            packages/dual_cameras/example/storycam-0.5.19-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.20-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/storycam-play-release.aab
             packages/dual_cameras/example/SHA256SUMS.aab
@@ -207,66 +207,32 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            packages/dual_cameras/example/storycam-0.5.19-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.20-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/build-info.txt
           body: |
-            ## What's new in 0.5.19
+            StoryCam 0.5.20 records your front and back cameras together, and crash reports now reach the team again.
 
-            - Bitmap downsampling: the map circle now decodes its snapshot at display size, so it loads faster and uses less memory (#114).
+            ## What's new in 0.5.20
+
+            - Crash reporting repointed to the team's readable Sentry project (#128), so real crashes are visible and can be fixed.
+            - No camera, caption, or UI changes in this release.
+            - Same recording, filters, and on-device Russian/English captions as 0.5.19.
 
             ## StoryCam ${{ github.ref_name }}
 
-            Android ARM64 build with the StoryCam capture interface and
-            multilingual on-device captions. Records the front and back cameras
-            together in one portrait video, with live exposure and filter controls.
-
-            ### Captions in this build
-            - Multilingual Whisper base model with automatic language detection —
-              Russian and English verified on host with real speech; the detected
-              language is shown when captions finish.
-            - Caption language setting (Auto / Русский / English) in the Captions
-              sheet, saved between sessions. Auto is the default. Single words are
-              the hardest case for automatic detection, so force a language for
-              short clips instead of guessing.
-            - Model download and caption processing both show as system notifications with a progress bar and a Stop button that really cancels the work: stopping a download aborts it, stopping captioning abandons the job and keeps the original video. No processing status shows inside the app.
-            - Recording can't get stuck the same way: camera commands time out after 20 s with an error instead of a dead button, and a tap on the shutter while the camera is busy queues up and fires once it frees.
-            - Captions run in the foreground on Android. Silero VAD gates captions
-              to detected speech: silence and noise produce no captions, and the
-              karaoke highlight stops during pauses.
-            - Word timings are validated against the audio duration before burn-in.
-            - Model files are verified by size and SHA-256 after download and on every
-              cache hit; a mismatch is discarded and re-downloaded, never trusted.
-            - Caption-model download progress, retry and recovery from incomplete caches (shown in the notification, not in the app).
-            - The original video is kept, and the next recording does not wait for
-              caption processing.
+            StoryCam records dual front+back portrait video in one take, with live filters and exposure controls. It adds multilingual on-device captions, with an Auto/Russian/English language setting.
 
             ### Install
-            1. Download `storycam-0.5.19-arm64.apk` below.
+            1. Download `storycam-0.5.20-arm64.apk` below.
             2. Sideload it (allow "install unknown apps" when prompted).
-            3. Open StoryCam, grant Camera and Microphone, then use the shutter
-               to open the camera and start or stop recording.
+            3. Open StoryCam and grant Camera and Microphone.
 
             ### Requirements
-            - An ARM64 Android phone with concurrent front and back camera support.
-            - The caption models download about 160 MB on first use (multilingual
-              Whisper base int8 + Silero VAD). Camera capture remains available while
-              they download.
+            ARM64 Android phone with concurrent front+back camera support; caption models (~160 MB) download on first use.
 
             ### Verification and limitations
-            CI runs analysis, UI/caption/controller tests, a host inference check that
-            decodes real Russian speech with the exact model files (words, detected
-            language, timestamps, silence/noise rejection), and verifies the APK's
-            package, version, permissions and signature before publication.
-            **This build has not been tested on a physical phone.** Real capture,
-            gallery saving, audio sync, GPU performance and native caption inference
-            still need device testing. Launcher artwork is unchanged. A stop tapped during the transcribe step itself takes effect after that step finishes, before burn-in — the decode can't be interrupted mid-word — but no captioned video is ever saved after a stop.
-
-            This APK is signed with the production upload key (CN=StoryCam).
-            It cannot update a build signed with a different key in place — if you
-            have an older debug-signed build installed, uninstall it first (back up
-            anything needed; uninstalling removes app-local data). The matching
-            production-signed AAB is the Play upload candidate.
+            CI runs the test suite and a host Russian-speech inference check on every build, and the emulator smoke gate (record, stop, video file in the gallery, long-recording leg) runs on the release head before the Play rollout. NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.19 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
 
       # Always delete the decoded release keystore, even if the build failed.
       - name: Remove release keystore (if installed)
