@@ -10,9 +10,10 @@
 #
 # What a green run proves: app_open (with app_version), record_started
 # and core_action_done are captured by the production-keyed SDK during
-# a real core loop (open -> record -> stop -> save), and the SDK
-# flushes its queue (backgrounding triggers the pause flush; flush
-# lines are quoted when present). What it does NOT prove: dashboard
+# a real core loop (open -> record -> stop -> save). Backgrounding
+# triggers the SDK's pause-flush; flush/batch lines are quoted in the
+# evidence when the SDK logs them (soft check — the hard gate is the
+# three captures). What it does NOT prove: dashboard
 # receipt/display in project 744409 — that leg retries when a Google
 # session is live again. Events from this run land in the production
 # project as one CI emulator user, which is also what leg 2 will read.
@@ -102,7 +103,7 @@ jobs:
             adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
             adb shell am start -n app.storycam/.MainActivity
             sleep 20
-            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g'; adb logcat -d -b crash | tail -40 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g' || true; exit 1)
             adb exec-out screencap -p > posthog-launch.png
             python3 tools/emulator_tap.py 'Wait' || true
             sleep 5
@@ -110,7 +111,7 @@ jobs:
             sleep 2
             python3 tools/emulator_tap.py 'Open camera' || true
             sleep 20
-            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g'; adb logcat -d -b crash | tail -40 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g' || true; exit 1)
             adb exec-out screencap -p > posthog-camera.png
             python3 tools/emulator_tap.py 'Start recording'
             sleep 6
@@ -119,7 +120,7 @@ jobs:
             python3 tools/emulator_tap.py 'Stop recording'
             sleep 10
             adb exec-out screencap -p > posthog-after-stop.png
-            python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label posthog6s || (echo 'MEDIASTORE CHECK FAILED: no saved video — core_action_done precondition unmet (issue #87 shape)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
+            python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label posthog6s || (echo 'MEDIASTORE CHECK FAILED: no saved video — core_action_done precondition unmet (issue #87 shape)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g'; exit 1)
             echo 'mediastore: recording saved (core_action_done precondition met)'
             python3 tools/emulator_tap.py 'Share' || echo 'share: no Share control tapped (soft — share_done is not a required event for this leg)'
             sleep 5
@@ -130,15 +131,16 @@ jobs:
             sleep 12
             adb shell am start -n app.storycam/.MainActivity
             sleep 12
-            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g'; exit 1)
             adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
             sleep 10
-            adb logcat -d > logcat-full.txt
+            adb logcat -d | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g' > logcat-full.txt
             adb logcat -d | grep -i -E "posthog|app_open|record_started|core_action|share_done|model_ready|model_download_failed" | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g' > posthog-evidence.txt || true
             echo '--- POSTHOG EVIDENCE (redacted) ---'
             cat posthog-evidence.txt
             echo '--- END POSTHOG EVIDENCE ---'
-            grep -q 'app_open' posthog-evidence.txt && grep -q 'record_started' posthog-evidence.txt && grep -q 'core_action_done' posthog-evidence.txt || (echo 'POSTHOG PROOF FAILED (#126): app_open/record_started/core_action_done not all present in SDK logcat evidence — see posthog-evidence.txt + logcat-full.txt artifacts'; adb logcat -d | grep -i -E "storycam|flutter" | tail -40 || true; exit 1)
+            grep -iE 'flush|batch' posthog-evidence.txt || echo 'flush/batch: no SDK flush lines in evidence (soft check — the three captures above are the hard gate; dashboard receipt is leg 2)'
+            grep -q 'app_open' posthog-evidence.txt && grep -q 'record_started' posthog-evidence.txt && grep -q 'core_action_done' posthog-evidence.txt || (echo 'POSTHOG PROOF FAILED (#126): app_open/record_started/core_action_done not all present in SDK logcat evidence — see posthog-evidence.txt + logcat-full.txt artifacts'; adb logcat -d | grep -i -E "storycam|flutter" | tail -40 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g' || true; exit 1)
             echo 'POSTHOG PROOF OK (#126): app_open + record_started + core_action_done captured by the production-keyed SDK during the core loop'
 
       - name: Upload PostHog evidence
