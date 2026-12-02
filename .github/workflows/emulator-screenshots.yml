@@ -543,6 +543,63 @@ jobs:
             sleep 3
             adb exec-out screencap -p > 10-map-wide-bali.png
             # #82 END
+            # SLOT-3 CAPTURE (issue #129): Play card slot 3 shows the
+            # Camera settings sheet with the Rear camera 1080p/4K
+            # Video quality chips half-clipped under the sheet title —
+            # the 2026-11-21 source capture (02-captions-sheet.png)
+            # was taken with the sheet scrolled too far. No existing
+            # frame fixes it: Sierra run 46810248909's
+            # 23-section-captions is the main camera screen (no sheet
+            # open), and its 25-sheet-scrolled shows both chips fully
+            # visible but cuts the Caption language chips
+            # (Auto/Русский/English) at the bottom edge. This block
+            # captures the sheet at scroll-top and then at 7
+            # calibrated 100 px scroll steps, so the lead can pick
+            # the frame where the 1080p/4K chips sit fully below the
+            # title AND the Captions section with its language chips
+            # is in frame (~500 px from sheet top). Route:
+            # Sierra/Yosemite geo fix (same location as Play card
+            # slots 1/2/4, so the map circle behind the sheet matches
+            # the rebuilt bundle; `adb emu geo fix` takes longitude
+            # first), then the proven Map menu tap — the same hard
+            # tap as shot 08 above, which opens the sheet at
+            # scroll-top. Each scroll step is a 100 px upward swipe
+            # (320x640 emulator: x160 centre, y550 -> y450, 400 ms)
+            # followed by a settle sleep and a capture. SHELL RULE:
+            # every line below is self-contained (no variables across
+            # lines), so the 7 steps are written out, not looped. The
+            # frames land in the emulator-play-screenshots artifact
+            # via the existing *.png glob — no upload-step change
+            # needed. Back closes the sheet so the 30 s recording
+            # block below starts from the camera screen, as before.
+            adb emu geo fix -119.5932 37.7459
+            sleep 5
+            python3 tools/emulator_tap.py 'Map'
+            sleep 3
+            adb exec-out screencap -p > 31-slot3-s0.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s1.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s2.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s3.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s4.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s5.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s6.png
+            adb shell input swipe 160 550 160 450 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s7.png
+            adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
+            sleep 2
             # 30 S RECORDING, MAP ON + CAPTIONS ON (issues #79 + #87):
             # the stop path that can throw in _mapStopCapture BEFORE
             # Gal.putVideo saves the file (issue #87 H2). Map is on by
