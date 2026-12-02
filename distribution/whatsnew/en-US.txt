@@ -1,1 +1,1 @@
-Map snapshots use less memory: the map circle now decodes its snapshot at display size instead of full resolution.
+Crash reports now reach the team again: reporting moved to a project we can read, so real crashes get fixed faster. No camera or caption changes.

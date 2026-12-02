@@ -1,6 +1,6 @@
 # StoryCam — Google Play listing text
 
-Draft for the Play Console listing. Every claim matches the v0.5.19
+Draft for the Play Console listing. Every claim matches the v0.5.20
 build — nothing invented. Short descriptions refreshed 2026-12-02
 (monthly ASO refresh): the no-ads / no-watermark differentiator moved
 into the short description after the Dec 2 competitor check
