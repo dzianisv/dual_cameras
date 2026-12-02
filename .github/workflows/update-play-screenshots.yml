@@ -1,0 +1,40 @@
+name: Update Play screenshots
+
+# Replaces the StoryCam Play listing phone screenshots (en-US + ru-RU)
+# via the Android Publisher API with the repo service account
+# (PLAY_STORE_SERVICE_ACCOUNT_JSON). Manual dispatch only.
+# Exists because the cloud-browser Console session signs out
+# unpredictably and the saved password is stale by owner decision
+# (never reset, never ask) — the API route needs no UI session.
+# The commit sends the change for review; if a review is already in
+# progress Play may reject it — the run log carries the exact error
+# and the edit stays open for a retry after that review completes.
+on:
+  workflow_dispatch:
+    inputs:
+      cards_dir:
+        description: "Directory with 01-05 EN/RU card PNGs"
+        required: false
+        default: "docs/play-assets/screenshots/2026-12-02"
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Install Google API client
+        run: python3 -m pip install --quiet google-api-python-client google-auth
+
+      - name: Replace Play listing screenshots
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 tools/update_play_screenshots.py \
+            --package app.storycam \
+            --dir "${{ inputs.cards_dir }}"
