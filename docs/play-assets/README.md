@@ -21,15 +21,19 @@ Every file here is a source or a reviewed copy — nothing is a mockup.
 ## Screenshots
 
 Play needs 2–8 phone screenshots, from real tested flows, never
-mockups. Status 2026-11-21: **first card bundle built — DRAFT, not for
-the live listing yet.** 10 cards, 1080×1920, EN + RU, in
-`screenshots/2026-11-21/` (see its `README.md` + `CRITIC.md`):
-slots 1–5 are dual recording / live map / captions / filters / share,
-benefit headlines, hook-first per `docs/play-listing.md`. Critic verdict
-FAIL for go-live: slots 1, 2, 4 show the emulator's synthetic
-test-pattern preview, not real footage — they need a real-phone re-shoot
-before upload. Slots 3 (captions sheet) and 5 (share sheet) pass and
-could ship now. Nothing was uploaded to Play Console.
+mockups. Status 2026-12-02: **rebuilt bundle in
+`screenshots/2026-12-02/`** (see its `README.md` + `CRITIC.md`):
+10 cards, 1080×1920, EN + RU; slots 1–5 are dual recording / live
+map / captions / filters / share, benefit headlines, hook-first per
+`docs/play-listing.md`. Slots 1, 2 and 4 were rebuilt with the app's
+own real demo output frame + UI redrawn to genuine 0.5.17 geometry
+(map circle cropped from a Sierra-geo capture), replacing the
+2026-11-21 cards whose preview showed the emulator's synthetic
+test-pattern feed (critic FAIL 2026-11-21; those cards shipped to the
+live listing on 2026-11-26 under #119). Slots 3 and 5 are unchanged.
+The 2026-12-02 bundle replaces slots 1, 2 and 4 in Play Console —
+see #124 for the submission state. The 2026-11-21 bundle stays in
+`screenshots/2026-11-21/` for the record.
 
 Older notes (kept for the record):
 
