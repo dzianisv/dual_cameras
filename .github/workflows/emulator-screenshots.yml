@@ -553,8 +553,8 @@ jobs:
             # open), and its 25-sheet-scrolled shows both chips fully
             # visible but cuts the Caption language chips
             # (Auto/Русский/English) at the bottom edge. This block
-            # captures the sheet at scroll-top and then at 7
-            # calibrated 100 px scroll steps, so the lead can pick
+            # captures the sheet at scroll-top and then at 12
+            # calibrated 50 px scroll steps, so the lead can pick
             # the frame where the 1080p/4K chips sit fully below the
             # title AND the Captions section with its language chips
             # is in frame (~500 px from sheet top). Route:
@@ -563,41 +563,69 @@ jobs:
             # the rebuilt bundle; `adb emu geo fix` takes longitude
             # first), then the proven Map menu tap — the same hard
             # tap as shot 08 above, which opens the sheet at
-            # scroll-top. Each scroll step is a 100 px upward swipe
-            # (320x640 emulator: x160 centre, y550 -> y450, 400 ms)
+            # scroll-top. Each scroll step is a 50 px upward swipe
+            # (320x640 emulator: x160 centre, y550 -> y500, 400 ms)
             # followed by a settle sleep and a capture. SHELL RULE:
             # every line below is self-contained (no variables across
-            # lines), so the 7 steps are written out, not looped. The
-            # frames land in the emulator-play-screenshots artifact
-            # via the existing *.png glob — no upload-step change
-            # needed. Back closes the sheet so the 30 s recording
-            # block below starts from the camera screen, as before.
+            # lines), so the 12 steps are written out, not looped.
+            # The frames land in the emulator-play-screenshots
+            # artifact via the existing *.png glob — no upload-step
+            # change needed. Back closes the sheet so the 30 s
+            # recording block below starts from the camera screen,
+            # as before.
+            # Calibration history: run 46816194090 (100 px steps)
+            # settled SUCCESS; read at full size, s5 (~400 px) meets
+            # both chip conditions but leaves an orphan "mirror"
+            # line + toggle sliver clipped under the title, and s6
+            # (~500 px) meets both chip conditions with a clean top
+            # but cuts the "Circular selfie" heading glyphs at the
+            # bottom edge; s7 scrolls the quality chips off. The
+            # clean frame sits between s5 and s6 (~450 px), so this
+            # revision halves the step to 50 px (12 steps, 600 px
+            # total) to bracket it, and lengthens the post-tap
+            # settle to 5 s (run 46816194090's s0 caught the camera
+            # screen before the sheet opened).
             adb emu geo fix -119.5932 37.7459
             sleep 5
             python3 tools/emulator_tap.py 'Map'
-            sleep 3
+            sleep 5
             adb exec-out screencap -p > 31-slot3-s0.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s1.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s2.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s3.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s4.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s5.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s6.png
-            adb shell input swipe 160 550 160 450 400
+            adb shell input swipe 160 550 160 500 400
             sleep 2
             adb exec-out screencap -p > 31-slot3-s7.png
+            adb shell input swipe 160 550 160 500 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s8.png
+            adb shell input swipe 160 550 160 500 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s9.png
+            adb shell input swipe 160 550 160 500 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s10.png
+            adb shell input swipe 160 550 160 500 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s11.png
+            adb shell input swipe 160 550 160 500 400
+            sleep 2
+            adb exec-out screencap -p > 31-slot3-s12.png
             adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
             sleep 2
             # 30 S RECORDING, MAP ON + CAPTIONS ON (issues #79 + #87):
