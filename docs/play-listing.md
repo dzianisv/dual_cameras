@@ -1,7 +1,11 @@
 # StoryCam — Google Play listing text
 
 Draft for the Play Console listing. Every claim matches the v0.5.19
-build — nothing invented. Limits: title ≤ 30 characters, short
+build — nothing invented. Short descriptions refreshed 2026-12-02
+(monthly ASO refresh): the no-ads / no-watermark differentiator moved
+into the short description after the Dec 2 competitor check
+(growth/competitors.md) showed rival dual-camera apps carrying ads,
+subscriptions, or free-tier time caps. Limits: title ≤ 30 characters, short
 description ≤ 80 characters, full description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
 separately — Play has no keyword field.
@@ -10,8 +14,8 @@ separately — Play has no keyword field.
 
 **Title (28 chars):** StoryCam — Dual Camera Video
 
-**Short description (53 chars):**
-Film front & back at once — with on-device captions.
+**Short description (69 chars):**
+Film front & back at once — captions on-device, no ads, no watermark.
 
 **Full description:**
 
@@ -57,8 +61,8 @@ Free, no account, no ads. Your videos stay on your phone.
 
 **Название (25 символов):** StoryCam — двойная камера
 
-**Краткое описание (71 символ):**
-Снимайте передней и задней камерами сразу — с субтитрами на устройстве.
+**Краткое описание (65 символов):**
+Снимайте фронт и тыл сразу — субтитры на устройстве, без рекламы.
 
 **Полное описание:**
 
