@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Verify StoryCam's live Play listing via the Android Publisher API
+(service account), read-only, no Console UI session needed.
+
+Why this exists: the cloud-browser Play Console session signs out
+unpredictably (2026-12-02 11:59 +07 it was out again), and the saved
+password is stale by owner decision — never reset, never ask. The
+service account already publishes releases for this app; listing
+reads are the same API surface (edits.listings / edits.images /
+edits.tracks), so the live listing can be verified from GitHub
+Actions without a browser.
+
+Flow: compute the sha1 of the Sierra cards in --dir ->
+edits.insert -> edits.listings.list (title + short/full
+description lengths per language) -> edits.images.list
+phoneScreenshots for en-US, ru-RU (count, ids, sha1s, urls; sha1
+order compared to the Sierra set) -> edits.tracks.get production
+(release name, versionCodes, status, userFraction) ->
+edits.delete in a finally block. The edit is always discarded —
+edits.commit is never called and the live listing is never
+changed. After the discard, reviews.list (maxResults=10) prints
+the review count and review ids/authors; an HttpError there is
+printed, not fatal.
+
+Usage (service-account JSON via env, never via argv):
+  PLAY_STORE_SERVICE_ACCOUNT_JSON='...' python3 tools/verify_play_listing.py \
+    --package app.storycam \
+    --dir docs/play-assets/screenshots/2026-12-02
+
+Exit 0 when both languages' live phone screenshots match the
+Sierra sha1 order; exit 4 on mismatch; exit 2 when the service
+account env or a card file is missing; exit 3 on an API error.
+Prints listing text, image ids, sha1s and urls (never any
+credential material).
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+
+SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
+LANGUAGES = [("en-US", "en"), ("ru-RU", "ru")]
+
+
+def load_service_account():
+    raw = os.environ.get("PLAY_STORE_SERVICE_ACCOUNT_JSON", "") or os.environ.get(
+        "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON", "")
+    if not raw.strip():
+        print("PLAY_STORE_SERVICE_ACCOUNT_JSON (or "
+              "GOOGLE_PLAY_SERVICE_ACCOUNT_JSON) is not set", file=sys.stderr)
+        sys.exit(2)
+    # The stored secret may carry a prefix before the JSON object;
+    # extract the first complete JSON object rather than requiring
+    # the whole value to parse.
+    start = raw.find("{")
+    if start < 0:
+        print("service account env contains no JSON object", file=sys.stderr)
+        sys.exit(2)
+    try:
+        info, _ = json.JSONDecoder().raw_decode(raw[start:])
+        assert info.get("type") == "service_account" and "private_key" in info
+    except (json.JSONDecodeError, AssertionError, AttributeError):
+        print("service account env is not a service-account JSON", file=sys.stderr)
+        sys.exit(2)
+    from google.oauth2 import service_account
+
+    return service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+
+
+def build_service(creds):
+    from googleapiclient.discovery import build
+
+    # build() takes http XOR credentials. GitHub runners reach
+    # Google directly, so the plain credentials path is the
+    # default. When a proxy is configured (HTTPS_PROXY /
+    # https_proxy, e.g. a proxied dev VM), httplib2 ignores proxy
+    # env vars, so wire the proxy explicitly or every TLS
+    # handshake resets.
+    proxy_url = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy", "")
+    if proxy_url:
+        import urllib.parse
+
+        import httplib2
+        from google_auth_httplib2 import AuthorizedHttp
+
+        parsed = urllib.parse.urlparse(proxy_url)
+        if parsed.hostname:
+            proxy_info = httplib2.ProxyInfo(
+                httplib2.socks.PROXY_TYPE_HTTP, parsed.hostname, parsed.port,
+                proxy_user=parsed.username, proxy_pass=parsed.password)
+            # The egress proxy MITMs TLS with a CA installed in
+            # the system store; httplib2's bundled certifi store
+            # rejects it, the system bundle works.
+            http = AuthorizedHttp(creds, http=httplib2.Http(
+                proxy_info=proxy_info,
+                ca_certs="/etc/ssl/certs/ca-certificates.crt"))
+            return build("androidpublisher", "v3", http=http,
+                         cache_discovery=False)
+    return build("androidpublisher", "v3", credentials=creds,
+                 cache_discovery=False)
+
+
+def sha1_of(path):
+    h = hashlib.sha1()
+    h.update(Path(path).read_bytes())
+    return h.hexdigest()
+
+
+def list_images(service, package, edit_id, language):
+    resp = (
+        service.edits()
+        .images()
+        .list(packageName=package, editId=edit_id, language=language,
+              imageType="phoneScreenshots")
+        .execute()
+    )
+    return resp.get("images", [])
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--package", default="app.storycam")
+    ap.add_argument("--dir", default="docs/play-assets/screenshots/2026-12-02")
+    args = ap.parse_args()
+
+    from googleapiclient.errors import HttpError
+
+    creds = load_service_account()
+    service = build_service(creds)
+
+    expected = {}
+    for lang, suffix in LANGUAGES:
+        files = [Path(args.dir) / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
+        for f in files:
+            if not f.is_file():
+                print(f"missing card file: {f}", file=sys.stderr)
+                sys.exit(2)
+        expected[lang] = [sha1_of(f) for f in files]
+        print(f"local Sierra {lang}: " + ", ".join(
+            f"{f.name}:{s[:12]}" for f, s in zip(files, expected[lang])))
+
+    try:
+        edit = service.edits().insert(
+            packageName=args.package, body={}).execute()
+    except HttpError as exc:
+        print(f"API ERROR (edits.insert): {exc}", file=sys.stderr)
+        sys.exit(3)
+    edit_id = edit["id"]
+    print(f"edit inserted (read-only, will discard): {edit_id}")
+
+    all_match = True
+    api_error = False
+    try:
+        listings = service.edits().listings().list(
+            packageName=args.package, editId=edit_id).execute().get(
+                "listings", [])
+        print(f"\nLISTINGS: {len(listings)} languages")
+        for lst in listings:
+            lang = lst.get("language")
+            title = lst.get("title") or ""
+            short = lst.get("shortDescription") or ""
+            full = lst.get("fullDescription") or ""
+            print(f"  {lang}: title[{len(title)}] {title!r} "
+                  f"short[{len(short)}] full[{len(full)}]")
+
+        print("\nPHONE SCREENSHOTS")
+        for lang, _ in LANGUAGES:
+            imgs = list_images(service, args.package, edit_id, lang)
+            got = [str(i.get("sha1")) for i in imgs]
+            match = got == expected[lang]
+            all_match = all_match and match
+            print(f"  {lang}: {len(imgs)} images, "
+                  f"sha1 order == Sierra set: {match}")
+            for i in imgs:
+                print(f"    {i.get('id')} sha1 {str(i.get('sha1'))[:12]} "
+                      f"{i.get('url')}")
+            if not match:
+                print(f"    expected: {[s[:12] for s in expected[lang]]}")
+                print(f"    got:      {[s[:12] for s in got]}")
+
+        track = service.edits().tracks().get(
+            packageName=args.package, editId=edit_id,
+            track="production").execute()
+        print("\nPRODUCTION TRACK")
+        for rel in track.get("releases", []):
+            print(f"  name={rel.get('name')} "
+                  f"versionCodes={rel.get('versionCodes')} "
+                  f"status={rel.get('status')} "
+                  f"userFraction={rel.get('userFraction')}")
+    except HttpError as exc:
+        print(f"API ERROR: {exc}", file=sys.stderr)
+        api_error = True
+    finally:
+        try:
+            service.edits().delete(
+                packageName=args.package, editId=edit_id).execute()
+            print("\nedit discarded (no commit)")
+        except HttpError as exc:
+            print(f"\nedit delete failed (edit {edit_id} left to "
+                  f"expire): {exc}", file=sys.stderr)
+
+    print("\nREVIEWS")
+    try:
+        rev = service.reviews().list(
+            packageName=args.package, maxResults=10).execute()
+        reviews = rev.get("reviews", [])
+        print(f"  reviews.list returned {len(reviews)} reviews")
+        for r in reviews:
+            print(f"  {r.get('reviewId')} {r.get('authorName')}")
+        if "tokenPagination" in rev:
+            print(f"  tokenPagination: {rev['tokenPagination']}")
+    except HttpError as exc:
+        print(f"  reviews.list error: {exc}")
+
+    if api_error:
+        print("VERIFICATION INCOMPLETE: API error above", file=sys.stderr)
+        sys.exit(3)
+    if not all_match:
+        print("MISMATCH: live phone screenshots differ from the "
+              "Sierra set", file=sys.stderr)
+        sys.exit(4)
+    print("OK: live phone screenshots match the Sierra set (en-US + ru-RU)")
+
+
+if __name__ == "__main__":
+    main()
