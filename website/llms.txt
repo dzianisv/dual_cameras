@@ -25,7 +25,7 @@ Dual Cameras fills a real gap: as of 2026 no other Flutter plugin records a comp
 > StoryCam is a free Android app that records the front and back cameras at the same time into one portrait video, with live filters and on-device captions in Russian and English. Captions use the Whisper speech model running entirely on the phone — no account, no cloud, no audio upload. The model download (~160 MB, first use) and captioning run as system notifications with a progress bar and a Stop button. The original video is always kept.
 
 - Current version: 0.5.19 (ARM64 Android only)
-- Status: live on Google Play (version 0.5.19 rolling out, 178 countries); free APK also on GitHub Releases.
+- Status: live on Google Play (version 0.5.19, full rollout, 178 countries); free APK also on GitHub Releases.
 - Install: download the APK from the releases page, allow "install unknown apps" when prompted, grant camera and microphone.
 - Requirements: ARM64 Android phone with concurrent-camera support (e.g. Pixel 6+ / Galaxy S22+); falls back to single-camera recording otherwise.
 - Captions: Auto-detect, or force Русский / English. Karaoke highlighting. Silence and noise produce no captions. Single short words are the hardest case for auto-detection — force a language for short clips.
@@ -33,6 +33,7 @@ Dual Cameras fills a real gap: as of 2026 no other Flutter plugin records a comp
 - Blog: why I built it — traveling and vlogging for family: https://dzianisv.github.io/dual_cameras/blog/travel-vlog-story.html
 - Blog: how to record the front and back camera at the same time: https://dzianisv.github.io/dual_cameras/blog/dual-camera-recording-guide.html
 - Blog: automatic captions on your videos, offline, in Russian and English: https://dzianisv.github.io/dual_cameras/blog/offline-captions-russian-english.html
+- Blog: reaction videos — your face and the scene in one take: https://dzianisv.github.io/dual_cameras/blog/reaction-videos-front-back-camera.html
 
 ## Links
 - Full content in one plain-text file: https://dzianisv.github.io/dual_cameras/llms-full.txt
