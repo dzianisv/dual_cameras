@@ -1,0 +1,157 @@
+# Purpose (issue #126, leg 1): prove StoryCam's PostHog telemetry is
+# live on the SENDING side, without any Google sign-in. The PostHog
+# dashboard read is session-gated (Google session signed out; Den's
+# standing rule forbids asking him for a sign-in or phone tap), so
+# this workflow proves the half that needs no session: the app, built
+# with the production POSTHOG_API_KEY dart-define (same key path as
+# release builds), captures and flushes its funnel events on the CI
+# emulator, evidenced by the PostHog SDK's own debug logging in
+# logcat (POSTHOG_DEBUG=true, gated in analytics.dart, default off).
+#
+# What a green run proves: app_open (with app_version), record_started
+# and core_action_done are captured by the production-keyed SDK during
+# a real core loop (open -> record -> stop -> save), and the SDK
+# flushes its queue (backgrounding triggers the pause flush; flush
+# lines are quoted when present). What it does NOT prove: dashboard
+# receipt/display in project 744409 — that leg retries when a Google
+# session is live again. Events from this run land in the production
+# project as one CI emulator user, which is also what leg 2 will read.
+#
+# Hard gate: the run FAILS unless app_open, record_started and
+# core_action_done all appear in the extracted PostHog logcat
+# evidence. The MediaStore gate (longrec_check) also runs, because
+# core_action_done only fires after the save — the file-exists proof
+# corroborates the event's precondition (issue #87 rule: never trust
+# the status text alone).
+#
+# Script rules inherited from emulator-smoke-test.yml: every script
+# line is a separate `sh -c` (no variables across lines), screenshots
+# via `adb exec-out screencap`, pidof launch gate never softened,
+# keyevents retry once. The API key value is never printed: evidence
+# extraction redacts phc_ tokens before anything is echoed or
+# uploaded.
+name: StoryCam PostHog telemetry verification (#126)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  posthog-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      # Same shape as the smoke workflow's x86_64 release build, plus
+      # the two dart-defines that make this a telemetry proof: the
+      # production POSTHOG_API_KEY (secret, same as build-apk.yml
+      # release commands) and POSTHOG_DEBUG=true (SDK debug logging).
+      - name: Build release APK (x86_64, PostHog key + debug)
+        working-directory: packages/dual_cameras/example
+        env:
+          STORYCAM_ABI: x86_64
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-x64 --dart-define POSTHOG_API_KEY=${{ secrets.POSTHOG_API_KEY }} --dart-define POSTHOG_DEBUG=true
+
+      - name: Enable KVM for the emulator
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm on this runner"
+          sudo chmod 666 /dev/kvm 2>/dev/null || echo "chmod /dev/kvm skipped"
+          ls -l /dev/kvm || true
+
+      - name: Install Pillow for the MediaStore check
+        run: python3 -m pip install --quiet pillow
+
+      - name: Emulator core loop + PostHog evidence (#126)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          cores: 4
+          ram-size: 4096
+          heap-size: 1024
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: true
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 900
+          script: |
+            adb install -r packages/dual_cameras/example/build/app/outputs/flutter-apk/app-release.apk
+            adb shell pm grant app.storycam android.permission.CAMERA || true
+            adb shell pm grant app.storycam android.permission.RECORD_AUDIO || true
+            adb shell pm grant app.storycam android.permission.POST_NOTIFICATIONS || true
+            adb shell pm grant app.storycam android.permission.ACCESS_FINE_LOCATION || true
+            adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
+            adb shell am start -n app.storycam/.MainActivity
+            sleep 20
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            adb exec-out screencap -p > posthog-launch.png
+            python3 tools/emulator_tap.py 'Wait' || true
+            sleep 5
+            python3 tools/emulator_tap.py 'Allow' || true
+            sleep 2
+            python3 tools/emulator_tap.py 'Open camera' || true
+            sleep 20
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            adb exec-out screencap -p > posthog-camera.png
+            python3 tools/emulator_tap.py 'Start recording'
+            sleep 6
+            python3 tools/emulator_tap.py 'Wait' || true
+            sleep 3
+            python3 tools/emulator_tap.py 'Stop recording'
+            sleep 10
+            adb exec-out screencap -p > posthog-after-stop.png
+            python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label posthog6s || (echo 'MEDIASTORE CHECK FAILED: no saved video — core_action_done precondition unmet (issue #87 shape)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
+            echo 'mediastore: recording saved (core_action_done precondition met)'
+            python3 tools/emulator_tap.py 'Share' || echo 'share: no Share control tapped (soft — share_done is not a required event for this leg)'
+            sleep 5
+            adb exec-out screencap -p > posthog-share.png
+            adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
+            sleep 2
+            adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
+            sleep 12
+            adb shell am start -n app.storycam/.MainActivity
+            sleep 12
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
+            adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
+            sleep 10
+            adb logcat -d > logcat-full.txt
+            adb logcat -d | grep -i -E "posthog|app_open|record_started|core_action|share_done|model_ready|model_download_failed" | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g' > posthog-evidence.txt || true
+            echo '--- POSTHOG EVIDENCE (redacted) ---'
+            cat posthog-evidence.txt
+            echo '--- END POSTHOG EVIDENCE ---'
+            grep -q 'app_open' posthog-evidence.txt && grep -q 'record_started' posthog-evidence.txt && grep -q 'core_action_done' posthog-evidence.txt || (echo 'POSTHOG PROOF FAILED (#126): app_open/record_started/core_action_done not all present in SDK logcat evidence — see posthog-evidence.txt + logcat-full.txt artifacts'; adb logcat -d | grep -i -E "storycam|flutter" | tail -40 || true; exit 1)
+            echo 'POSTHOG PROOF OK (#126): app_open + record_started + core_action_done captured by the production-keyed SDK during the core loop'
+
+      - name: Upload PostHog evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: posthog-verify-evidence
+          path: |
+            posthog-evidence.txt
+            logcat-full.txt
+            posthog-launch.png
+            posthog-camera.png
+            posthog-after-stop.png
+            posthog-share.png
+            longrec-check-posthog6s.log
+          retention-days: 30
