@@ -232,7 +232,7 @@ jobs:
             ARM64 Android phone with concurrent front+back camera support; caption models (~160 MB) download on first use.
 
             ### Verification and limitations
-            Verified by CI tests, a host Russian-speech inference check, and the emulator smoke gate (record/stop, video file exists in gallery, long-recording leg). NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.19 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
+            CI runs the test suite and a host Russian-speech inference check on every build, and the emulator smoke gate (record, stop, video file in the gallery, long-recording leg) runs on the release head before the Play rollout. NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.19 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
 
       # Always delete the decoded release keystore, even if the build failed.
       - name: Remove release keystore (if installed)
