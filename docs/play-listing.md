@@ -5,7 +5,13 @@ build — nothing invented. Short descriptions refreshed 2026-12-02
 (monthly ASO refresh): the no-ads / no-watermark differentiator moved
 into the short description after the Dec 2 competitor check
 (growth/competitors.md) showed rival dual-camera apps carrying ads,
-subscriptions, or free-tier time caps. Limits: title ≤ 30 characters, short
+subscriptions, or free-tier time caps. Later the same day (#117
+conversion audit) the short and full texts were keyword-aligned to
+docs/aso-keywords.md: the RU short description carried no core search
+phrase ("фронт и тыл" is slang) and dropped the no-watermark line, and
+both full descriptions omitted the documented caption phrases
+(EN "auto captions"/"subtitles"/"offline"; RU "автосубтитры"/
+"субтитры на видео"). Limits: title ≤ 30 characters, short
 description ≤ 80 characters, full description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
 separately — Play has no keyword field.
@@ -14,8 +20,8 @@ separately — Play has no keyword field.
 
 **Title (28 chars):** StoryCam — Dual Camera Video
 
-**Short description (69 chars):**
-Film front & back at once — captions on-device, no ads, no watermark.
+**Short description (74 chars):**
+Film front & back at once — auto captions on-device, no ads, no watermark.
 
 **Full description:**
 
@@ -31,16 +37,16 @@ WHAT YOU GET
   burned into the saved video
 • Live filters and exposure control while you record, including
   game-look filters Vice City and San Andreas
-• On-device captions — automatic language detection (Russian / English),
-  or force a language for short clips; karaoke highlighting follows the
-  words as they are spoken
+• Auto captions on-device — subtitles in Russian and English with
+  automatic language detection, or force a language for short clips;
+  karaoke highlighting follows the words as they are spoken
 • Silence stays silent: captions only appear where speech is detected
 • Your original video is always kept; the captioned copy is saved to
   your gallery
 • No account, no ads, no watermark
 
 HOW IT WORKS
-Captions run entirely on your phone. The caption model (~160 MB)
+Captions run fully offline, entirely on your phone. The caption model (~160 MB)
 downloads once, on first use, and is verified before it is trusted.
 After that, everything — recording, transcription, burn-in — happens
 on-device.
@@ -61,8 +67,8 @@ Free, no account, no ads. Your videos stay on your phone.
 
 **Название (25 символов):** StoryCam — двойная камера
 
-**Краткое описание (65 символов):**
-Снимайте фронт и тыл сразу — субтитры на устройстве, без рекламы.
+**Краткое описание (73 символа):**
+Снимайте с двух камер сразу — автосубтитры, без рекламы и водяных знаков.
 
 **Полное описание:**
 
@@ -79,15 +85,15 @@ Free, no account, no ads. Your videos stay on your phone.
   записывается прямо в сохранённое видео
 • Живые фильтры и управление экспозицией во время записи, включая
   игровые фильтры Vice City и San Andreas
-• Субтитры на устройстве — автоматическое определение языка (русский /
-  английский) или принудительный выбор языка для коротких клипов;
-  подсветка караоке следует за словами
+• Автосубтитры на устройстве — субтитры на видео на русском и
+  английском; автоматическое определение языка или принудительный
+  выбор языка для коротких клипов; подсветка караоке следует за словами
 • Тишина остаётся тишиной: субтитры появляются только там, где есть речь
 • Оригинальное видео всегда сохраняется; копия с субтитрами — в галерее
 • Без аккаунта, без рекламы, без водяных знаков
 
 КАК ЭТО РАБОТАЕТ
-Субтитры создаются полностью на вашем телефоне. Модель (~160 МБ)
+Автосубтитры создаются полностью на вашем телефоне — офлайн. Модель (~160 МБ)
 скачивается один раз при первом запуске и проверяется перед
 использованием. После этого всё — запись, распознавание, вжигание
 субтитров — происходит на устройстве.
