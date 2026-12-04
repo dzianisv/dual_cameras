@@ -11,14 +11,18 @@ docs/aso-keywords.md: the RU short description carried no core search
 phrase ("фронт и тыл" is slang) and dropped the no-watermark line, and
 both full descriptions omitted the documented caption phrases
 (EN "auto captions"/"subtitles"/"offline"; RU "автосубтитры"/
-"субтитры на видео"). Limits: title ≤ 30 characters, short
-description ≤ 80 characters, full description ≤ 4000 characters.
+"субтитры на видео"). Titles changed 2026-12-04 (#117): the old
+titles lacked the "Front & Back" core search phrase (ranked gap #2,
+Dec 2 settle 7350661358), and the Dec 4 funnel grade found
+conversion binding — title only, descriptions untouched. Limits:
+title ≤ 30 characters, short description ≤ 80 characters, full
+description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
 separately — Play has no keyword field.
 
 ## English
 
-**Title (28 chars):** StoryCam — Dual Camera Video
+**Title (29 chars):** StoryCam: Front & Back Camera
 
 **Short description (74 chars):**
 Film front & back at once — auto captions on-device, no ads, no watermark.
@@ -65,7 +69,7 @@ Free, no account, no ads. Your videos stay on your phone.
 
 ## Русский
 
-**Название (25 символов):** StoryCam — двойная камера
+**Название (26 символов):** StoryCam: две камеры сразу
 
 **Краткое описание (73 символа):**
 Снимайте с двух камер сразу — автосубтитры, без рекламы и водяных знаков.
