@@ -107,7 +107,6 @@ jobs:
             adb shell pm grant app.storycam android.permission.POST_NOTIFICATIONS || true
             adb shell pm grant app.storycam android.permission.ACCESS_FINE_LOCATION || true
             adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
-            adb shell mkdir -p /sdcard/Android/data/app.storycam/files
             adb push tools/emulator-feeds/bgjob-speech.mp4 /data/local/tmp/bgjob-speech.mp4
             adb shell run-as app.storycam cp /data/local/tmp/bgjob-speech.mp4 cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: run-as could not copy the fixture into the app cacheDir'; exit 1)
             adb shell run-as app.storycam ls -l cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: bgjob-speech.mp4 not in the app cacheDir'; exit 1)
@@ -125,18 +124,24 @@ jobs:
             # only then does the recorded code gate the step. The burn
             # checks after the gate only mean something on a pass.
             (cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter test --no-uninstall integration_test/background_job_test.dart); echo $? > bgjob-test-exit.txt
-            adb shell run-as app.storycam cp cache/bgjob-proof.json /sdcard/Android/data/app.storycam/files/bgjob-proof.json || echo 'BGJOB: no proof JSON in the app cacheDir to copy out (the test writes it even on leg failure)'
-            adb pull /sdcard/Android/data/app.storycam/files/bgjob-proof.json bgjob-proof.json || echo 'BGJOB: no proof JSON to pull (the test writes it even on leg failure)'
+            # Evidence pull is host-side (exec-out cat + host redirect):
+            # a device-side run-as cp into the shell-created
+            # /sdcard/Android/data/app.storycam/files dir is denied to
+            # the app uid by scoped storage (proof run 48275656959),
+            # so nothing is ever written device-side here. exec-out
+            # keeps stdout binary-clean and stderr off the file.
+            adb exec-out run-as app.storycam cat cache/bgjob-proof.json > bgjob-proof.json || echo 'BGJOB: no proof JSON in the app cacheDir to pull (the test writes it even on leg failure)'
             cat bgjob-proof.json || true
             adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|BGJOBPROOF' > bgjob-logcat.txt || true
             test "$(cat bgjob-test-exit.txt)" = "0" || (echo 'BGJOB TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
             # The burned output lands in the app cacheDir
             # (/data/data/app.storycam/cache/...), which plain adb
-            # pull cannot read; the debug build is debuggable, so copy
-            # it to the app external-files dir with run-as first, then
-            # pull from /sdcard.
-            adb shell run-as app.storycam cp "$(python3 tools/bgjob_proof_check.py output-path bgjob-proof.json)" /sdcard/Android/data/app.storycam/files/bgjob-burned.mp4 || (echo 'BGJOB BURN COPY FAILED: run-as could not copy the burned output out of the app cacheDir'; exit 1)
-            adb pull /sdcard/Android/data/app.storycam/files/bgjob-burned.mp4 bgjob-burned.mp4 || (echo 'BGJOB BURN PULL FAILED: burned output not in the app external-files dir after the run-as copy'; exit 1)
+            # pull cannot read. Same host-side pull as the proof
+            # JSON: exec-out cat (binary-safe) with a host redirect,
+            # no device-side write. The test -s guard covers an
+            # exec-out that does not propagate the remote exit code:
+            # an empty file fails here, not later as a probe mystery.
+            adb exec-out run-as app.storycam cat "$(python3 tools/bgjob_proof_check.py output-path bgjob-proof.json)" > bgjob-burned.mp4 && test -s bgjob-burned.mp4 || (echo 'BGJOB BURN PULL FAILED: exec-out cat produced no burned output from the app cacheDir'; exit 1)
             python3 tools/bgjob_proof_check.py probe bgjob-burned.mp4 || (echo 'BGJOB PROBE FAILED: burned output has no positive duration'; exit 1)
             python3 tools/bgjob_proof_check.py frames bgjob-burned.mp4 tools/emulator-feeds/bgjob-speech.mp4 bgjob-frame || (echo 'BGJOB FRAME CHECK FAILED: caption band does not differ from the fixture'; exit 1)
             grep -i -E 'caption_jobs|Adding captions' bgjob-notifications.txt || (echo 'BGJOB NOTIFICATION EVIDENCE MISSING: no caption_jobs / Adding captions lines captured during the run'; exit 1)

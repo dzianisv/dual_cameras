@@ -149,8 +149,15 @@ void main() {
         // Sheet-open proof is 'Location circle' (the sheet's first
         // tile, as in camera_flow_test): 'Auto-captions' sits below
         // the sheet fold and is not built until scrolled to —
-        // waiting for it failed proof run 48273199568 before Leg A.
-        // _ensureSwitchOn scrolls it into view via ensureVisible.
+        // waiting for it failed proof run 48273199568 before Leg A,
+        // and looking its tile up without scrolling failed run
+        // 48275656959 the same way (the ListView builds only the
+        // visible window + cache extent, so the ancestor lookup
+        // found 0 widgets; ensureVisible cannot help — it needs a
+        // built widget). _switchFor now scrollUntilVisible's the
+        // title first. Order: Location circle OFF first (top tile,
+        // already built), then Auto-captions ON (scrolls down) —
+        // no upward scroll back is ever needed.
         expect(
           await _waitFor(
             tester,
@@ -160,8 +167,8 @@ void main() {
           isTrue,
           reason: 'Settings sheet did not open',
         );
-        await _ensureSwitchOn(tester, 'Auto-captions');
         await _ensureSwitchOff(tester, 'Location circle');
+        await _ensureSwitchOn(tester, 'Auto-captions');
         await tester.tap(find.byTooltip('Close Camera settings'));
         await tester.pump();
         expect(
@@ -484,7 +491,26 @@ Future<void> _ensureSwitchOff(WidgetTester tester, String title) async {
 /// The Switch of the SwitchListTile titled [title]: the Switch is the
 /// tile's trailing — a SIBLING of the title Text, not an ancestor — so
 /// the finder goes through the SwitchListTile ancestor first.
+///
+/// The title is scrollUntilVisible'd before the lookup: the settings
+/// sheet is a ListView in a modal bottom sheet (main.dart _sheet),
+/// which builds only the visible window + cache extent, so a
+/// below-fold tile (Auto-captions) has no widget at all until
+/// scrolled to — the bare ancestor lookup found 0 widgets in proof
+/// run 48275656959. The scrollable is scoped to the BottomSheet
+/// because the camera screen behind the sheet carries its own
+/// Scrollables (the filter slider's ListView), which would make the
+/// default find.byType(Scrollable) ambiguous.
 Future<Finder> _switchFor(WidgetTester tester, String title) async {
+  await tester.scrollUntilVisible(
+    find.text(title),
+    100,
+    scrollable: find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.pump();
   final Finder tileFinder = find.ancestor(
     of: find.text(title),
     matching: find.byType(SwitchListTile),
