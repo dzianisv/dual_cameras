@@ -677,7 +677,14 @@ jobs:
             python3 tools/preview_diff.py --gallery-path /tmp/gallery2.txt --rec-start /tmp/rec-start2.txt > /tmp/rec-path2.txt || (echo 'FILE PROOF #2 FAILED: no gallery path for this recording'; exit 1)
             adb pull "$(cat /tmp/rec-path2.txt)" recorded-30s.mp4 || (echo 'FILE PROOF #2 FAILED: could not pull the recording from the gallery'; exit 1)
             ls -la recorded-30s.mp4
-            python3 tools/preview_diff.py --file-proof recorded-30s.mp4 --min-duration 28 || (echo 'FILE PROOF #2 FAILED: recorded file missing, empty, too short, or unplayable'; exit 1)
+            # Take-length tolerance (issue #146): 25 s floor on the
+            # 30 s take — the container duration excludes encoder
+            # warm-up (first-keyframe latency) and stop-flush trim,
+            # reading ~2 s under wall time on the emulator (27,899 ms
+            # observed for a 32,604 ms wall take, gate run
+            # 48242760159). 25 s still proves a real long recording;
+            # a broken recorder producing a few seconds still fails.
+            python3 tools/preview_diff.py --file-proof recorded-30s.mp4 --min-duration 25 || (echo 'FILE PROOF #2 FAILED: recorded file missing, empty, too short, or unplayable'; exit 1)
             mv file-proof-frame.png file-proof-30s-frame.png
             echo 'FILE PROOF #2: 30 s recording (map ON + captions ON) exists in the gallery with duration > 0 and plays'
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)

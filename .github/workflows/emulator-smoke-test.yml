@@ -226,6 +226,26 @@ jobs:
           disable-linux-hw-accel: false
           emulator-boot-timeout: 900
           script: |
+            # ANR TOLERANCE (issue #146, gate run 48242760159 attempt 2):
+            # the emulator's system process can ANR under load and its
+            # dialog ("Process system isn't responding", package=android)
+            # covers the whole uiautomator hierarchy, so a camera-screen
+            # grep false-fails while the app sits alive on the camera
+            # screen behind it (proven by resume-after-1.png in that
+            # leg). tools/assert_camera_screen.py dumps the hierarchy;
+            # when the dump is the SYSTEM ANR dialog it taps Wait
+            # (bounds from the dump's android:id/aerr_wait node) and
+            # re-dumps, at most 3 dismissals / 4 dumps. It still fails
+            # when no Start recording button appears after the retries:
+            # a genuine not-on-camera-screen regression (fresh restart,
+            # wrong package, launcher) has no system ANR dialog to
+            # dismiss and exhausts the attempts. An APP ANR dialog is
+            # never dismissed — only the exact system dialog is tapped —
+            # so app-locked detection (#81) is unchanged. The helper is
+            # a Python tool invoked on ONE line, never shell functions:
+            # each script line runs as a separate sh -c (header rule),
+            # so a multi-line function definition dies on its first
+            # line (Stage 4 FAIL, PR #147 comment 7543565907).
             adb install -r packages/dual_cameras/example/build/app/outputs/flutter-apk/app-release.apk
             adb shell pm grant app.storycam android.permission.CAMERA || true
             adb shell pm grant app.storycam android.permission.RECORD_AUDIO || true
@@ -267,11 +287,7 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-resume.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-resume.xml
-            cp /tmp/ui-resume.xml ui-resume.xml || true
-            grep -q 'Start recording' /tmp/ui-resume.xml || (sleep 5; adb shell rm -f /data/local/tmp/ui.xml; adb shell uiautomator dump /data/local/tmp/ui.xml; adb pull /data/local/tmp/ui.xml /tmp/ui-resume.xml; cp /tmp/ui-resume.xml ui-resume.xml || true; grep -q 'Start recording' /tmp/ui-resume.xml || (echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming'; exit 1))
+            python3 tools/assert_camera_screen.py /tmp/ui-resume.xml || (echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming'; exit 1)
             adb exec-out screencap -p > resume-after-1.png
             sleep 4
             adb exec-out screencap -p > resume-after-2.png
@@ -305,11 +321,7 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-resume2.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-resume2.xml
-            cp /tmp/ui-resume2.xml ui-resume2.xml || true
-            grep -q 'Start recording' /tmp/ui-resume2.xml || (sleep 5; adb shell rm -f /data/local/tmp/ui.xml; adb shell uiautomator dump /data/local/tmp/ui.xml; adb pull /data/local/tmp/ui.xml /tmp/ui-resume2.xml; cp /tmp/ui-resume2.xml ui-resume2.xml || true; grep -q 'Start recording' /tmp/ui-resume2.xml || (adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming'; exit 1))
+            python3 tools/assert_camera_screen.py /tmp/ui-resume2.xml || (adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming'; exit 1)
             adb exec-out screencap -p > resume-after-rec-1.png
             sleep 4
             adb exec-out screencap -p > resume-after-rec-2.png
@@ -373,6 +385,26 @@ jobs:
           disable-linux-hw-accel: false
           emulator-boot-timeout: 900
           script: |
+            # ANR TOLERANCE (issue #146, gate run 48242760159 attempt 2):
+            # the emulator's system process can ANR under load and its
+            # dialog ("Process system isn't responding", package=android)
+            # covers the whole uiautomator hierarchy, so a camera-screen
+            # grep false-fails while the app sits alive on the camera
+            # screen behind it (proven by resume-after-1.png in that
+            # leg). tools/assert_camera_screen.py dumps the hierarchy;
+            # when the dump is the SYSTEM ANR dialog it taps Wait
+            # (bounds from the dump's android:id/aerr_wait node) and
+            # re-dumps, at most 3 dismissals / 4 dumps. It still fails
+            # when no Start recording button appears after the retries:
+            # a genuine not-on-camera-screen regression (fresh restart,
+            # wrong package, launcher) has no system ANR dialog to
+            # dismiss and exhausts the attempts. An APP ANR dialog is
+            # never dismissed — only the exact system dialog is tapped —
+            # so app-locked detection (#81) is unchanged. The helper is
+            # a Python tool invoked on ONE line, never shell functions:
+            # each script line runs as a separate sh -c (header rule),
+            # so a multi-line function definition dies on its first
+            # line (Stage 4 FAIL, PR #147 comment 7543565907).
             adb install -r packages/dual_cameras/example/build/app/outputs/flutter-apk/app-release.apk
             adb shell pm grant app.storycam android.permission.CAMERA || true
             adb shell pm grant app.storycam android.permission.RECORD_AUDIO || true
@@ -440,11 +472,7 @@ jobs:
             sleep 15
             adb shell pidof app.storycam && echo 'AFTER-STOP: APP ALIVE' || (echo 'AFTER-STOP: APP DEAD (pidof empty)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             adb exec-out screencap -p > longrec-after-stop.png
-            adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-after-stop.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-after-stop.xml
-            cp /tmp/ui-after-stop.xml ui-after-stop.xml || true
-            grep -q 'Start recording' /tmp/ui-after-stop.xml || (sleep 5; adb shell rm -f /data/local/tmp/ui.xml; adb shell uiautomator dump /data/local/tmp/ui.xml; adb pull /data/local/tmp/ui.xml /tmp/ui-after-stop.xml; cp /tmp/ui-after-stop.xml ui-after-stop.xml || true; grep -q 'Start recording' /tmp/ui-after-stop.xml || (echo 'AFTER-STOP: NOT ON CAMERA SCREEN (no Start recording — UI may be stuck on the stop/burn path)'; exit 1))
+            python3 tools/assert_camera_screen.py /tmp/ui-after-stop.xml || (echo 'AFTER-STOP: NOT ON CAMERA SCREEN (no Start recording — UI may be stuck on the stop/burn path)'; exit 1)
             echo 'AFTER-STOP: CAMERA SCREEN BACK (Start recording present — UI responsive after stop)'
             python3 tools/preview_diff.py longrec-t10.png longrec-t20.png --min-diff 0.1 || echo 'MOTION T10-T20: 0.00% or below threshold (diagnostic only — 10 s windows score 0.00% on live previews, see header)'
             python3 tools/preview_diff.py longrec-t20.png longrec-t30.png --min-diff 0.1 || echo 'MOTION T20-T30: 0.00% or below threshold (diagnostic only — 10 s windows score 0.00% on live previews, see header)'
@@ -514,7 +542,8 @@ jobs:
             cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter test --no-uninstall integration_test/camera_flow_test.dart
             adb pull /sdcard/Download/storycam-feeds-diff.png storycam-feeds-diff.png || echo 'CAMFLOW: no feeds-diff screenshot to pull (the test saves it mid-recording)'
             adb logcat -d | grep -c 'MAPBURN' || echo 'DIAG camflow: no MAPBURN lines in logcat (flutter-test launch path - see longrec_check --skip-stop-line)'
-            python3 tools/longrec_check.py --min-duration-secs 28 --min-captured 1 --label camflow --pull --skip-stop-line || (echo 'CAMFLOW CROSS-CHECK FAILED (issue #87): see longrec-check-camflow.log'; exit 1)
+            # Take-length tolerance (issue #146): --min-duration-secs 27 -> MediaStore floor 25 s (tool subtracts DURATION_TOL_SECS=2), aligned with the in-test 25 s floor; file duration excludes encoder warm-up + stop trim (27,899 ms observed for a 32,604 ms wall take).
+            python3 tools/longrec_check.py --min-duration-secs 27 --min-captured 1 --label camflow --pull --skip-stop-line || (echo 'CAMFLOW CROSS-CHECK FAILED (issue #87): see longrec-check-camflow.log'; exit 1)
             python3 tools/preview_diff.py --video-proof longrec-take-camflow.mp4 --times 1,5 --min-diff 0.1 --min-mean-diff 5.0 || echo 'VIDEO-PROOF (diagnostic only, expected fail on emulator - identical test pattern on both feeds)'
 
       - name: Upload launch screenshot
