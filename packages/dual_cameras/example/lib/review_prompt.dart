@@ -8,7 +8,7 @@ import 'package:in_app_review/in_app_review.dart';
 abstract class ReviewPrompt {
   /// Whether the Play In-App Review flow can be shown on this device.
   /// False on sideloaded builds without Play — the caller then skips
-  /// without marking, so a later Play install can still prompt.
+  /// the request; the next qualifying success moment asks again.
   Future<bool> isAvailable();
 
   /// Ask Play to show the in-app review dialog. Play throttles display
