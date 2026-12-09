@@ -385,7 +385,14 @@ jobs:
             cp /tmp/ui-sheet86.xml ui-sheet86.xml || true
             grep -q 'Camera settings' /tmp/ui-sheet86.xml || (sleep 5; dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86.xml && test -s /tmp/ui-sheet86.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 re-dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 re-dump attempt $dump_attempt/4 failed - no retries left"; fi; done; cp /tmp/ui-sheet86.xml ui-sheet86.xml || true; [ "$dump_ok" -eq 1 ] || { echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (sheet-open re-dump)'; exit 1; }; grep -q 'Camera settings' /tmp/ui-sheet86.xml || (if grep -q -F "Process system isn't responding" /tmp/ui-sheet86.xml; then echo 'SHEET86 UNKNOWN: system ANR dialog covered the screen - sheet state unknown behind it (emulator failure, not a sheet verdict)'; exit 1; else echo 'SHEET86 FAILED: Settings sheet did not open (no Camera settings in dump)'; exit 1; fi))
             echo 'SHEET86: sheet open at Map section'
-            N0=$(adb logcat -d | grep -c 'SHEET86. REBUILD' || true); sleep 30; N1=$(adb logcat -d | grep -c 'SHEET86. REBUILD' || true); echo "SHEET86 REBUILDS before=$N0 after=$N1 idle30s=$((N1-N0))"; test $((N1-N0)) -le 3 || (echo 'SHEET86 FAILED: sheet rebuilt more than 3 times in 30 s idle — stats ticks are still rebuilding it'; exit 1)
+            # OBSERVATION RULE (issue #155 R19, the R8 shape): the
+            # rebuild counts come from captured logcat reads whose
+            # exit codes travel with them — a transport-dead logcat
+            # used to read as 0 rebuilds on both sides and pass
+            # this gate silently. A failed read is CHECK BROKEN
+            # (rate unproven); OK/FAILED only after two successful
+            # reads observed the buffer.
+            log0=$(adb logcat -d 2>/tmp/sheet86-logcat-err.txt); rc0=$?; N0=$(printf '%s' "$log0" | grep -c 'SHEET86. REBUILD' || true); sleep 30; log1=$(adb logcat -d 2>/tmp/sheet86-logcat-err.txt); rc1=$?; N1=$(printf '%s' "$log1" | grep -c 'SHEET86. REBUILD' || true); echo "SHEET86 REBUILDS before=$N0 after=$N1 idle30s=$((N1-N0))"; if [ "$rc0" -ne 0 ] || [ "$rc1" -ne 0 ]; then echo 'SHEET86 CHECK BROKEN: logcat read ERRORED - rebuild rate unproven, not proven (adb transport failure, not a rebuild verdict)'; cat /tmp/sheet86-logcat-err.txt; exit 1; fi; test $((N1-N0)) -le 3 || (echo 'SHEET86 FAILED: sheet rebuilt more than 3 times in 30 s idle — stats ticks are still rebuilding it'; exit 1)
             echo 'SHEET86: rebuild rate OK (at most 3 rebuilds in 30 s idle)'
             python3 tools/emulator_tap.py 'Location circle'
             sleep 2
