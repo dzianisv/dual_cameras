@@ -654,12 +654,12 @@ jobs:
             if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; fi
             python3 tools/emulator_tap.py 'Map' || (echo '30S RECORDING FAILED: Map menu tap missed'; exit 1)
             sleep 3
-            python3 tools/emulator_tap.py --ensure-switch-on 'Location circle' || (echo '30S RECORDING FAILED: map (Location circle) is not ON'; exit 1)
+            out=$(python3 tools/emulator_tap.py --ensure-switch-on 'Location circle' 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo '30S RECORDING DUMP FAILED: map (Location circle) switch state unknown — uiautomator dump failed (emulator failure)';; *) echo '30S RECORDING FAILED: map (Location circle) is not ON';; esac; exit 1; fi
             adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
             sleep 2
             python3 tools/emulator_tap.py 'Captions' || (echo '30S RECORDING FAILED: Captions menu tap missed'; exit 1)
             sleep 3
-            python3 tools/emulator_tap.py --ensure-switch-on 'Auto-captions' || (echo '30S RECORDING FAILED: captions (Auto-captions) are not ON'; exit 1)
+            out=$(python3 tools/emulator_tap.py --ensure-switch-on 'Auto-captions' 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo '30S RECORDING DUMP FAILED: captions (Auto-captions) switch state unknown — uiautomator dump failed (emulator failure)';; *) echo '30S RECORDING FAILED: captions (Auto-captions) are not ON';; esac; exit 1; fi
             adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
             sleep 2
             date +%s > /tmp/rec-start2.txt
@@ -706,4 +706,5 @@ jobs:
             *.png
             recorded-*.mp4
             file-proof-*-frame.png
+          if-no-files-found: warn
           retention-days: 14

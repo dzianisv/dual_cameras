@@ -108,6 +108,7 @@ def switch_checked():
 
 
 def main() -> int:
+    successful_dumps = 0
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             checked, detail = switch_checked()
@@ -116,6 +117,7 @@ def main() -> int:
                   f"UI dump failed ({e})")
             time.sleep(2)
             continue
+        successful_dumps += 1
         print(f"CAPTIONS attempt {attempt}/{MAX_ATTEMPTS}: "
               f"Auto-captions checked={checked} ({detail})")
         if checked == "true":
@@ -125,8 +127,17 @@ def main() -> int:
         print(f"CAPTIONS: tap result (rc={r.returncode}): "
               f"{(r.stdout or '').strip()[-200:]}")
         time.sleep(2)
-    print("CAPTIONS: FAILED — Auto-captions switch could not be turned "
-          f"on after {MAX_ATTEMPTS} attempts (see issue #86)")
+    if successful_dumps == 0:
+        # No dump ever succeeded, so the switch state is unknown:
+        # this is an emulator dump failure, not the issue #86
+        # sheet-rebuild miss (issue #155, #146 Stage 5.6 finding B).
+        print("CAPTIONS: DUMP FAILED — Auto-captions switch state "
+              f"unknown after {MAX_ATTEMPTS} attempts (emulator dump "
+              "failure, not issue #86)")
+    else:
+        print("CAPTIONS: FAILED — Auto-captions switch could not be "
+              f"turned on after {MAX_ATTEMPTS} attempts "
+              "(see issue #86)")
     return 1
 
 

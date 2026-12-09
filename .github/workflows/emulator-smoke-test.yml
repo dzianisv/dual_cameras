@@ -631,6 +631,7 @@ jobs:
             longrec-take-camflow.mp4
             longrec-check-camflow.log
             video-proof-t*.png
+          if-no-files-found: warn
           retention-days: 7
 
   # Issue #105: API 35 (Android 15) edge-to-edge verification. The
@@ -732,4 +733,5 @@ jobs:
             edge35-launch.png
             edge35-camera.png
             ui35.xml
+          if-no-files-found: warn
           retention-days: 30
