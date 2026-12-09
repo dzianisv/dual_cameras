@@ -66,6 +66,8 @@ on:
       - 'packages/dual_cameras/example/android/app/src/main/kotlin/app/storycam/CaptionJobWorker.kt'
       - 'packages/dual_cameras/example/lib/captions/caption_job_runner.dart'
       - 'packages/dual_cameras/example/lib/main.dart'
+      - 'packages/dual_cameras/example/android/app/src/main/kotlin/app/storycam/CaptionBurner.kt'
+      - 'packages/dual_cameras/example/android/app/src/main/kotlin/app/storycam/YuvConverter.kt'
 
 permissions:
   contents: read
