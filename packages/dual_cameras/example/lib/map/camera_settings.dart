@@ -53,6 +53,7 @@ class CameraSettings {
     this.rearLens,
     this.locationPermissionRequested = false,
     this.mapZoom = 16.0,
+    this.captionsEnabled = true,
   });
 
   final CompassMode compassMode;
@@ -87,6 +88,13 @@ class CameraSettings {
   /// zoom, so the map looks exactly as before until Den touches it.
   final double mapZoom;
 
+  /// Auto-captions on/off (issue #139): ON by default and persisted.
+  /// The caption model already downloads at startup and the original
+  /// video is always saved before captions burn, so the first session
+  /// shows the feature at zero extra cost; a stored `false` is
+  /// honored on load and stays off until the user turns it back on.
+  final bool captionsEnabled;
+
   /// Allowed map zoom range (issue #47, D2; floor widened to 2.0 by
   /// issue #82 so a whole region / Bali island fits in the map circle):
   /// max 19 is the tile layer's maxNativeZoom; zoom 2 shows a whole
@@ -110,6 +118,7 @@ class CameraSettings {
     double? rearLens,
     bool? locationPermissionRequested,
     double? mapZoom,
+    bool? captionsEnabled,
   }) {
     return CameraSettings(
       compassMode: compassMode ?? this.compassMode,
@@ -122,6 +131,7 @@ class CameraSettings {
       locationPermissionRequested:
           locationPermissionRequested ?? this.locationPermissionRequested,
       mapZoom: mapZoom ?? this.mapZoom,
+      captionsEnabled: captionsEnabled ?? this.captionsEnabled,
     );
   }
 
@@ -135,6 +145,7 @@ class CameraSettings {
         'rearLens': rearLens,
         'locationPermissionRequested': locationPermissionRequested,
         'mapZoom': mapZoom,
+        'captionsEnabled': captionsEnabled,
       };
 
   static CameraSettings fromJson(Map<String, Object?> json) {
@@ -165,6 +176,7 @@ class CameraSettings {
       locationPermissionRequested:
           json['locationPermissionRequested'] as bool? ?? false,
       mapZoom: zoomFrom(json['mapZoom']),
+      captionsEnabled: json['captionsEnabled'] as bool? ?? true,
     );
   }
 }

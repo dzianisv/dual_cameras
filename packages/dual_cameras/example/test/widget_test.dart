@@ -560,6 +560,26 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// A settings store seeded with captions OFF (issue #139): tests
+  /// whose subject is the captions-off path (plain-save review
+  /// prompt, map-only burn, plain recording flows) seed the stored
+  /// value instead of relying on the old off-by-default.
+  CameraSettingsStore captionsOffStore() {
+    final dir =
+        Directory.systemTemp.createTempSync('storycam-captions-off-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/camera_settings.json').writeAsStringSync(
+        jsonEncode(const CameraSettings(captionsEnabled: false).toJson()));
+    return CameraSettingsStore(documentsDirectory: () async => dir);
+  }
+
+  /// The Auto-captions switch's current value (issue #139: on by
+  /// default, so caption-job tests assert it instead of tapping).
+  bool autoCaptionsValue(WidgetTester tester) => tester
+      .widget<SwitchListTile>(
+          find.widgetWithText(SwitchListTile, 'Auto-captions'))
+      .value;
+
   testWidgets('model download reports to notification, never a top banner',
       (tester) async {
     final downloads = FakeModelDownloadNotifier();
@@ -635,7 +655,7 @@ void main() {
                 matching: find.byType(Scrollable))
             .last);
     await tester.pump();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.pump();
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pump();
@@ -658,8 +678,8 @@ void main() {
     expect(captions.failed, hasLength(1));
     expect(find.textContaining('plain video kept'), findsNothing);
     // The model failure + Retry live in the Captions sheet now (v0.5.2),
-    // not as a banner on the camera screen. Captions were enabled earlier
-    // in this test, so the menu item reads 'Captions' as on (bold).
+    // not as a banner on the camera screen. Captions are on by
+    // default (#139), so the menu item reads 'Captions' as on (bold).
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
@@ -722,7 +742,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Start recording'));
@@ -774,7 +794,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Start recording'));
@@ -1025,7 +1045,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     // Issue #46: the camera auto-initialized on open; no 'Open camera' tap.
@@ -1070,7 +1090,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Start recording'));
@@ -1095,6 +1115,8 @@ void main() {
 
   testWidgets('gallery save prevents repeated capture until original is saved',
       (tester) async {
+    // Captions off (#139 seed): this test is about the save lock, not
+    // the caption job a default-on take would queue after the save.
     final saved = Completer<void>();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('gal'), (call) async {
@@ -1102,7 +1124,7 @@ void main() {
       if (call.method == 'putVideo') await saved.future;
       return null;
     });
-    await openCamera(tester);
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
     await tester.tap(find.byTooltip('Start recording'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Stop recording'));
@@ -1199,7 +1221,8 @@ void main() {
 
   testWidgets('record lock prevents repeat taps and stop saves once',
       (tester) async {
-    await openCamera(tester);
+    // Captions off (#139 seed): plain-save path, as before.
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
     final semantics = tester.ensureSemantics();
     expect(
         tester
@@ -1265,7 +1288,8 @@ void main() {
 
   testWidgets('filters, captions, settings close and back retain state',
       (tester) async {
-    await openCamera(tester);
+    // Seeded off (#139) so the tap below still exercises toggle-on.
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
     // Filter slider (issue #20): tap Moody in the slider — there is no
     // separate Filters sheet anymore.
     await tester.tap(find.text('Moody'));
@@ -1583,11 +1607,12 @@ void main() {
   testWidgets('bottom menu shows on/off state and opens settings at the section',
       (tester) async {
     await openCamera(tester);
-    // Map on (circle on by default), rear primary, captions off.
+    // Map on (circle on by default), rear primary, captions on
+    // (issue #139: on by default).
     expect(menuItemIsBold(tester, 'menu-map'), isTrue);
     expect(menuItemIsBold(tester, 'menu-front'), isFalse);
     expect(menuItemIsBold(tester, 'menu-rear'), isTrue);
-    expect(menuItemIsBold(tester, 'menu-captions'), isFalse);
+    expect(menuItemIsBold(tester, 'menu-captions'), isTrue);
     expect(menuItemIsBold(tester, 'menu-settings'), isTrue);
     // A menu tap opens the dialog AT that section — never a direct toggle.
     await tester.tap(find.byKey(const Key('menu-rear')));
@@ -1603,7 +1628,37 @@ void main() {
     // Nothing was toggled by the taps.
     expect(menuItemIsBold(tester, 'menu-map'), isTrue);
     expect(menuItemIsBold(tester, 'menu-rear'), isTrue);
-    expect(menuItemIsBold(tester, 'menu-captions'), isFalse);
+    expect(menuItemIsBold(tester, 'menu-captions'), isTrue);
+  });
+
+  testWidgets(
+      'captions are on by default on first run and the toggle persists (#139)',
+      (tester) async {
+    final dir =
+        Directory.systemTemp.createTempSync('storycam-captions-139-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final store = CameraSettingsStore(documentsDirectory: () async => dir);
+    // First run: empty store, no tap — the switch is already on.
+    await openCamera(tester, cameraSettingsStore: store);
+    await tester.ensureVisible(find.byKey(const Key('menu-captions')));
+    await tester.tap(find.byKey(const Key('menu-captions')));
+    await tester.pumpAndSettle();
+    expect(autoCaptionsValue(tester), isTrue);
+    // Toggle off: the choice is persisted to the store.
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    await tester.pumpAndSettle();
+    expect(autoCaptionsValue(tester), isFalse);
+    await tester.tap(find.byTooltip('Close Camera settings'));
+    await tester.pumpAndSettle();
+    // Relaunch with the same store: still off, no tap needed.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    await openCamera(tester, cameraSettingsStore: store);
+    await tester.ensureVisible(find.byKey(const Key('menu-captions')));
+    await tester.tap(find.byKey(const Key('menu-captions')));
+    await tester.pumpAndSettle();
+    expect(autoCaptionsValue(tester), isFalse);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('filter slider switches the filter', (tester) async {
@@ -1827,7 +1882,9 @@ void main() {
       'T2 review prompt is requested on a plain save with captions off',
       (tester) async {
     final review = FakeReviewPrompt();
-    await openCamera(tester, reviewPrompt: review);
+    // Seeded off (#139): captions are on by default now.
+    await openCamera(tester,
+        reviewPrompt: review, cameraSettingsStore: captionsOffStore());
     await recordAndStop(tester);
     // Captions off and no map burn pending: the save itself completes
     // the core loop, so it is the qualifying success moment.
@@ -1869,7 +1926,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordAndStop(tester);
@@ -1911,7 +1968,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordAndStop(tester);
@@ -1934,7 +1991,9 @@ void main() {
     // Variant A: Play reports unavailable (sideloaded build) — the
     // success moment asks, availability says no, nothing is requested.
     final review = FakeReviewPrompt()..available = false;
-    await openCamera(tester, reviewPrompt: review);
+    // Seeded off (#139): the plain save is the success moment here.
+    await openCamera(tester,
+        reviewPrompt: review, cameraSettingsStore: captionsOffStore());
     await recordAndStop(tester);
     expect(find.text('Video saved to gallery'), findsOneWidget);
     // Issue #50: the persistent Share button is gone — the
@@ -1953,7 +2012,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     await tester.pumpWidget(DemoApp(
-        modelManager: model, backgroundCaptions: false));
+        modelManager: model,
+        backgroundCaptions: false,
+        cameraSettingsStore: captionsOffStore()));
     await tester.pumpAndSettle();
     // Issue #46: the camera auto-initialized on open; no 'Open camera' tap.
     expect(find.byTooltip('Start recording'), findsOneWidget);
@@ -2320,6 +2381,22 @@ void main() {
     expect(
         const CameraSettings().copyWith(mapZoom: 17.5).toJson()['mapZoom'],
         17.5);
+    // Issue #139: captions on by default, persisted.
+    expect(const CameraSettings().captionsEnabled, isTrue);
+    expect(CameraSettings.fromJson({}).captionsEnabled, isTrue);
+    expect(
+        CameraSettings.fromJson({'captionsEnabled': false}).captionsEnabled,
+        isFalse);
+    expect(
+        const CameraSettings()
+            .copyWith(captionsEnabled: false)
+            .toJson()['captionsEnabled'],
+        isFalse);
+    expect(
+        CameraSettings.fromJson(const CameraSettings(captionsEnabled: false)
+                .toJson())
+            .captionsEnabled,
+        isFalse);
   });
 
   test('PlaceNameService looks up once per 100 m move, 1.1 s floor',
@@ -2601,7 +2678,9 @@ void main() {
     VideoPlayerPlatform.instance = player;
     addTearDown(() => VideoPlayerPlatform.instance = previousPlayer);
     final captions = FakeCaptionJobNotifier();
-    await openCamera(tester, captions: captions);
+    // Captions off (#139 seed): plain take, no caption job.
+    await openCamera(tester,
+        captions: captions, cameraSettingsStore: captionsOffStore());
     await openLastVideoMenu(tester);
     // Real-frame tile: the mocked thumbnail bytes render as an Image.
     expect(
@@ -2631,7 +2710,7 @@ void main() {
   testWidgets('last-video menu Share opens the share sheet with the file',
       (tester) async {
     final shareCalls = mockShareChannel();
-    await openCamera(tester);
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
     await openLastVideoMenu(tester);
     await tester.tap(find.byKey(const Key('last-video-menu-share')));
     await tester.pumpAndSettle();
@@ -2650,7 +2729,8 @@ void main() {
       'cancelled': false,
     });
     final captions = FakeCaptionJobNotifier();
-    await openCamera(tester, captions: captions);
+    await openCamera(tester,
+        captions: captions, cameraSettingsStore: captionsOffStore());
     await openLastVideoMenu(tester);
     // initState already cleared the notifier once (stale-notification
     // cleanup); Delete's job stop must add exactly one more.
@@ -2675,7 +2755,8 @@ void main() {
       'cancelled': true,
     });
     final captions = FakeCaptionJobNotifier();
-    await openCamera(tester, captions: captions);
+    await openCamera(tester,
+        captions: captions, cameraSettingsStore: captionsOffStore());
     await openLastVideoMenu(tester);
     await tester.tap(find.byKey(const Key('last-video-menu-delete')));
     await tester.pumpAndSettle();
@@ -2721,7 +2802,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordVideoWithFile(tester);
@@ -2795,7 +2876,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordVideoWithFile(tester);
@@ -2836,7 +2917,8 @@ void main() {
   testWidgets(
       'map-only burn runs with captions off and takes the map twin, never the caption label (issue #49)',
       (tester) async {
-    // Captions off (default), map on (default) with location granted:
+    // Captions off (seeded stored value, #139 — on by default now),
+    // map on (default) with location granted:
     // the take burns map-only — no transcription, words = [], the
     // manifest carries snapshots, and the output is the map twin.
     final shareCalls = mockShareChannel(deleteResults: [
@@ -2887,6 +2969,7 @@ void main() {
     final captions = FakeCaptionJobNotifier();
     await openCamera(tester,
         captions: captions,
+        cameraSettingsStore: captionsOffStore(),
         mapLocationService: FakeMapLocationService());
     // The map circle must be on screen for the snapshot tick to capture.
     expect(find.byKey(const Key('map-circle')), findsOneWidget);
@@ -2985,7 +3068,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await openCamera(tester);
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
     await recordVideoWithFile(tester);
     final thumb =
         tester.getRect(find.byKey(const Key('last-video-thumbnail')));
@@ -3008,7 +3091,7 @@ void main() {
   testWidgets(
       'open with no player reports the failure and keeps the thumbnail',
       (tester) async {
-    await openCamera(tester);
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
     await openLastVideoMenu(tester);
     await tester.tap(find.byKey(const Key('last-video-menu-open')));
     await tester.pumpAndSettle();
