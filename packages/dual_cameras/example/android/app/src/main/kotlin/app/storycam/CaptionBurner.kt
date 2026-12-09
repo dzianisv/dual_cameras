@@ -2,7 +2,6 @@ package app.storycam
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaExtractor
@@ -18,8 +17,9 @@ import java.util.concurrent.atomic.AtomicLong
  * Burns karaoke word-highlight captions and/or the map circle (issue #49)
  * into a copy of [mp4Path] — one pass, one output file.
  *
- * Pipeline (all CPU, no GL, no ffmpeg): video track -> MediaCodec decoder ->
- * ImageReader (YUV_420_888) -> ARGB Bitmap -> Canvas karaoke overlay ->
+ * Pipeline (all CPU, no GL, no ffmpeg): video track -> MediaCodec decoder
+ * (byte-buffer mode, flexible YUV via getOutputImage) -> ARGB Bitmap ->
+ * Canvas karaoke overlay ->
  * NV12/I420 -> MediaCodec encoder (byte-buffer mode, exact PTS) ->
  * MediaMuxer, with the original audio track passed through untouched.
  *
@@ -63,7 +63,6 @@ object CaptionBurner {
         // the work; these nullable handles exist only so finally
         // can clean up partial setup.
         var extractorToClean: MediaExtractor? = null
-        var readerToClean: ImageReader? = null
         var decoderToClean: MediaCodec? = null
         var encoderToClean: MediaCodec? = null
         var muxerToClean: MediaMuxer? = null
@@ -108,9 +107,6 @@ object CaptionBurner {
             // Audio passthrough, extracted up-front (short clips; ~1-2 MB).
             val audioSamples = extractAudioSamples(mp4Path)
 
-            val reader = ImageReader.newInstance(w, h,
-                android.graphics.ImageFormat.YUV_420_888, 3)
-                .also { readerToClean = it }
             // Create both codecs first, bounded (issue #139): a
             // creation call wedged inside the HAL has no handle to
             // release, so it runs on a worker thread with a 30 s
@@ -168,7 +164,20 @@ object CaptionBurner {
             watchdogToClean = watchdog
             watchdog.start()
 
-            decoder.configure(srcFormat, reader.surface, null, 0)
+            // Byte-buffer decode (fix round 5, #155): the previous
+            // ImageReader-surface loop never dequeued decoder output
+            // buffers, so the decoder's output pool filled, it stopped
+            // granting input buffers, and the burn wedged at frames=0
+            // ("yielded no input buffer in 30 s" — emulator run
+            // 48299967303; the same shape as the T2 on-device burn
+            // failures). Surface mode requires dequeue+release(render)
+            // per output buffer regardless. Byte-buffer mode with
+            // flexible YUV output removes the surface from the path:
+            // frames come from getOutputImage and every output buffer
+            // is dequeued and released in the pump below.
+            srcFormat.setInteger(MediaFormat.KEY_COLOR_FORMAT,
+                MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            decoder.configure(srcFormat, null, null, 0)
             markProgress() // decoder configure completed
             decoder.start()
             markProgress() // decoder start completed
@@ -189,6 +198,10 @@ object CaptionBurner {
             val argb = IntArray(w * h)
             val yuv = ByteArray(w * h * 3 / 2)
             val info = MediaCodec.BufferInfo()
+            // Separate BufferInfo for the decoder pump: drainEncoder
+            // reuses `info`, and sharing one object between the two
+            // codecs corrupts PTS/flags reads across the pump.
+            val decInfo = MediaCodec.BufferInfo()
             markProgress() // muxer/bitmap setup completed
 
             extractor.selectTrack(videoTrack)
@@ -287,72 +300,108 @@ object CaptionBurner {
                         }
                     }
                 }
-                // Pull decoded frames, caption, and re-encode.
-                var frame: android.media.Image? = null
-                try {
-                    frame = reader.acquireNextImage()
-                } catch (_: IllegalStateException) { /* none yet */ }
-                if (frame != null) {
-                    try {
-                        val tSec = frame.timestamp / 1_000_000_000.0
-                        val burned = framesBurned.incrementAndGet()
-                        markProgress() // frame burned
-                        // Progress heartbeat: the burn is two full-frame
-                        // per-pixel Kotlin loops + software encode per
-                        // frame, so a 15 s clip takes minutes on an
-                        // emulator — log every 10th frame so a stall is
-                        // distinguishable from slow progress.
-                        if (burned % 10 == 1) {
-                            Log.i(TAG, "frame $burned t=${"%.2f".format(tSec)}")
+                // Drain decoder output (byte-buffer mode): every output
+                // buffer is dequeued and released — the previous
+                // surface-mode loop skipped this, which is what wedged
+                // the decoder (output pool full -> no input grants).
+                var drainedOutput = true
+                while (drainedOutput && !decoderOutputDone) {
+                    val outIndex = decoder.dequeueOutputBuffer(decInfo, TIMEOUT_US)
+                    when {
+                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER ->
+                            drainedOutput = false
+                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            markProgress() // decoder output format known
+                            Log.i(TAG, "decoder output format: " +
+                                "${decoder.outputFormat}")
                         }
-                        YuvConverter.toBitmap(frame, bitmap, argb)
-                        // Issue #49: map first (top-left), then karaoke
-                        // (lower-middle, 74% height) — one pass, no overlap.
-                        if (mapFrames != null) {
-                            MapRenderer.draw(canvas, mapFrames, tSec, w, h)
+                        outIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> {
+                            // Deprecated signal; buffer access goes
+                            // through getOutputImage/getOutputBuffer.
                         }
-                        KaraokeRenderer.draw(canvas, words, tSec, w, h)
-                        ArgbToYuv.convert(bitmap, argb, yuv, colorFormat)
-                        // Retry until the encoder takes the frame (never drop).
-                        var queued = false
-                        repeat(50) {
-                            val inIndex = encoder.dequeueInputBuffer(TIMEOUT_US)
-                            if (inIndex >= 0) {
-                                val buf = encoder.getInputBuffer(inIndex)!!
-                                buf.clear()
-                                buf.put(yuv)
-                                encoder.queueInputBuffer(inIndex, 0, yuv.size,
-                                    frame.timestamp / 1000, 0)
-                                queued = true
-                                return@repeat
+                        outIndex >= 0 -> {
+                            markProgress() // decoder output progress
+                            val ptsUs = decInfo.presentationTimeUs
+                            val eos = decInfo.flags and
+                                MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            if (decInfo.size > 0) {
+                                val frame = decoder.getOutputImage(outIndex)
+                                    ?: throw IllegalStateException(
+                                        "decoder ${decoder.codecInfo.name} " +
+                                        "returned no output image for a " +
+                                        "${decInfo.size}-byte frame " +
+                                        "(mime=$mime ${w}x$h)")
+                                try {
+                                    val tSec = ptsUs / 1_000_000.0
+                                    val burned = framesBurned.incrementAndGet()
+                                    markProgress() // frame burned
+                                    // Progress heartbeat: the burn is two
+                                    // full-frame per-pixel Kotlin loops +
+                                    // software encode per frame, so a 15 s
+                                    // clip takes minutes on an emulator —
+                                    // log every 10th frame so a stall is
+                                    // distinguishable from slow progress.
+                                    if (burned % 10 == 1) {
+                                        Log.i(TAG, "frame $burned t=${"%.2f".format(tSec)}")
+                                    }
+                                    YuvConverter.toBitmap(frame, bitmap, argb)
+                                    // Issue #49: map first (top-left),
+                                    // then karaoke (lower-middle, 74%
+                                    // height) — one pass, no overlap.
+                                    if (mapFrames != null) {
+                                        MapRenderer.draw(canvas, mapFrames, tSec, w, h)
+                                    }
+                                    KaraokeRenderer.draw(canvas, words, tSec, w, h)
+                                    ArgbToYuv.convert(bitmap, argb, yuv, colorFormat)
+                                    // Retry until the encoder takes the
+                                    // frame (never drop).
+                                    var queued = false
+                                    repeat(50) {
+                                        val encIn = encoder.dequeueInputBuffer(TIMEOUT_US)
+                                        if (encIn >= 0) {
+                                            val buf = encoder.getInputBuffer(encIn)!!
+                                            buf.clear()
+                                            buf.put(yuv)
+                                            encoder.queueInputBuffer(encIn, 0,
+                                                yuv.size, ptsUs, 0)
+                                            queued = true
+                                            return@repeat
+                                        }
+                                        drainEncoder(false)
+                                    }
+                                    if (!queued) throw IllegalStateException(
+                                        "encoder would not take input buffer")
+                                } finally {
+                                    frame.close()
+                                }
                             }
-                            drainEncoder(false)
+                            decoder.releaseOutputBuffer(outIndex, false)
+                            if (eos) {
+                                decoderOutputDone = true
+                                Log.i(TAG, "decoder EOS after $framesBurned frames")
+                                // Queue encoder EOS, draining encoder
+                                // output while waiting for an input
+                                // buffer so the pump cannot deadlock.
+                                var eosQueued = false
+                                repeat(100) {
+                                    val encIn = encoder.dequeueInputBuffer(TIMEOUT_US)
+                                    if (encIn >= 0) {
+                                        encoder.queueInputBuffer(encIn, 0, 0, 0,
+                                            MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                        eosQueued = true
+                                        return@repeat
+                                    }
+                                    drainEncoder(false)
+                                }
+                                if (!eosQueued) throw IllegalStateException(
+                                    "encoder would not take EOS")
+                                drainEncoder(true)
+                            }
                         }
-                        if (!queued) throw IllegalStateException(
-                            "encoder would not take input buffer")
-                    } finally {
-                        frame.close()
-                    }
-                    drainEncoder(false)
-                } else if (decoderInputDone) {
-                    // No more frames coming; check decoder EOS then end encode.
-                    val outIndex = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
-                    if (outIndex >= 0) {
-                        decoder.releaseOutputBuffer(outIndex, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            decoderOutputDone = true
-                        }
-                    }
-                    if (decoderOutputDone) {
-                        Log.i(TAG, "decoder EOS after $framesBurned frames")
-                        val inIndex = encoder.dequeueInputBuffer(TIMEOUT_US)
-                        if (inIndex >= 0) {
-                            encoder.queueInputBuffer(inIndex, 0, 0, 0,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                        }
-                        drainEncoder(true)
+                        else -> drainedOutput = false
                     }
                 }
+                drainEncoder(false)
             }
         } catch (e: Throwable) {
             // A codec exception after the watchdog fired is the
@@ -381,7 +430,6 @@ object CaptionBurner {
                 try { e.stop() } catch (_: Throwable) {}
                 try { e.release() } catch (_: Throwable) {}
             }
-            try { readerToClean?.close() } catch (_: Throwable) {}
             try { extractorToClean?.release() } catch (_: Throwable) {}
             try { bitmapToClean?.recycle() } catch (_: Throwable) {}
             MapRenderer.reset()
