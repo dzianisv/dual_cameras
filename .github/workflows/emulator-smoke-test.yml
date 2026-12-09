@@ -469,7 +469,7 @@ jobs:
             adb exec-out screencap -p > longrec-ready.png
             python3 tools/emulator_tap.py 'Captions'
             sleep 5
-            out=$(python3 tools/enable_captions.py 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'CAPTIONS SETUP DUMP FAILED: Auto-captions switch state unknown — uiautomator dump failed (emulator failure)';; *) echo 'CAPTIONS SETUP FAILED (issue #86?): Auto-captions could not be turned on — the long leg cannot run its map+captions stop path';; esac; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1; fi
+            out=$(python3 tools/enable_captions.py 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'ANR UNKNOWN'*) echo 'CAPTIONS SETUP UNKNOWN: Auto-captions switch state unknown — system ANR dialog covered the screen on every dump (emulator failure)';; *'DUMP FAILED'*) echo 'CAPTIONS SETUP DUMP FAILED: Auto-captions switch state unknown — uiautomator dump failed (emulator failure)';; *) echo 'CAPTIONS SETUP FAILED (issue #86?): Auto-captions could not be turned on — the long leg cannot run its map+captions stop path';; esac; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1; fi
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-preset.xml
             # Evidence only (issue #146 fix round 2): nothing asserts on
             # ui-preset.xml, so a dump kill here must not fail the leg -

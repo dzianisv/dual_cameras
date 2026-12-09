@@ -56,7 +56,17 @@ def run(cmd, **kw):
 
 
 def logcat():
-    return run(["adb", "logcat", "-d"]).stdout
+    """(text, ok, detail): one logcat read. OBSERVATION RULE
+    (issue #155 R17, the R8 shape): a transport-dead logcat reads
+    as empty forever, so the read's success must travel with the
+    text — "burn never finished or never ran" may only be
+    headlined after successful reads observed the buffer."""
+    r = run(["adb", "logcat", "-d"])
+    if r.returncode == 0:
+        return r.stdout, True, ""
+    detail = (r.stderr or "").strip().splitlines()
+    return r.stdout, False, (detail[-1] if detail
+                             else f"adb logcat exit {r.returncode}")
 
 
 def pull(device_path, local_name):
@@ -127,8 +137,21 @@ def main() -> int:
     deadline = time.time() + args.timeout_secs
     done = None
     stop = None
+    reads_ok = 0
+    reads_failed = 0
+    last_read_ok = False
+    last_error = ""
+    last_text = ""
     while time.time() < deadline:
-        text = logcat()
+        text, ok, detail = logcat()
+        last_text = text
+        last_read_ok = ok
+        if ok:
+            reads_ok += 1
+        else:
+            reads_failed += 1
+            last_error = detail
+            note(f"logcat read failed ({detail}) — retrying")
         for cand in FAILED_RE.finditer(text):
             rest = cand.group('rest')
             # The emulator's MediaCodec decoders (Goldfish and the
@@ -162,9 +185,17 @@ def main() -> int:
             break
         time.sleep(15)
     if done is None:
-        note("MAPBURN FAIL: no [MAPBURN] DONE line in logcat within "
-             f"{args.timeout_secs}s (burn never finished or never ran)")
-        tail = [ln for ln in logcat().splitlines()
+        if last_read_ok and reads_ok > 0:
+            note("MAPBURN FAIL: no [MAPBURN] DONE line in logcat within "
+                 f"{args.timeout_secs}s (burn never finished or never ran)")
+        else:
+            # The buffer was never successfully observed at the
+            # decision point: the burn is unproven, not disproven.
+            note("MAPBURN CHECK BROKEN: logcat read ERRORED — adb "
+                 f"transport failure ({last_error}; {reads_failed} "
+                 f"failed read(s), {reads_ok} successful); the burn "
+                 "is unproven, not disproven")
+        tail = [ln for ln in last_text.splitlines()
                 if "MAPBURN" in ln or "CaptionBurner" in ln]
         note("MAPBURN/CaptionBurner lines seen:\n" + ("\n".join(tail) or "(none)"))
         return fail(log_lines)
