@@ -7,6 +7,7 @@ import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path_provider/path_provider.dart';
 
 // Issue #155 — FGS demo-video driver (Play Console foreground-service
 // declaration). Drives the background caption variant
@@ -17,9 +18,16 @@ import 'package:integration_test/integration_test.dart';
 // emulator and works the notification shade from the host:
 //
 //   1. Camera screen -> Auto-captions ON -> record an 8 s take -> stop.
-//      The recording's background caption job starts (first job also
-//      downloads the speech model, so the progress notification runs
-//      long enough to film).
+//      The recording's background caption job starts. The workflow
+//      pre-stages the pinned speech-model files into the app's
+//      documents dir (a returning user: model already downloaded),
+//      because the CI emulator's network cannot carry the 162 MB
+//      first-run download (run 48282735559: job stuck at
+//      "Preparing speech model" progress 0 for 15 min). The FGS
+//      story being filmed is job execution — extract, transcribe,
+//      burn — which still runs for minutes on the emulator. If the
+//      staged files fail ModelManager's size/SHA-256 receipt gate,
+//      the job falls back to the real download.
 //   2. Enqueue the committed speech fixture
 //      (tools/emulator-feeds/bgjob-speech.mp4, staged by the workflow
 //      into the app cacheDir) so a real caption burn completes on
@@ -42,11 +50,19 @@ import 'package:integration_test/integration_test.dart';
 const String _fixtureOverride =
     String.fromEnvironment('STORYCAM_SPEECH_FIXTURE');
 
+// Resolved at test start from path_provider's getTemporaryDirectory()
+// (the app cacheDir the workflow stages into and pulls from).
+// Directory.systemTemp is NOT the cacheDir in this harness — run
+// 48282735559 wrote the proof file without error yet the workflow's
+// `run-as cp cache/fgs-demo-proof.json` found nothing, and the
+// fixture staged into cache/ would have missed the same way.
+late String _tempDirPath;
+
 String get _fixturePath => _fixtureOverride.isNotEmpty
     ? _fixtureOverride
-    : '${Directory.systemTemp.path}/bgjob-speech.mp4';
+    : '$_tempDirPath/bgjob-speech.mp4';
 
-String get _evidencePath => '${Directory.systemTemp.path}/fgs-demo-proof.json';
+String get _evidencePath => '$_tempDirPath/fgs-demo-proof.json';
 
 const Set<String> _terminalStates = {'succeeded', 'failed', 'cancelled'};
 
@@ -93,6 +109,13 @@ void main() {
       }
 
       Map<String, Object?> legs() => evidence['legs']! as Map<String, Object?>;
+
+      _tempDirPath = (await getTemporaryDirectory()).path;
+      // ignore: avoid_print
+      print('FGSDEMO paths tempDir=$_tempDirPath '
+          'systemTemp=${Directory.systemTemp.path} '
+          'docsDir=${(await getApplicationDocumentsDirectory()).path} '
+          'evidence=$_evidencePath fixture=$_fixturePath');
 
       // Guarantee the proof file exists from the start: a failure in
       // camera/settings setup (before either leg runs) must still
@@ -185,7 +208,7 @@ void main() {
             tester,
             jobs,
             recordJobId,
-            const Duration(minutes: 15),
+            const Duration(minutes: 25),
             leg: 'record',
           );
           legs()['record'] = await _payload(jobs, job, review.requests);
@@ -229,7 +252,7 @@ void main() {
             tester,
             jobs,
             id,
-            const Duration(minutes: 15),
+            const Duration(minutes: 25),
             leg: 'burn',
           );
           legs()['burn'] = await _payload(jobs, job, review.requests);
@@ -269,9 +292,10 @@ void main() {
         await writeEvidence('final');
       }
     },
-    // Budget: camera init + 8 s take + two job lifecycles (first job
-    // downloads the ~160 MB model) + dwells; the workflow allows 75.
-    timeout: const Timeout(Duration(minutes: 45)),
+    // Budget: camera init + 8 s take + two job lifecycles (model
+    // pre-staged by the workflow; download fallback would need the
+    // full budget) + dwells; the workflow allows 105.
+    timeout: const Timeout(Duration(minutes: 75)),
   );
 }
 
@@ -361,12 +385,24 @@ Future<CaptionJob> _pollJobUntil(
 }) async {
   final DateTime deadline = DateTime.now().add(timeout);
   CaptionJob? last;
+  DateTime lastReport = DateTime.now();
   while (DateTime.now().isBefore(deadline)) {
     await tester.pump(const Duration(milliseconds: 100));
     for (final CaptionJob job in await jobs.list()) {
       if (job.id == id) last = job;
     }
     if (last != null && done(last)) return last;
+    // Periodic progress line: a stalled job must be diagnosable
+    // from the run log (moving vs stuck), not only from the final
+    // timeout payload (run 48282735559).
+    if (DateTime.now().difference(lastReport) >=
+        const Duration(seconds: 30)) {
+      lastReport = DateTime.now();
+      // ignore: avoid_print
+      print('FGSDEMO poll leg=$leg job=$id '
+          'state=${last?.state} stage=${last?.stage} '
+          'progress=${last?.progress}');
+    }
     await Future<void>.delayed(const Duration(seconds: 2));
   }
   await tester.pump();

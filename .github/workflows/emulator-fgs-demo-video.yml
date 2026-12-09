@@ -17,6 +17,17 @@
 # exit code — a demo that never showed the notification is a failed
 # demo even if the jobs passed.
 #
+# The speech model is pre-staged: the host downloads the 4 pinned
+# model files from the models-v1 mirror (SHA-256 verified against
+# ModelManager's pins), writes the {"size","sha256"} receipts
+# ModelManager's cache gate checks, and the emulator script copies
+# them into the app's documents dir. This simulates a returning
+# user (model already downloaded) — the FGS story is job
+# execution, and the CI emulator's network cannot carry the
+# 162 MB first-run download (run 48282735559: job at
+# "Preparing speech model" progress 0 for 15 min). If staging ever
+# fails the receipt gate, the job falls back to the real download.
+#
 # SCRIPT RULE (emulator-smoke-test.yml header, run 43491636991):
 # android-emulator-runner executes each line of `script:` as a
 # SEPARATE `sh -c` call, so every command below is self-contained on
@@ -41,7 +52,7 @@ permissions:
 jobs:
   fgs-demo-video:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 105
     steps:
       - name: Check out the repo
         uses: actions/checkout@v4
@@ -67,6 +78,30 @@ jobs:
 
       - name: Install Pillow + imageio-ffmpeg for the evidence checks
         run: python3 -m pip install --quiet pillow imageio-ffmpeg
+
+      - name: Stage pinned speech-model files (host download)
+        run: |
+          mkdir -p fgs-model
+          cd fgs-model
+          for f in base-encoder.int8.onnx base-decoder.int8.onnx base-tokens.txt silero_vad.onnx; do
+            curl -fL --retry 3 -o "$f" "https://github.com/dzianisv/dual_cameras/releases/download/models-v1/$f"
+          done
+          cat > pins.txt <<'PINS'
+          1eaf4df4dc40ec020926955b0f44eb817007fde8ea5702d8e5808df45e3cb895  base-encoder.int8.onnx
+          331c3f61b61ae3480e5e636b78033f9db5e5c4766ac1dcf8404e91698d447bff  base-decoder.int8.onnx
+          b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126  base-tokens.txt
+          a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28  silero_vad.onnx
+          PINS
+          sha256sum -c pins.txt
+          python3 - <<'PY'
+          import hashlib, json, os
+          for name in ["base-encoder.int8.onnx", "base-decoder.int8.onnx", "base-tokens.txt", "silero_vad.onnx"]:
+              data = open(name, "rb").read()
+              receipt = {"size": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+              open(name + ".size", "w").write(json.dumps(receipt))
+              print(name, receipt)
+          PY
+          ls -l
 
       - name: 'Emulator FGS demo video leg (#155)'
         uses: reactivecircus/android-emulator-runner@v2
@@ -99,6 +134,13 @@ jobs:
             adb push tools/emulator-feeds/bgjob-speech.mp4 /data/local/tmp/bgjob-speech.mp4
             adb shell run-as app.storycam cp /data/local/tmp/bgjob-speech.mp4 cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: run-as could not copy the fixture into the app cacheDir'; exit 1)
             adb shell run-as app.storycam ls -l cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: bgjob-speech.mp4 not in the app cacheDir'; exit 1)
+            timeout 15 adb shell ping -c 1 huggingface.co || echo 'NETPROBE: huggingface.co unreachable from emulator'
+            timeout 15 adb shell ping -c 1 github.com || echo 'NETPROBE: github.com unreachable from emulator'
+            adb push fgs-model /data/local/tmp/fgs-model
+            adb shell run-as app.storycam mkdir -p files/sherpa-whisper-base files/app_flutter/sherpa-whisper-base
+            for f in base-encoder.int8.onnx base-encoder.int8.onnx.size base-decoder.int8.onnx base-decoder.int8.onnx.size base-tokens.txt base-tokens.txt.size silero_vad.onnx silero_vad.onnx.size; do adb shell run-as app.storycam cp /data/local/tmp/fgs-model/$f files/sherpa-whisper-base/$f || (echo "MODEL STAGING FAILED: cp $f to files/sherpa-whisper-base"; exit 1); adb shell run-as app.storycam cp /data/local/tmp/fgs-model/$f files/app_flutter/sherpa-whisper-base/$f || (echo "MODEL STAGING FAILED: cp $f to files/app_flutter/sherpa-whisper-base"; exit 1); done
+            adb shell run-as app.storycam ls -l files/app_flutter/sherpa-whisper-base || true
+            adb shell run-as app.storycam ls -l files/sherpa-whisper-base || true
             (nohup python3 tools/fgs_demo_record.py > fgs-recorder.log 2>&1 &) ; sleep 3 ; cat fgs-recorder.log || true
             (cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter test --no-uninstall integration_test/fgs_demo_test.dart); echo $? > fgs-test-exit.txt
             touch fgs-stop.txt
@@ -108,7 +150,7 @@ jobs:
             adb shell run-as app.storycam cp cache/fgs-demo-proof.json /sdcard/Android/data/app.storycam/files/fgs-demo-proof.json || echo 'FGSDEMO: no proof JSON in the app cacheDir to copy out'
             adb pull /sdcard/Android/data/app.storycam/files/fgs-demo-proof.json fgs-demo-proof.json || echo 'FGSDEMO: no proof JSON to pull'
             cat fgs-demo-proof.json || true
-            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|FGSDEMO' > fgs-logcat.txt || true
+            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|FGSDEMO|model_download|ModelDownload' > fgs-logcat.txt || true
             test "$(cat fgs-test-exit.txt)" = "0" || (echo 'FGS DEMO TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
             grep -q 'saw_progress=True backgrounded=True saw_terminal=True' fgs-recorder-done.txt || (echo 'FGS DEMO EVIDENCE MISSING: recorder did not see progress + backgrounded + terminal notification beats'; exit 1)
             adb shell run-as app.storycam cp "$(python3 tools/bgjob_proof_check.py output-path fgs-demo-proof.json)" /sdcard/Android/data/app.storycam/files/fgs-burned.mp4 || (echo 'FGS BURN COPY FAILED: run-as could not copy the burned output out of the app cacheDir'; exit 1)

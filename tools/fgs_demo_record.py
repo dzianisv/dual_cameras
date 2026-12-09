@@ -29,7 +29,7 @@ show the dataSync foreground service doing its job, so this script:
   4. Captures a still (adb exec-out screencap) at every shade-expanded
      moment as frame-level evidence.
   5. Stops early when the workflow touches ./fgs-stop.txt, and writes
-     ./fgs-recorder-done.txt on exit either way. Hard cap 45 min.
+     ./fgs-recorder-done.txt on exit either way. Hard cap 90 min.
 
 State is logged to stdout (the workflow redirects it to
 fgs-recorder.log, uploaded with the artifact).
@@ -45,7 +45,7 @@ SEG_DIR = "fgs-segments"
 STOP_FILE = "fgs-stop.txt"
 DONE_FILE = "fgs-recorder-done.txt"
 SEG_SECONDS = 120
-MAX_SECONDS = 45 * 60
+MAX_SECONDS = 90 * 60
 POLL_SECONDS = 3
 
 
@@ -108,9 +108,36 @@ def screencap(name):
         log(f"screencap {name} failed: {e}")
 
 
+def expand_caption_notification():
+    """Tap the caption notification's expand chevron so its action
+    row (Stop) is on camera. expand-notifications alone leaves the
+    notification collapsed (run 48282735559 stills: progress bar
+    visible, no Stop). Best-effort: locate the notification title
+    in a uiautomator dump and tap the right edge of its bounds;
+    any failure leaves the collapsed shade, which still films the
+    progress bar."""
+    adb("shell", "uiautomator", "dump", "/data/local/tmp/fgs-ui.xml", timeout=20)
+    xml = adb("shell", "cat", "/data/local/tmp/fgs-ui.xml", timeout=20)
+    for title in ("Adding captions", "Captions ready", "No speech detected"):
+        m = re.search(
+            r'text="' + re.escape(title) + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"',
+            xml,
+        )
+        if m:
+            x2, y1, y2 = int(m.group(3)), int(m.group(2)), int(m.group(4))
+            # The chevron sits at the notification's right edge,
+            # level with the title row.
+            adb("shell", "input", "tap", str(x2 - 30), str((y1 + y2) // 2))
+            log(f"expanded '{title}' notification (tap {x2 - 30},{(y1 + y2) // 2})")
+            time.sleep(1)
+            return
+    log("caption notification not found in UI dump; filming collapsed shade")
+
+
 def shade_show(tag):
     adb("shell", "cmd", "statusbar", "expand-notifications")
     time.sleep(2)
+    expand_caption_notification()
     screencap(f"still-{tag}.png")
     time.sleep(5)
     adb("shell", "cmd", "statusbar", "collapse")
