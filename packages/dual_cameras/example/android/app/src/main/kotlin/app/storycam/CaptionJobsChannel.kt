@@ -10,6 +10,7 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
@@ -46,6 +47,17 @@ object CaptionJobScheduler {
     fun enqueueWork(context: Context, jobId: String) {
         val request = OneTimeWorkRequestBuilder<CaptionJobWorker>()
             .setInputData(workDataOf(CaptionJobWorker.KEY_JOB_ID to jobId))
+            // Expedited: a caption job is user-initiated work that
+            // must start promptly and run to completion in the
+            // foreground. Without it, a worker started from the
+            // background (deferred start, process-death restart)
+            // can be denied foreground promotion on API 31+ and
+            // WorkManager stops it after ~10 minutes — mid
+            // download/transcribe/burn. The worker supplies the
+            // required getForegroundInfo() override; when the
+            // expedited quota is exhausted the request degrades to
+            // regular work instead of failing.
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(
             jobId,
@@ -98,10 +110,24 @@ object CaptionJobScheduler {
             val state = infos.firstOrNull()?.state
             when {
                 state == null || state == WorkInfo.State.CANCELLED -> {
+                    // WorkInfo CANCELLED only comes from
+                    // cancelUniqueWork, i.e. a user stop — and stop()
+                    // marks the record CANCELLING first. A record
+                    // that is not CANCELLING but has no live work
+                    // lost its outcome to a system stop or process
+                    // death: settle it as interrupted, not as
+                    // "Captions stopped".
                     CaptionJobStore.update(context, record.id) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
-                            it.state = CaptionJobStore.State.CANCELLED
-                            it.stage = "Captions stopped"
+                            if (it.state == CaptionJobStore.State.CANCELLING) {
+                                it.state = CaptionJobStore.State.CANCELLED
+                                it.stage = "Captions stopped"
+                            } else {
+                                it.state = CaptionJobStore.State.FAILED
+                                it.stage = "Captions failed"
+                                it.error = "Caption job was interrupted. " +
+                                    "Your original video is kept."
+                            }
                         }
                     }
                 }

@@ -1,6 +1,6 @@
 package app.storycam
 
-import android.app.Activity
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -26,12 +26,15 @@ object CaptionsChannel {
     private const val TAG = "Captions"
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) {
+    // Context, not Activity: the only use is cacheDir, and the
+    // headless caption-job worker registers this handler on its own
+    // engine with the application context (CaptionJobWorker).
+    fun handle(context: Context, call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "extractAudio" -> runBg(result) {
                 val mp4 = call.argument<String>("mp4")
                     ?: throw IllegalArgumentException("mp4 required")
-                val wav = File(activity.cacheDir,
+                val wav = File(context.cacheDir,
                     "cap_${System.nanoTime()}.wav").absolutePath
                 AudioExtractor.extractToWav(mp4, wav)
                 wav
@@ -41,7 +44,7 @@ object CaptionsChannel {
                     ?: throw IllegalArgumentException("mp4 required")
                 val words = call.argument<String>("words") ?: "[]"
                 val mapManifest = call.argument<String>("mapManifest")
-                val out = File(activity.cacheDir,
+                val out = File(context.cacheDir,
                     "cap_${System.nanoTime()}_captioned.mp4").absolutePath
                 CaptionBurner.burn(mp4, words, mapManifest, out)
             }

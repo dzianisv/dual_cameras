@@ -26,7 +26,7 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             CaptionsChannel.NAME,
         ).setMethodCallHandler { call, result ->
-            CaptionsChannel.handle(this, call, result)
+            CaptionsChannel.handle(applicationContext, call, result)
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

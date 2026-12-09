@@ -63,6 +63,23 @@ class CaptionJobWorker(
         // the burn genuinely finished.
         private const val CANCEL_GRACE_MS = 5_000L
 
+        // Hard bound on one job. The pipeline is model download
+        // (first run only, tens of MB) + transcription + burn encode
+        // of a short clip: minutes on a slow device, not tens of
+        // minutes. 30 minutes is generous headroom for a slow
+        // network download plus a long clip, while still settling a
+        // hung Dart side (entrypoint error, stuck burn) as FAILED
+        // instead of holding the engine, the foreground service and
+        // a RUNNING record forever. WorkManager imposes no runtime
+        // limit on a foregrounded worker, so the bound lives here.
+        private const val JOB_TIMEOUT_MS = 30 * 60_000L
+
+        // Written when the job ends without the runner reporting an
+        // outcome and without the user stopping it (timeout, system
+        // stop): FAILED with this error, never CANCELLED.
+        private const val INTERRUPTED_ERROR =
+            "Caption job was interrupted. Your original video is kept."
+
         // One group for the process: spawned engines share the loaded
         // Dart snapshot and native libraries with each other.
         @Volatile
@@ -127,6 +144,7 @@ class CaptionJobWorker(
         val outcome = CompletableDeferred<Outcome>()
         var engine: FlutterEngine? = null
         var channel: MethodChannel? = null
+        var captionsChannel: MethodChannel? = null
         try {
             withContext(Dispatchers.Main) {
                 val created = group(applicationContext).createAndRunEngine(
@@ -138,6 +156,41 @@ class CaptionJobWorker(
                     ),
                 )
                 engine = created
+                // Register both handlers before anything else, still
+                // synchronously on the main thread: Dart platform
+                // messages are dispatched on the main thread, so the
+                // runner's first `ready` call cannot be delivered
+                // until this block returns — by then the handlers
+                // exist. (Registering after a suspension point would
+                // reopen the ready-before-handler window and fail
+                // the job with MissingPluginException.)
+                val workerChannel = MethodChannel(
+                    created.dartExecutor.binaryMessenger,
+                    CaptionJobsChannel.NAME,
+                )
+                channel = workerChannel
+                workerChannel.setMethodCallHandler { call, result ->
+                    handleRunnerCall(jobId, call.method, call.arguments, result, outcome)
+                }
+                // The runner's pipeline calls extractAudio /
+                // burnCaptions on the captions channel
+                // (caption_pipeline.dart); the UI engine registers
+                // that handler in MainActivity, but this headless
+                // engine needs its own registration or every job
+                // fails with MissingPluginException. Note:
+                // CaptionsChannel runs its work on a plain background
+                // thread that cannot be cancelled, so a grace-expiry
+                // teardown will not stop an in-flight burn — it may
+                // leave an orphan cache file, but the record outcome
+                // written by the teardown path stays correct.
+                val captions = MethodChannel(
+                    created.dartExecutor.binaryMessenger,
+                    CaptionsChannel.NAME,
+                )
+                captionsChannel = captions
+                captions.setMethodCallHandler { call, result ->
+                    CaptionsChannel.handle(applicationContext, call, result)
+                }
                 try {
                     // Spawned engines need the app's plugins (path
                     // provider, sherpa FFI registrant, analytics):
@@ -148,21 +201,22 @@ class CaptionJobWorker(
                 } catch (t: Throwable) {
                     Log.w(TAG, "plugin registration for job engine", t)
                 }
-                val workerChannel = MethodChannel(
-                    created.dartExecutor.binaryMessenger,
-                    CaptionJobsChannel.NAME,
-                )
-                channel = workerChannel
-                workerChannel.setMethodCallHandler { call, result ->
-                    handleRunnerCall(jobId, call.method, call.arguments, result, outcome)
-                }
                 CaptionJobScheduler.registerEngineCancel(jobId) {
                     Handler(Looper.getMainLooper()).post {
                         workerChannel.invokeMethod("cancel", null)
                     }
                 }
             }
-            return outcome.await()
+            val settled = withTimeoutOrNull(JOB_TIMEOUT_MS) { outcome.await() }
+            if (settled != null) return settled
+            // The runner never sent a terminal call (entrypoint
+            // error before its try, a hung stage): settle the record
+            // as interrupted and let the finally tear the engine
+            // down instead of wedging worker, engine and foreground
+            // service indefinitely.
+            Log.w(TAG, "caption job $jobId timed out; marking interrupted")
+            failInterrupted(jobId)
+            return Outcome.FAILED
         } catch (e: CancellationException) {
             // WorkManager stopped this worker (notification Stop, UI
             // Stop, or REPLACE). Ask the runner to stop and give it a
@@ -177,13 +231,26 @@ class CaptionJobWorker(
                 withTimeoutOrNull(CANCEL_GRACE_MS) { outcome.await() }
             }
             if (acknowledged == null) {
-                CaptionJobStore.update(applicationContext, jobId) {
-                    if (!CaptionJobStore.State.isTerminal(it.state)) {
-                        it.state = CaptionJobStore.State.CANCELLED
-                        it.stage = "Captions stopped"
+                // No acknowledgement inside the grace window: settle
+                // the record here. A user stop (UI Stop or the
+                // notification Stop receiver) goes through
+                // CaptionJobScheduler.stop, which marks the record
+                // CANCELLING before cancelling the work — that marker
+                // is how a user stop is told apart from a system /
+                // WorkManager stop (quota, constraints), which must
+                // settle as FAILED/interrupted, never as
+                // CANCELLED/"Captions stopped".
+                if (isUserStop(jobId)) {
+                    CaptionJobStore.update(applicationContext, jobId) {
+                        if (!CaptionJobStore.State.isTerminal(it.state)) {
+                            it.state = CaptionJobStore.State.CANCELLED
+                            it.stage = "Captions stopped"
+                        }
                     }
+                    CaptionJobNotifications.cancelForeground(applicationContext, jobId)
+                } else {
+                    failInterrupted(jobId)
                 }
-                CaptionJobNotifications.cancelForeground(applicationContext, jobId)
             }
             val settled = CaptionJobStore.get(applicationContext, jobId)
             if (settled?.complete == true) return Outcome.COMPLETED
@@ -194,6 +261,7 @@ class CaptionJobWorker(
                 withContext(Dispatchers.Main) {
                     try {
                         channel?.setMethodCallHandler(null)
+                        captionsChannel?.setMethodCallHandler(null)
                         engine?.destroy()
                     } catch (t: Throwable) {
                         Log.w(TAG, "job engine teardown failed", t)
@@ -279,17 +347,94 @@ class CaptionJobWorker(
                 outcome.complete(Outcome.FAILED)
             }
             "cancelled" -> {
-                CaptionJobStore.update(applicationContext, jobId) {
-                    if (!CaptionJobStore.State.isTerminal(it.state)) {
-                        it.state = CaptionJobStore.State.CANCELLED
-                        it.stage = "Captions stopped"
+                if (isUserStop(jobId)) {
+                    CaptionJobStore.update(applicationContext, jobId) {
+                        if (!CaptionJobStore.State.isTerminal(it.state)) {
+                            it.state = CaptionJobStore.State.CANCELLED
+                            it.stage = "Captions stopped"
+                        }
                     }
+                    CaptionJobNotifications.cancelForeground(applicationContext, jobId)
+                    result.success(null)
+                    outcome.complete(Outcome.CANCELLED)
+                } else {
+                    // The runner acknowledged a `cancel` that this
+                    // worker sent for a system / WorkManager stop,
+                    // not a user stop: settle as interrupted so the
+                    // UI offers Retry instead of claiming the user
+                    // stopped it.
+                    failInterrupted(jobId)
+                    result.success(null)
+                    outcome.complete(Outcome.FAILED)
                 }
-                CaptionJobNotifications.cancelForeground(applicationContext, jobId)
-                result.success(null)
-                outcome.complete(Outcome.CANCELLED)
             }
             else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * Expedited work (see CaptionJobScheduler.enqueueWork) requires
+     * foreground info up front: WorkManager calls this to promote
+     * the worker, including when it starts from the background on
+     * API 31+, where a plain setForeground from a background-started
+     * worker can be denied.
+     */
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val jobId = inputData.getString(KEY_JOB_ID)
+        val record = jobId?.let { CaptionJobStore.get(applicationContext, it) }
+        if (record != null) return foregroundInfo(record)
+        // The record vanished (store reset): doWork will fail the
+        // job as unknown, but WorkManager still needs foreground
+        // info to start the expedited worker.
+        val now = System.currentTimeMillis()
+        return foregroundInfo(
+            CaptionJobStore.Record(
+                id = jobId ?: "",
+                mp4 = "",
+                language = "",
+                state = CaptionJobStore.State.RUNNING,
+                stage = "Preparing speech model",
+                progress = 0,
+                output = null,
+                error = null,
+                noSpeech = false,
+                createdAt = now,
+                updatedAt = now,
+            ),
+        )
+    }
+
+    /**
+     * True when the user stopped this job. Every user stop path
+     * (UI Stop, notification Stop receiver) goes through
+     * CaptionJobScheduler.stop, which marks the record CANCELLING
+     * before signalling the runner and cancelling the work; a
+     * system stop leaves the record RUNNING.
+     */
+    private fun isUserStop(jobId: String): Boolean {
+        val state = CaptionJobStore.get(applicationContext, jobId)?.state
+        return state == CaptionJobStore.State.CANCELLING ||
+            state == CaptionJobStore.State.CANCELLED
+    }
+
+    /**
+     * Settle a non-terminal record as FAILED/interrupted (timeout or
+     * system stop) and post the terminal failure notification.
+     * Terminal records are left untouched: a `complete` that raced
+     * in keeps its outcome.
+     */
+    private fun failInterrupted(jobId: String) {
+        var transitioned = false
+        val updated = CaptionJobStore.update(applicationContext, jobId) {
+            if (!CaptionJobStore.State.isTerminal(it.state)) {
+                it.state = CaptionJobStore.State.FAILED
+                it.stage = "Captions failed"
+                it.error = INTERRUPTED_ERROR
+                transitioned = true
+            }
+        }
+        if (transitioned && updated != null) {
+            CaptionJobNotifications.notifyFailed(applicationContext, updated)
         }
     }
 
