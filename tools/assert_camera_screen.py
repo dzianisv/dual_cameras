@@ -33,7 +33,9 @@ call site is therefore ONE self-contained line:
 Exit 0: camera screen confirmed. Exit 1: not confirmed after the
 attempts — the verdict line distinguishes a genuine not-on-camera-
 screen state from a DUMP FAILED exhaustion (no dump ever succeeded,
-so the screen state is unknown; issue #155). Exit 2: bad usage.
+so the screen state is unknown; issue #155) and from an ANR UNKNOWN
+exhaustion (every successful dump was covered by the system ANR
+dialog, so the screen state behind it is unknown). Exit 2: bad usage.
 """
 
 import os
@@ -62,7 +64,7 @@ def dump_ui(path):
                    capture_output=True)
     try:
         os.remove(path)
-    except FileNotFoundError:
+    except OSError:
         pass
     dump = subprocess.run(
         ["adb", "shell", "uiautomator", "dump", DEVICE_DUMP],
@@ -78,6 +80,25 @@ def dump_ui(path):
         print(f"assert_camera_screen: adb pull failed "
               f"(exit {pull.returncode}): "
               f"{(pull.stdout + pull.stderr).strip()}")
+        return False
+    # A pulled file that is empty or unreadable is no observation at
+    # all — the workflow's inline dump loops require `test -s` for
+    # the same reason (issue #155 R1). Count it as a failed dump so
+    # an all-empty run takes the DUMP FAILED path, not a product
+    # verdict on a dump that never observed anything.
+    try:
+        size = os.path.getsize(path)
+    except OSError as e:
+        print(f"assert_camera_screen: cannot stat pulled dump "
+              f"{path}: {e}")
+        return False
+    if not os.path.isfile(path):
+        print(f"assert_camera_screen: pulled dump {path} is not a "
+              f"regular file - no observation")
+        return False
+    if size == 0:
+        print(f"assert_camera_screen: pulled dump {path} is empty "
+              f"(0 bytes) - no observation")
         return False
     try:
         shutil.copy(path, os.path.basename(path))
@@ -141,6 +162,7 @@ def main(argv):
     path = argv[0]
     dismissals = 0
     successful_dumps = 0
+    non_system_anr_dumps = 0
     for attempt in range(1, MAX_DUMPS + 1):
         if not dump_ui(path):
             print(f"assert_camera_screen: attempt {attempt}/{MAX_DUMPS}: "
@@ -148,9 +170,29 @@ def main(argv):
             if attempt < MAX_DUMPS:
                 time.sleep(5)
             continue
+        # Guard the read (issue #155 R2): a file that vanished or
+        # became unreadable between pull and open must report as a
+        # failed dump, not traceback into the wrappers' product
+        # branch with no verdict line. The dump counts as successful
+        # only once its content is actually in hand (and non-empty).
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                content = f.read()
+        except OSError as e:
+            print(f"assert_camera_screen: attempt {attempt}/{MAX_DUMPS}: "
+                  f"dump failed (cannot read {path}: {e})")
+            if attempt < MAX_DUMPS:
+                time.sleep(5)
+            continue
+        if not content:
+            print(f"assert_camera_screen: attempt {attempt}/{MAX_DUMPS}: "
+                  f"dump failed (empty dump at {path})")
+            if attempt < MAX_DUMPS:
+                time.sleep(5)
+            continue
         successful_dumps += 1
-        with open(path, encoding="utf-8", errors="replace") as f:
-            content = f.read()
+        if SYSTEM_ANR_TEXT not in content:
+            non_system_anr_dumps += 1
         if CAMERA_MARKER in content:
             print(f"assert_camera_screen: PASS ({CAMERA_MARKER!r} present "
                   f"in {path}, attempt {attempt}/{MAX_DUMPS}, "
@@ -185,6 +227,19 @@ def main(argv):
               f"dismissal(s)) - camera screen state unknown "
               f"(uiautomator dump failed on all attempts, emulator "
               f"failure, not a camera-screen verdict)")
+    elif non_system_anr_dumps == 0:
+        # Every successful dump was the system ANR dialog and it
+        # never cleared, so the app screen behind it was never
+        # observed (issue #155 R3). Headline the unknown, not a
+        # not-on-camera-screen verdict; the wrappers branch on the
+        # ANR UNKNOWN marker like DUMP FAILED. Exit stays 1.
+        print(f"assert_camera_screen: ANR UNKNOWN ({CAMERA_MARKER!r} "
+              f"presence unknown after {MAX_DUMPS} dumps, "
+              f"{successful_dumps} successful dumps, all covered by "
+              f"the system ANR dialog, {dismissals} system ANR "
+              f"dismissal(s)) - camera screen state unknown behind "
+              f"system ANR dialog (emulator failure, not a "
+              f"camera-screen verdict)")
     else:
         print(f"assert_camera_screen: FAIL ({CAMERA_MARKER!r} not "
               f"present after {MAX_DUMPS} dumps, {dismissals} system "

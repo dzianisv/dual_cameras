@@ -197,10 +197,24 @@ def box_pixels(img, frac):
 
 def diff_fraction(a_path, b_path, box="preview"):
     """Fraction of region pixels differing by more than the threshold."""
-    a = Image.open(a_path).convert("RGB")
-    b = Image.open(b_path).convert("RGB")
+    # A screencap that is missing, empty, or corrupt is a tool
+    # failure, not a frozen preview (issue #155 R4): report it with
+    # the TOOL FAILED marker (exit stays 1) so wrappers branch on
+    # it instead of headlining "camera frozen" on frames that were
+    # never successfully observed.
+    try:
+        a = Image.open(a_path).convert("RGB")
+        b = Image.open(b_path).convert("RGB")
+    except Exception as e:
+        print(f"preview_diff: TOOL FAILED: cannot read screencap "
+              f"({a_path} / {b_path}): {e} — preview state unknown "
+              f"(screencap/PIL failure, not a frozen-preview verdict)")
+        raise SystemExit(1)
     if a.size != b.size:
-        raise SystemExit(f"size mismatch: {a.size} vs {b.size}")
+        print(f"preview_diff: TOOL FAILED: size mismatch: {a.size} "
+              f"vs {b.size} — preview state unknown (screencap/PIL "
+              f"failure, not a frozen-preview verdict)")
+        raise SystemExit(1)
     pa = box_pixels(a, REGION_BOXES[box]).load()
     pb = box_pixels(b, REGION_BOXES[box]).load()
     bw, bh = box_pixels(a, REGION_BOXES[box]).size
