@@ -171,7 +171,25 @@ def main() -> int:
     # skips check 1) still leaves check 3 with its input — fetching it
     # inside check 1 crashed check 3 with UnboundLocalError when
     # skipped (run 43882036897).
-    text = run(["adb", "logcat", "-d"]).stdout
+    lc = run(["adb", "logcat", "-d"])
+    text = lc.stdout or ""
+    # A failed logcat read (adb transport death) leaves `text`
+    # empty, which would otherwise headline as "no STOP line"
+    # (check 1) and pass the ANR gate by emptiness (check 3) —
+    # absence in a logcat that was never read is not a product
+    # verdict (issue #155 R8). The check is broken, the take is
+    # unproven; genuine wording below requires a successful read.
+    lc_err = ((lc.stderr or "") + " " + text).lower()
+    if (lc.returncode != 0
+            or "no devices/emulators" in lc_err
+            or "device offline" in lc_err
+            or "device not found" in lc_err
+            or "cannot connect to daemon" in lc_err
+            or "error: no devices" in lc_err):
+        return fail("logcat read ERRORED \u2014 adb transport "
+                    f"failure (adb exit {lc.returncode}), the check "
+                    "itself is broken, the take is unproven, "
+                    "not disproven")
 
     # 1. [MAPBURN] STOP line: the take ran long enough, map tick ran.
     # Skipped with --skip-stop-line (camflow leg only): see the flag's
