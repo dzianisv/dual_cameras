@@ -60,7 +60,15 @@
 # launch-to-pre-1 0.00% over ~38 s, then 14.15% 3 s later), longer than
 # the 8 s window — if --live still false-fails, the next step is a
 # cross-pair fallback (live cross-pairs score 4.70-38.49%), not a lower
-# threshold.
+# threshold. TRANSIENT-STALL RETRY (issue #146, gate run 48252220201
+# attempt 2): the pre-check scored 0.00%/0.00% while that run's
+# screenshots showed the camera screen up with feeds — the emulated
+# feed stalls transiently under load, so one frozen triple is not
+# proof of a frozen preview. Each --live check below therefore
+# re-shoots FRESH frames after a 15 s wait and re-checks (pre-check
+# up to 3 rounds, each resume check 2 rounds). The check's purpose is
+# preserved: a genuinely frozen preview scores 0.00% in every round
+# and still fails; only a transient stall that recovers passes.
 # `pidof` alone is NOT enough: run #8 proved a dead app can pass
 # pidof-style checks, and a frozen preview keeps the process alive. A
 # whole-file `cmp` is NOT enough either: it fails on a status-bar clock
@@ -263,16 +271,22 @@ jobs:
             python3 tools/emulator_tap.py 'Open camera' || true
             sleep 20
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            # Pre-check retry (issue #139): one shot-triple can land
-            # on a pixel-static synthetic scene while the preview is
-            # live (gate run 2). Retry up to 3 triples 8 s apart,
-            # re-shooting resume-pre-1/2/3 each attempt; fail only
-            # if every triple is static. The whole retry is ONE
-            # physical line: android-emulator-runner runs each
-            # script line as a separate sh -c (header rule), so a
-            # multi-line loop or a variable set on an earlier line
-            # would not survive (same failure as PR #147 Stage 4).
-            precheck_ok=0; for attempt in 1 2 3; do adb exec-out screencap -p > resume-pre-1.png; sleep 4; adb exec-out screencap -p > resume-pre-2.png; sleep 4; adb exec-out screencap -p > resume-pre-3.png; if python3 tools/preview_diff.py --live resume-pre-1.png resume-pre-2.png resume-pre-3.png --min-diff 0.1; then precheck_ok=1; break; fi; echo "pre-check attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 3 ]; then sleep 8; fi; done; [ "$precheck_ok" -eq 1 ] || (echo 'PRE-CHECK FAILED: no motion in the preview region before backgrounding - the live-preview assertion cannot see motion on this emulator'; exit 1)
+            # Pre-check retry (issues #139 + #146): one shot-triple
+            # can land on a pixel-static synthetic scene while the
+            # preview is live (gate run 2), and the emulated feed
+            # stalls transiently under load (gate run 48252220201
+            # attempt 2: 0.00%/0.00% at this pre-check while its
+            # screenshots showed the camera screen with feeds up).
+            # Retry up to 3 triples 15 s apart, re-shooting
+            # resume-pre-1/2/3 fresh each attempt; fail only if
+            # every triple is static — a persistent freeze still
+            # fails, a transient stall that recovers passes. The
+            # whole retry is ONE physical line:
+            # android-emulator-runner runs each script line as a
+            # separate sh -c (header rule), so a multi-line loop or
+            # a variable set on an earlier line would not survive
+            # (same failure as PR #147 Stage 4).
+            precheck_ok=0; for attempt in 1 2 3; do adb exec-out screencap -p > resume-pre-1.png; sleep 4; adb exec-out screencap -p > resume-pre-2.png; sleep 4; adb exec-out screencap -p > resume-pre-3.png; if python3 tools/preview_diff.py --live resume-pre-1.png resume-pre-2.png resume-pre-3.png --min-diff 0.1; then precheck_ok=1; break; fi; echo "pre-check attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 3 ]; then sleep 15; fi; done; [ "$precheck_ok" -eq 1 ] || (echo 'PRE-CHECK FAILED: no motion in the preview region before backgrounding - the live-preview assertion cannot see motion on this emulator'; exit 1)
             echo 'pre-check: preview region shows motion (live preview before background)'
             # TRACK A: black-guard only — the preview must not be black
             # (the camera opened). NO distinctness check here: front
@@ -292,12 +306,16 @@ jobs:
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             python3 tools/assert_camera_screen.py /tmp/ui-resume.xml || (echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming'; exit 1)
-            adb exec-out screencap -p > resume-after-1.png
-            sleep 4
-            adb exec-out screencap -p > resume-after-2.png
-            sleep 4
-            adb exec-out screencap -p > resume-after-3.png
-            python3 tools/preview_diff.py --live resume-after-1.png resume-after-2.png resume-after-3.png --min-diff 0.1 || (echo 'RESUME FAILED (idle): no motion in the preview region after background/foreground - camera frozen (issue #13)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            # Resume live-motion retry (issue #146): the emulated
+            # feed stalls transiently under load (gate run
+            # 48252220201 attempt 2), so a single frozen triple is
+            # re-checked once with FRESH frames after a 15 s wait.
+            # A genuinely frozen preview after resume scores 0.00%
+            # in both rounds and still fails — the retry only
+            # forgives a stall that recovers. One physical line
+            # (per-line sh -c, header rule), same shape as the
+            # pre-check above.
+            resume_ok=0; for attempt in 1 2; do adb exec-out screencap -p > resume-after-1.png; sleep 4; adb exec-out screencap -p > resume-after-2.png; sleep 4; adb exec-out screencap -p > resume-after-3.png; if python3 tools/preview_diff.py --live resume-after-1.png resume-after-2.png resume-after-3.png --min-diff 0.1; then resume_ok=1; break; fi; echo "resume (idle) attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; [ "$resume_ok" -eq 1 ] || (echo 'RESUME FAILED (idle): no motion in the preview region after background/foreground - camera frozen (issue #13)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             echo 'resume (idle): preview region shows motion after background/foreground (live preview restored)'
             date +%s > /tmp/smoke-rec-start.txt
             python3 tools/emulator_tap.py 'Start recording'
@@ -326,12 +344,11 @@ jobs:
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             python3 tools/assert_camera_screen.py /tmp/ui-resume2.xml || (adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming'; exit 1)
-            adb exec-out screencap -p > resume-after-rec-1.png
-            sleep 4
-            adb exec-out screencap -p > resume-after-rec-2.png
-            sleep 4
-            adb exec-out screencap -p > resume-after-rec-3.png
-            python3 tools/preview_diff.py --live resume-after-rec-1.png resume-after-rec-2.png resume-after-rec-3.png --min-diff 0.1 || (echo 'RESUME FAILED (after recording): no motion in the preview region after background/foreground - camera frozen (issue #13)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            # Resume live-motion retry (issue #146): same one-retry
+            # treatment as the idle resume check above — fresh
+            # frames after a 15 s wait, two frozen rounds still
+            # fail. One physical line (per-line sh -c).
+            resume_rec_ok=0; for attempt in 1 2; do adb exec-out screencap -p > resume-after-rec-1.png; sleep 4; adb exec-out screencap -p > resume-after-rec-2.png; sleep 4; adb exec-out screencap -p > resume-after-rec-3.png; if python3 tools/preview_diff.py --live resume-after-rec-1.png resume-after-rec-2.png resume-after-rec-3.png --min-diff 0.1; then resume_rec_ok=1; break; fi; echo "resume (after recording) attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; [ "$resume_rec_ok" -eq 1 ] || (echo 'RESUME FAILED (after recording): no motion in the preview region after background/foreground - camera frozen (issue #13)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             echo 'resume (after recording): preview region shows motion after background/foreground (live preview restored)'
             # Issue #86: the Settings sheet must not rebuild on camera
             # stats ticks (~2/s before the fix) — uiautomator cannot
@@ -346,18 +363,27 @@ jobs:
             python3 tools/emulator_tap.py 'Map'
             sleep 3
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86.xml
+            # Dump-failure retry (issue #146 fix round 2): a 137 kill of
+            # the raw dump line must not fail the step before the
+            # grep-miss re-dump branch below can run. The retry re-runs
+            # ONLY dump+pull (up to 4 attempts, 3 s apart, each logged)
+            # - no re-tap, so sheet-open semantics are unchanged; a dump
+            # that still fails reports DUMP FAILED, distinct from a
+            # genuine not-open sheet.
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86.xml && test -s /tmp/ui-sheet86.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (sheet-open check)'; exit 1)
             cp /tmp/ui-sheet86.xml ui-sheet86.xml || true
-            grep -q 'Camera settings' /tmp/ui-sheet86.xml || (sleep 5; adb shell rm -f /data/local/tmp/ui.xml; adb shell uiautomator dump /data/local/tmp/ui.xml; adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86.xml; cp /tmp/ui-sheet86.xml ui-sheet86.xml || true; grep -q 'Camera settings' /tmp/ui-sheet86.xml || (echo 'SHEET86 FAILED: Settings sheet did not open (no Camera settings in dump)'; exit 1))
+            grep -q 'Camera settings' /tmp/ui-sheet86.xml || (sleep 5; dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86.xml && test -s /tmp/ui-sheet86.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 re-dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 re-dump attempt $dump_attempt/4 failed - no retries left"; fi; done; cp /tmp/ui-sheet86.xml ui-sheet86.xml || true; [ "$dump_ok" -eq 1 ] || { echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (sheet-open re-dump)'; exit 1; }; grep -q 'Camera settings' /tmp/ui-sheet86.xml || (echo 'SHEET86 FAILED: Settings sheet did not open (no Camera settings in dump)'; exit 1))
             echo 'SHEET86: sheet open at Map section'
             N0=$(adb logcat -d | grep -c 'SHEET86. REBUILD' || true); sleep 30; N1=$(adb logcat -d | grep -c 'SHEET86. REBUILD' || true); echo "SHEET86 REBUILDS before=$N0 after=$N1 idle30s=$((N1-N0))"; test $((N1-N0)) -le 3 || (echo 'SHEET86 FAILED: sheet rebuilt more than 3 times in 30 s idle — stats ticks are still rebuilding it'; exit 1)
             echo 'SHEET86: rebuild rate OK (at most 3 rebuilds in 30 s idle)'
             python3 tools/emulator_tap.py 'Location circle'
             sleep 2
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-off.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-off.xml
+            # Dump-failure retry (issue #146 fix round 2): retry ONLY
+            # dump+pull, never the Location circle tap - first-try
+            # semantics are preserved; a dump that still fails after
+            # 4 attempts reports DUMP FAILED, not a switch failure.
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-off.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-off.xml && test -s /tmp/ui-sheet86-off.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 OFF dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 OFF dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (Location circle OFF check - switch state unknown, tap not retried)'; exit 1)
             cp /tmp/ui-sheet86-off.xml ui-sheet86-off.xml || true
             python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('/tmp/ui-sheet86-off.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Location circle') or (n.get('content-desc') or '').startswith('Location circle')) and n.get('checked') is not None]; print('SHEET86 Location circle checked states after OFF tap:', states); sys.exit(0 if states and all(s=='false' for s in states) else 1)" || (echo 'SHEET86 FAILED: Location circle switch did not read OFF after the first-try tap'; exit 1)
             echo 'SHEET86: map toggle OFF took effect first-try (switch reads OFF)'
@@ -365,8 +391,11 @@ jobs:
             python3 tools/emulator_tap.py 'Location circle'
             sleep 2
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-on.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-on.xml
+            # Dump-failure retry (issue #146 fix round 2): retry ONLY
+            # dump+pull, never the Location circle tap - first-try
+            # semantics are preserved; a dump that still fails after
+            # 4 attempts reports DUMP FAILED, not a switch failure.
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-on.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-on.xml && test -s /tmp/ui-sheet86-on.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 ON dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 ON dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (Location circle ON check - switch state unknown, tap not retried)'; exit 1)
             cp /tmp/ui-sheet86-on.xml ui-sheet86-on.xml || true
             python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('/tmp/ui-sheet86-on.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Location circle') or (n.get('content-desc') or '').startswith('Location circle')) and n.get('checked') is not None]; print('SHEET86 Location circle checked states after ON tap:', states); sys.exit(0 if states and all(s=='true' for s in states) else 1)" || (echo 'SHEET86 FAILED: Location circle switch did not read ON after the first-try tap'; exit 1)
             echo 'SHEET86: map toggle ON took effect first-try (switch reads ON — map restored for the 6 s take)'
@@ -431,8 +460,11 @@ jobs:
             sleep 5
             python3 tools/enable_captions.py || (echo 'CAPTIONS SETUP FAILED (issue #86?): Auto-captions could not be turned on — the long leg cannot run its map+captions stop path'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-preset.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-preset.xml
+            # Evidence only (issue #146 fix round 2): nothing asserts on
+            # ui-preset.xml, so a dump kill here must not fail the leg -
+            # dump+pull are non-fatal.
+            adb shell uiautomator dump /data/local/tmp/ui.xml || echo 'ui-preset evidence dump failed (non-fatal - nothing asserts on it)'
+            adb pull /data/local/tmp/ui.xml /tmp/ui-preset.xml || echo 'ui-preset evidence pull failed (non-fatal - nothing asserts on it)'
             cp /tmp/ui-preset.xml ui-preset.xml || true
             adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
             sleep 2
@@ -452,10 +484,16 @@ jobs:
             adb shell pidof app.storycam && echo 'T+30: APP ALIVE' || (echo 'T+30: APP DEAD (pidof empty) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             adb exec-out screencap -p > longrec-t30.png
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-30s.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-30s.xml
+            # Dump-failure retry (issue #146 fix round 2): a 137 kill of
+            # the raw dump line must not fail the step before the
+            # grep-miss re-dump branch below can run. The retry re-runs
+            # ONLY dump+pull (up to 4 attempts, 3 s apart, each logged)
+            # - #81 semantics unchanged (the take keeps recording; a
+            # dump that still fails reports DUMP FAILED, distinct from
+            # NOT RECORDING).
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-30s.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-30s.xml && test -s /tmp/ui-30s.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "T+30 dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "T+30 dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'T+30 DUMP FAILED: uiautomator dump failed after 4 attempts (Stop-button check could not run, issue #81)'; exit 1)
             cp /tmp/ui-30s.xml ui-30s.xml || true
-            grep -q 'Stop recording' /tmp/ui-30s.xml || (sleep 5; adb shell rm -f /data/local/tmp/ui.xml; adb shell uiautomator dump /data/local/tmp/ui.xml; adb pull /data/local/tmp/ui.xml /tmp/ui-30s.xml; cp /tmp/ui-30s.xml ui-30s.xml || true; grep -q 'Stop recording' /tmp/ui-30s.xml || (echo 'T+30: NOT RECORDING (no Stop button — take stopped early or UI frozen, issue #81)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1))
+            grep -q 'Stop recording' /tmp/ui-30s.xml || (sleep 5; dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-30s.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-30s.xml && test -s /tmp/ui-30s.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "T+30 re-dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "T+30 re-dump attempt $dump_attempt/4 failed - no retries left"; fi; done; cp /tmp/ui-30s.xml ui-30s.xml || true; [ "$dump_ok" -eq 1 ] || { echo 'T+30 DUMP FAILED: uiautomator dump failed after 4 attempts (Stop-button re-dump, issue #81 check could not run)'; exit 1; }; grep -q 'Stop recording' /tmp/ui-30s.xml || (echo 'T+30: NOT RECORDING (no Stop button — take stopped early or UI frozen, issue #81)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1))
             echo 'T+30: STILL RECORDING (Stop button present)'
             if grep -q -i 'responding' /tmp/ui-30s.xml; then echo 'T+30: ANR DIALOG PRESENT — app locked (issue #81)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; fi
             sleep 5
@@ -463,10 +501,13 @@ jobs:
             adb shell pidof app.storycam && echo 'T+35: APP ALIVE' || (echo 'T+35: APP DEAD (pidof empty) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             adb exec-out screencap -p > longrec-t35.png
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-35s.xml
-            adb shell uiautomator dump /data/local/tmp/ui.xml
-            adb pull /data/local/tmp/ui.xml /tmp/ui-35s.xml
+            # Dump-failure retry (issue #146 fix round 2): same
+            # dump-only retry as T+30 - a 137 kill must not fail the
+            # step before the grep-miss re-dump branch; #81 semantics
+            # unchanged, DUMP FAILED distinct from NOT RECORDING.
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-35s.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-35s.xml && test -s /tmp/ui-35s.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "T+35 dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "T+35 dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'T+35 DUMP FAILED: uiautomator dump failed after 4 attempts (Stop-button check could not run, issue #81)'; exit 1)
             cp /tmp/ui-35s.xml ui-35s.xml || true
-            grep -q 'Stop recording' /tmp/ui-35s.xml || (sleep 5; adb shell rm -f /data/local/tmp/ui.xml; adb shell uiautomator dump /data/local/tmp/ui.xml; adb pull /data/local/tmp/ui.xml /tmp/ui-35s.xml; cp /tmp/ui-35s.xml ui-35s.xml || true; grep -q 'Stop recording' /tmp/ui-35s.xml || (echo 'T+35: NOT RECORDING (no Stop button — take stopped early or UI frozen, issue #81)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1))
+            grep -q 'Stop recording' /tmp/ui-35s.xml || (sleep 5; dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-35s.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-35s.xml && test -s /tmp/ui-35s.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "T+35 re-dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "T+35 re-dump attempt $dump_attempt/4 failed - no retries left"; fi; done; cp /tmp/ui-35s.xml ui-35s.xml || true; [ "$dump_ok" -eq 1 ] || { echo 'T+35 DUMP FAILED: uiautomator dump failed after 4 attempts (Stop-button re-dump, issue #81 check could not run)'; exit 1; }; grep -q 'Stop recording' /tmp/ui-35s.xml || (echo 'T+35: NOT RECORDING (no Stop button — take stopped early or UI frozen, issue #81)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1))
             echo 'T+35: STILL RECORDING (Stop button present)'
             if grep -q -i 'responding' /tmp/ui-35s.xml; then echo 'T+35: ANR DIALOG PRESENT — app locked (issue #81)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; fi
             sleep 5
@@ -673,8 +714,12 @@ jobs:
             sleep 3
             adb exec-out screencap -p > edge35-camera.png
             adb shell rm -f /data/local/tmp/ui35.xml
-            adb shell uiautomator dump /data/local/tmp/ui35.xml
-            adb pull /data/local/tmp/ui35.xml ui35.xml || true
+            # Dump-failure retry (issue #146 fix round 2): a 137 kill of
+            # the raw dump line must not fail the step; retry ONLY
+            # dump+pull (up to 4 attempts, 3 s apart, each logged). A
+            # dump that still fails reports DUMP FAILED, distinct from
+            # the camera screen not opening.
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui35.xml; rm -f ui35.xml; adb shell uiautomator dump /data/local/tmp/ui35.xml && adb pull /data/local/tmp/ui35.xml ui35.xml && test -s ui35.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "EDGE35 dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "EDGE35 dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'EDGE35 DUMP FAILED: uiautomator dump failed after 4 attempts (API 35 camera-screen check)'; exit 1)
             grep -q 'StoryCam' ui35.xml || (echo 'EDGE35 FAILED: StoryCam title not in UI dump - camera screen did not open'; exit 1)
             echo 'EDGE35: camera screen open on API 35 (screenshots edge35-launch.png / edge35-camera.png)'
 

@@ -27,6 +27,8 @@ import xml.etree.ElementTree as ET
 NEEDLE = "Auto-captions"
 UI_XML = "/tmp/ui-captions.xml"
 MAX_ATTEMPTS = 3
+DUMP_MAX_ATTEMPTS = 5
+DUMP_RETRY_SLEEP_SECS = 4
 
 
 def run(cmd, **kw):
@@ -45,17 +47,45 @@ def switch_checked():
     # cannot get idle state — the pull then fetches a STALE device
     # file and this reads a tree from before the sheet opened.
     # Delete both files first, so a dump that writes nothing fails
-    # loudly here (caught by main's retry) instead of silently
-    # serving a stale tree.
-    run(["adb", "shell", "rm", "-f", "/data/local/tmp/ui.xml"])
-    try:
-        os.remove(UI_XML)
-    except FileNotFoundError:
-        pass
-    run(["adb", "shell", "uiautomator", "dump", "/data/local/tmp/ui.xml"],
-        check=True)
-    run(["adb", "pull", "/data/local/tmp/ui.xml", UI_XML], check=True)
-    root = ET.parse(UI_XML).getroot()
+    # loudly here instead of silently serving a stale tree.
+    # DUMP-RETRY RULE (issue #146): a dump FAILURE (non-zero exit
+    # including the guest-memory SIGKILL 137, missing/empty pulled
+    # file, unparseable XML) is not evidence the switch is absent,
+    # so the dump itself retries up to DUMP_MAX_ATTEMPTS times,
+    # logging each retry with its exit code, before the failure
+    # reaches main's attempt loop (same treatment as
+    # tools/emulator_tap.py).
+    root = None
+    for dump_attempt in range(1, DUMP_MAX_ATTEMPTS + 1):
+        try:
+            run(["adb", "shell", "rm", "-f", "/data/local/tmp/ui.xml"])
+            try:
+                os.remove(UI_XML)
+            except FileNotFoundError:
+                pass
+            run(["adb", "shell", "uiautomator", "dump",
+                 "/data/local/tmp/ui.xml"], check=True)
+            run(["adb", "pull", "/data/local/tmp/ui.xml", UI_XML],
+                check=True)
+            if not os.path.exists(UI_XML) or os.path.getsize(UI_XML) == 0:
+                raise subprocess.CalledProcessError(
+                    1, ["adb", "pull", "/data/local/tmp/ui.xml", UI_XML],
+                    output="pulled ui.xml is missing or empty")
+            root = ET.parse(UI_XML).getroot()
+            break
+        except (subprocess.CalledProcessError, ET.ParseError,
+                OSError) as e:
+            code = getattr(e, "returncode", None)
+            detail = (f"exit {code}" if code is not None
+                      else f"{type(e).__name__}: {e}")
+            if dump_attempt >= DUMP_MAX_ATTEMPTS:
+                print(f"uiautomator dump failed: {detail} — giving "
+                      f"up after {DUMP_MAX_ATTEMPTS} dump attempts")
+                raise
+            print(f"uiautomator dump failed: {detail} — dump retry "
+                  f"{dump_attempt + 1}/{DUMP_MAX_ATTEMPTS} after "
+                  f"{DUMP_RETRY_SLEEP_SECS} s")
+            time.sleep(DUMP_RETRY_SLEEP_SECS)
     matches = []
     for node in root.iter("node"):
         text = node.get("text") or ""
