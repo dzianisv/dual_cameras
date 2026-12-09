@@ -53,6 +53,17 @@ void main() {
     }
   });
 
+  test('fromMap parses the noSpeech flag, defaulting to false', () {
+    // Issue #139: the native list payload must carry the runner's
+    // complete noSpeech flag through; Dart defaults to false when
+    // the key is absent.
+    CaptionJob parse(Map<Object?, Object?> extra) => CaptionJob.fromMap(
+        {'id': 'one', 'state': 'succeeded', 'progress': 100, ...extra});
+    expect(parse({'noSpeech': true}).noSpeech, isTrue);
+    expect(parse({'noSpeech': false}).noSpeech, isFalse);
+    expect(parse({}).noSpeech, isFalse);
+  });
+
   test('cancelling jobs remain active but cannot be stopped twice', () {
     final job = CaptionJob.fromMap(
         {'id': 'one', 'state': 'cancelling', 'progress': 120});

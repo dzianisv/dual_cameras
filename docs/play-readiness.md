@@ -165,7 +165,9 @@ by Den 2026-11-14); the $25 fee is paid. It is no longer a gate.
   job-poll diff in `_refreshJobs()` when a caption job's burn
   succeeds (once per job; a job already succeeded at first
   observation, a failed/cancelled job, and a no-speech finish never
-  prompt), never first open, never the Share tap, never a failed
+  prompt — the no-speech case needs the native `list` payload to
+  carry the runner's noSpeech flag through, a native-side
+  requirement), never first open, never the Share tap, never a failed
   burn). Sideloaded builds are a silent no-op (`isAvailable()`
   false, or the platform call throws — swallowed). Play throttles
   display itself, so the dialog only shows on a Play-installed build.

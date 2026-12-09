@@ -19,6 +19,7 @@ class FakeJobs extends CaptionJobs {
   bool notifications = true;
   bool failOpen = false;
   bool failList = false;
+  bool failEnqueue = false;
   final List<String> enqueued = [],
       enqueuedLanguages = [],
       stopped = [],
@@ -36,6 +37,7 @@ class FakeJobs extends CaptionJobs {
   Future<bool> notificationsEnabled() async => notifications;
   @override
   Future<String> enqueue(String mp4, {String language = ''}) async {
+    if (failEnqueue) throw StateError('enqueue failed');
     enqueued.add(mp4);
     enqueuedLanguages.add(language);
     return 'new-job';
@@ -444,7 +446,8 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('background burn failure never requests the review',
+  testWidgets(
+      'background burn failure and cancellation never request the review',
       (tester) async {
     final review = FakeReviewPrompt();
     await launch(tester, reviewPrompt: review);
@@ -466,6 +469,51 @@ void main() {
           progress: 40,
           error: 'Caption burn failed.')
     ];
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    // Same rule for a cancelled job: observed active, then cancelling,
+    // then cancelled — still no prompt.
+    jobs.jobs = [
+      ...jobs.jobs,
+      const CaptionJob(
+          id: 'two',
+          state: 'running',
+          stage: 'Adding captions',
+          progress: 60)
+    ];
+    await pollJobs(tester);
+    jobs.jobs = [
+      jobs.jobs.first,
+      const CaptionJob(
+          id: 'two', state: 'cancelling', stage: 'Stopping', progress: 60)
+    ];
+    await pollJobs(tester);
+    jobs.jobs = [
+      jobs.jobs.first,
+      const CaptionJob(
+          id: 'two', state: 'cancelled', stage: 'Stopped', progress: 60)
+    ];
+    await pollJobs(tester);
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'a failed background enqueue saves the original and never requests the review',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    jobs.failEnqueue = true;
+    await launch(tester, reviewPrompt: review);
+    await recordWithCaptions(tester);
+    // The enqueue threw: the original is saved, the queue error shows,
+    // and no prompt fires at save or on later polls (foreground
+    // parity: a failed burn never prompts).
+    expect(saved.where((method) => method == 'putVideo').length, 1);
+    // The status line joins the save message and the queue error.
+    expect(find.textContaining('Video saved to gallery'), findsOneWidget);
+    expect(find.textContaining('Could not queue captions'), findsWidgets);
     await pollJobs(tester);
     await pollJobs(tester);
     expect(review.requests, 0);

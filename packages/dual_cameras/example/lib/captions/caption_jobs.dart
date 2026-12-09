@@ -61,9 +61,10 @@ class CaptionJob {
 
   /// True when the take had no speech: the isolate runner reports
   /// `complete` with `noSpeech: true` and the original as the output
-  /// (nothing burned), and the native list payload carries that flag
-  /// through so the UI can tell a no-speech finish from a burn success
-  /// (issue #139). Absent from the payload = false.
+  /// (nothing burned). Native-side requirement (issue #139): the
+  /// native `list` payload must carry the runner's `complete`
+  /// noSpeech flag through, so the UI can tell a no-speech finish
+  /// from a burn success. Dart defaults to false when absent.
   final bool noSpeech;
   bool get canStop => state == 'queued' || state == 'running';
   bool get active => canStop || state == 'cancelling';
