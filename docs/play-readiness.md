@@ -146,6 +146,14 @@ by Den 2026-11-14); the $25 fee is paid. It is no longer a gate.
   Workflow files are pushed via the gh CLI / PR like any other file
   (`ios-build.yml` landed via PR #28; PRs #33/#34 merged the same
   way).
+- **Auto-captions on by default — #139 (PR #144).** `captionsEnabled` in
+  `CameraSettings` defaults true, persisted; a stored false is honored.
+  The ~162 MB speech model pre-downloads at startup regardless of the
+  toggle (progress in the notification shade); the original is always
+  saved first, captions burn after — recording is never blocked, and
+  no-speech/failure falls back to the plain original. Why: 11 lifetime
+  acquisitions, install base 2, 0 errors, ~2.5 sessions/user — try-and-delete;
+  the differentiator must be visible in the first session.
 - **In-app review prompt — wired in #37 (v0.5.11), trigger fixed in
   #139.** The app asks Play for a review at each qualifying success
   moment — a plain save with no caption/map burn pending, or a burn
