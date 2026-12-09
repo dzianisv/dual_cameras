@@ -42,7 +42,8 @@ class CaptionJob {
       required this.stage,
       required this.progress,
       this.output,
-      this.error});
+      this.error,
+      this.noSpeech = false});
 
   factory CaptionJob.fromMap(Map<Object?, Object?> map) => CaptionJob(
         id: map['id'] as String,
@@ -51,11 +52,19 @@ class CaptionJob {
         progress: ((map['progress'] as num?)?.toInt() ?? 0).clamp(0, 100),
         output: map['output'] as String?,
         error: map['error'] as String?,
+        noSpeech: map['noSpeech'] == true,
       );
 
   final String id, state, stage;
   final int progress;
   final String? output, error;
+
+  /// True when the take had no speech: the isolate runner reports
+  /// `complete` with `noSpeech: true` and the original as the output
+  /// (nothing burned), and the native list payload carries that flag
+  /// through so the UI can tell a no-speech finish from a burn success
+  /// (issue #139). Absent from the payload = false.
+  final bool noSpeech;
   bool get canStop => state == 'queued' || state == 'running';
   bool get active => canStop || state == 'cancelling';
   bool get ready => state == 'succeeded' && output != null;

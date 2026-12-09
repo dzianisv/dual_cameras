@@ -160,9 +160,13 @@ by Den 2026-11-14); the $25 fee is paid. It is no longer a gate.
   that just saved the enhanced video to the gallery — and Play's own
   quota decides whether the dialog shows (`in_app_review`, behind the
   `ReviewPrompt` facade in `lib/review_prompt.dart`; triggers are the
-  no-burn save in `_stop()` and the burn-success path in
-  `_captionVideo()`, never first open, never the Share tap, never a
-  failed burn). Sideloaded builds are a silent no-op (`isAvailable()`
+  no-burn save in `_stop()`, the burn-success path in
+  `_captionVideo()`, and — in the background-jobs variant — the
+  job-poll diff in `_refreshJobs()` when a caption job's burn
+  succeeds (once per job; a job already succeeded at first
+  observation, a failed/cancelled job, and a no-speech finish never
+  prompt), never first open, never the Share tap, never a failed
+  burn). Sideloaded builds are a silent no-op (`isAvailable()`
   false, or the platform call throws — swallowed). Play throttles
   display itself, so the dialog only shows on a Play-installed build.
 - **Analytics events — done (issue #38).** The skill's funnel events
