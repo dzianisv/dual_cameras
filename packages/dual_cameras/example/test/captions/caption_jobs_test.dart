@@ -64,6 +64,58 @@ void main() {
     expect(parse({}).noSpeech, isFalse);
   });
 
+  test('list forwards a completed no-speech job from the native payload',
+      () async {
+    // Issue #139 native scheduler: the worker writes the runner's
+    // `complete` outcome into the job record and `list` forwards it
+    // as state/complete/noSpeech/output. A no-speech finish must
+    // parse as ready + noSpeech so _refreshJobs does not request a
+    // review for it; a burn finish parses ready + !noSpeech.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(CaptionJobs.channel, (call) async {
+      if (call.method == 'list') {
+        return [
+          {
+            'id': 'quiet',
+            'state': 'succeeded',
+            'status': 'succeeded',
+            'stage': 'No speech detected',
+            'progress': 100,
+            'complete': true,
+            'noSpeech': true,
+            'output': '/source.mp4',
+            'error': null,
+          },
+          {
+            'id': 'burned',
+            'state': 'succeeded',
+            'status': 'succeeded',
+            'stage': 'Captions ready',
+            'progress': 100,
+            'complete': true,
+            'noSpeech': false,
+            'output': '/captioned.mp4',
+            'error': null,
+          },
+        ];
+      }
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(CaptionJobs.channel, null));
+
+    final jobs = await CaptionJobs().list();
+    final quiet = jobs.firstWhere((job) => job.id == 'quiet');
+    expect(quiet.ready, isTrue);
+    expect(quiet.noSpeech, isTrue);
+    expect(quiet.label, 'No speech detected');
+    final burned = jobs.firstWhere((job) => job.id == 'burned');
+    expect(burned.ready, isTrue);
+    expect(burned.noSpeech, isFalse);
+    expect(burned.label, 'Captions ready');
+  });
+
   test('cancelling jobs remain active but cannot be stopped twice', () {
     final job = CaptionJob.fromMap(
         {'id': 'one', 'state': 'cancelling', 'progress': 120});

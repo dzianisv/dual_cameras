@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Required in release builds for the first-use caption model download. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.CAMERA" />
@@ -9,6 +10,13 @@
     <!-- gal: saving to the gallery on legacy devices (no-op on API 30+). -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
+    <!-- Background caption jobs (issue #139): progress notifications
+         with a Stop action, shown by the WorkManager foreground
+         service while a job runs headlessly. FOREGROUND_SERVICE_DATA_SYNC
+         is required on API 34+ for the dataSync foreground type. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <application
         android:label="StoryCam"
         android:name="${applicationName}"
@@ -46,6 +54,25 @@
              cache-path is the required root; files-path covers any future
              app-private file. Exported false, grantUriPermissions true —
              the share intent carries FLAG_GRANT_READ_URI_PERMISSION. -->
+        <!-- Background caption jobs (issue #139): the WorkManager
+             foreground service that carries the progress
+             notification, merged over the work-runtime declaration
+             with the dataSync type the worker requests (required by
+             the SpecifyForegroundServiceType lint and by API 34+). -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+        <!-- Background caption jobs (issue #139): the progress
+             notification's Stop button. Exported false — only this
+             app's PendingIntent reaches it. -->
+        <receiver
+            android:name=".CaptionJobStopReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="app.storycam.action.STOP_CAPTION_JOB" />
+            </intent-filter>
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

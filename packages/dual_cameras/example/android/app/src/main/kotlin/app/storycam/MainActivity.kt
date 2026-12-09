@@ -26,13 +26,22 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             CaptionsChannel.NAME,
         ).setMethodCallHandler { call, result ->
-            CaptionsChannel.handle(this, call, result)
+            CaptionsChannel.handle(applicationContext, call, result)
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             ShareChannel.NAME,
         ).setMethodCallHandler { call, result ->
             ShareChannel.handle(this, call, result)
+        }
+        // Background caption jobs (issue #139): the UI-side bridge.
+        // The headless worker speaks the runner protocol on its own
+        // engine under the same channel name (CaptionJobWorker).
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            CaptionJobsChannel.NAME,
+        ).setMethodCallHandler { call, result ->
+            CaptionJobsChannel.handle(this, call, result)
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
