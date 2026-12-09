@@ -13,8 +13,9 @@ import 'caption_models.dart';
 /// Why a model download failed, as a short analytics-safe code (issue
 /// #153). The classes separate what the user or the network can fix
 /// (`download`), a server-side problem (`server`), bytes that failed the
-/// pinned size/hash gate (`verification`), local storage (`storage`),
-/// and a user stop (`stopped`) — so field telemetry can tell them apart
+/// pinned size/hash gate (`verification`), exhausted device storage
+/// (`storage` — ENOSPC/EDQUOT only, see [_isStorageExhausted]), and a
+/// user stop (`stopped`) — so field telemetry can tell them apart
 /// instead of collapsing everything into one bucket.
 enum ModelDownloadFailure { download, server, verification, storage, stopped }
 
@@ -121,6 +122,21 @@ class ModelManager {
   /// bytes are kept, so a retry resumes instead of restarting.
   final Duration prepareDeadline;
   final List<ModelFileSpec> _files;
+
+  /// True when [e] means the device storage is exhausted (ENOSPC /
+  /// EDQUOT). Only then is a filesystem failure a `storage` failure:
+  /// retrying a full disk is pointless and "check free storage" is
+  /// the right advice. Any other [FileSystemException] (a transient
+  /// I/O error, a squatted path) is retryable like a network
+  /// interruption — classifying it as storage both misleads the user
+  /// and pollutes the `storage` telemetry class (issue #153: the
+  /// Dec 9 `storage` events were CI-emulator FS errors that
+  /// recovered minutes later, not full disks).
+  static bool _isStorageExhausted(FileSystemException e) {
+    final code = e.osError?.errorCode;
+    return code == 28 || code == 122; // ENOSPC, EDQUOT (POSIX/Android/iOS)
+  }
+
   Future<WhisperModelFiles>? _inFlight;
   final Set<void Function(double)> _listeners = {};
   double _progress = 0;
@@ -363,10 +379,18 @@ class ModelManager {
       );
     } on ModelDownloadException {
       rethrow;
-    } on FileSystemException {
+    } on FileSystemException catch (e) {
+      if (_isStorageExhausted(e)) {
+        throw const ModelDownloadException(
+          'Could not store the speech model. Check free storage and retry.',
+          failure: ModelDownloadFailure.storage,
+        );
+      }
+      // A filesystem failure that is not a full disk: "check free
+      // storage" would be wrong advice, and the failure is not a
+      // storage-class event.
       throw const ModelDownloadException(
-        'Could not store the speech model. Check free storage and retry.',
-        failure: ModelDownloadFailure.storage,
+        'Could not store the speech model. Restart the app and retry.',
       );
     } catch (_) {
       throw const ModelDownloadException(
@@ -389,9 +413,15 @@ class ModelManager {
       try {
         await _download(client, spec, dest, onProgress, attempt: attempt);
         return;
-      } on FileSystemException {
-        rethrow;
       } catch (error) {
+        // A full disk fails fast: retrying cannot free space, and the
+        // banked bytes resume once the user does. Any other
+        // filesystem failure is transient until proven otherwise —
+        // it retries with backoff like a network interruption
+        // (issue #153).
+        if (error is FileSystemException && _isStorageExhausted(error)) {
+          rethrow;
+        }
         _checkCancelled();
         // Surface a deadline failure now instead of spending a
         // backoff + another attempt log line on a dead budget.
@@ -732,10 +762,12 @@ class ModelManager {
   /// bytes. Returns the byte count actually on disk. A stream error
   /// after progress was made returns normally (the caller loops for the
   /// next range); an error with no progress rethrows so the attempt
-  /// fails and backs off. A [FileSystemException] (disk full, write
-  /// failure) always rethrows — it is a storage failure, not a network
-  /// one, and must never be retried as either (Stage 4 review, #157).
-  /// Banked bytes stay on disk either way.
+  /// fails and backs off. A [FileSystemException] always rethrows —
+  /// never folded into the resumable-progress return, because the
+  /// in-memory counter may overstate flushed bytes. The retry loop
+  /// classifies it by errno: ENOSPC/EDQUOT fails fast as `storage`,
+  /// anything else retries with backoff (issue #153). Banked bytes
+  /// stay on disk either way.
   Future<int> _streamRound(
     http.StreamedResponse response,
     File partial,
@@ -766,11 +798,11 @@ class ModelManager {
       );
       await sink.close();
     } on FileSystemException {
-      // Storage failure from the stream/write path (including a failed
-      // flush on the success-path close above): surface it as storage,
-      // never as a resumable network interruption. The in-memory
-      // counter may overstate flushed bytes, so nothing here may
-      // resume from it.
+      // Filesystem failure from the stream/write path (including a
+      // failed flush on the success-path close above): rethrow for
+      // errno classification in the retry loop, never as a resumable
+      // network interruption. The in-memory counter may overstate
+      // flushed bytes, so nothing here may resume from it.
       try {
         await sink.close();
       } catch (_) {}
