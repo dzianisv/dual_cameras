@@ -1435,10 +1435,11 @@ List<int> _renameVideoSampleEntry(List<int> bytes) {
       (out[o] << 24) | (out[o + 1] << 16) | (out[o + 2] << 8) | out[o + 3];
   String typeAt(int o) => String.fromCharCodes(out.sublist(o, o + 4));
 
-  // (contentStart, boxEnd) of the first child box of type [want]
-  // in [start, end), or null. Handles 32-bit sizes and the
-  // size==1 64-bit largesize form.
-  (int, int)? child(int start, int end, String want) {
+  // (contentStart, boxEnd) of every child box of type [want] in
+  // [start, end). Handles 32-bit sizes and the size==1 64-bit
+  // largesize form. A malformed size ends the walk.
+  List<(int, int)> children(int start, int end, String want) {
+    final List<(int, int)> found = <(int, int)>[];
     int o = start;
     while (o + 8 <= end) {
       int size = u32(o);
@@ -1449,42 +1450,58 @@ List<int> _renameVideoSampleEntry(List<int> bytes) {
       } else if (size == 0) {
         size = end - o;
       }
-      if (size < header || o + size > end) return null;
-      if (typeAt(o + 4) == want) return (o + header, o + size);
+      if (size < header || o + size > end) break;
+      if (typeAt(o + 4) == want) found.add((o + header, o + size));
       o += size;
     }
-    return null;
+    return found;
   }
 
-  (int, int)? descend(List<String> path) {
-    (int, int)? range = (0, out.length);
+  (int, int)? child(int start, int end, String want) {
+    final List<(int, int)> found = children(start, end, want);
+    return found.isEmpty ? null : found.first;
+  }
+
+  (int, int)? descendFrom((int, int) range, List<String> path) {
+    (int, int)? current = range;
     for (final String want in path) {
-      if (range == null) return null;
-      range = child(range.$1, range.$2, want);
+      if (current == null) return null;
+      current = child(current.$1, current.$2, want);
     }
-    return range;
+    return current;
   }
 
+  // Walk EVERY trak: the recorded take's first trak is the audio
+  // track (mp4a), so descending into the first trak only finds
+  // the audio sample entry. The video trak is the one whose stsd
+  // first entry is avc1.
   // stsd content: version/flags (4) + entry_count (4), then the
   // sample entries as boxes; the first entry's type sits at
   // content+8 (size) +4.
-  final (int, int)? stsd =
-      descend(<String>['moov', 'trak', 'mdia', 'minf', 'stbl', 'stsd']);
-  if (stsd == null) {
-    fail('map-fail leg: no moov/trak/mdia/minf/stbl/stsd in the '
-        'silent take — cannot force the burn failure');
+  final (int, int)? moov = child(0, out.length, 'moov');
+  if (moov == null) {
+    fail('map-fail leg: no moov in the silent take — cannot force '
+        'the burn failure');
   }
-  final int entryTypeAt = stsd.$1 + 8 + 4;
-  final String entryType = typeAt(entryTypeAt);
-  if (entryType != 'avc1') {
-    fail('map-fail leg: expected avc1 sample entry, found '
-        '$entryType — cannot force the burn failure');
+  final List<String> foundEntries = <String>[];
+  for (final (int, int) trak in children(moov.$1, moov.$2, 'trak')) {
+    final (int, int)? stsd =
+        descendFrom(trak, <String>['mdia', 'minf', 'stbl', 'stsd']);
+    if (stsd == null) continue;
+    final int entryTypeAt = stsd.$1 + 8 + 4;
+    if (entryTypeAt + 4 > stsd.$2) continue;
+    final String entryType = typeAt(entryTypeAt);
+    foundEntries.add(entryType);
+    if (entryType == 'avc1') {
+      out[entryTypeAt] = 0x7A; // z
+      out[entryTypeAt + 1] = 0x7A;
+      out[entryTypeAt + 2] = 0x7A;
+      out[entryTypeAt + 3] = 0x7A;
+      return out;
+    }
   }
-  out[entryTypeAt] = 0x7A; // z
-  out[entryTypeAt + 1] = 0x7A;
-  out[entryTypeAt + 2] = 0x7A;
-  out[entryTypeAt + 3] = 0x7A;
-  return out;
+  fail('map-fail leg: no avc1 sample entry in any trak (found '
+      '$foundEntries) — cannot force the burn failure');
 }
 
 /// Evidence payload for one job: the typed CaptionJob fields plus the
