@@ -266,8 +266,9 @@ class Analytics {
   }
 
   /// `model_download_failed` — `_loadModel` failure. `reason` is a short
-  /// code mapped at the hook (`stopped` / `storage` / `download`), never
-  /// a raw exception message.
+  /// typed code mapped at the hook (`stopped` / `storage` / `server` /
+  /// `verification` / `download`, issue #153), never a raw exception
+  /// message.
   static void modelDownloadFailed({required String reason}) {
     capture('model_download_failed', properties: {'reason': reason});
   }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -97,31 +98,59 @@ void main() {
     );
     await expectLater(manager.ensureModel(onProgress: (_) {}),
         throwsA(isA<ModelDownloadException>()));
-    expect(await temp.list(recursive: true).where((f) => f is File).toList(),
-        isEmpty);
+    // Issue #153 banking semantics: the interrupted byte is banked for
+    // resume, but nothing becomes a cache hit (no dest file, no receipt).
+    final files =
+        (await temp.list(recursive: true).toList()).whereType<File>().toList();
+    expect(files.where((f) => !f.path.contains('.part')), isEmpty);
+    expect(
+        await File(
+                '${temp.path}/sherpa-whisper-base/base-encoder.int8.onnx.part')
+            .readAsBytes(),
+        [1]);
     fail = false;
     await manager.ensureModel(onProgress: (_) {});
-    expect(requests, 5);
+    // The failed call loops in-attempt (each Range round is answered
+    // with a truncating 200, spending restart budget: 6 requests), then
+    // the retry completes every file in 4.
+    expect(requests, 10);
   });
 
   test('empty and truncated responses do not become cache hits', () async {
-    for (final bytes in [
-      <int>[],
-      [1, 2]
-    ]) {
-      final manager = ModelManager(
-        maxAttempts: 1,
-        retryDelay: Duration.zero,
-        documentsDirectory: () async => temp,
-        files: _testFiles(),
-        clientFactory: () => MockClient.streaming((_, __) async =>
-            http.StreamedResponse(Stream.value(bytes), 200, contentLength: 3)),
-      );
-      await expectLater(manager.ensureModel(onProgress: (_) {}),
-          throwsA(isA<ModelDownloadException>()));
-      expect(await temp.list(recursive: true).where((f) => f is File).toList(),
-          isEmpty);
-    }
+    // Empty body: zero progress, nothing is left behind.
+    final empty = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async =>
+          http.StreamedResponse(Stream.value(<int>[]), 200, contentLength: 3)),
+    );
+    await expectLater(empty.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>()));
+    expect(await temp.list(recursive: true).where((f) => f is File).toList(),
+        isEmpty);
+
+    // Truncated body: the received bytes are banked for resume (issue
+    // #153), but no dest file or receipt makes them a cache hit.
+    final truncated = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async =>
+          http.StreamedResponse(Stream.value([1, 2]), 200, contentLength: 3)),
+    );
+    await expectLater(truncated.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>()));
+    final files =
+        (await temp.list(recursive: true).toList()).whereType<File>().toList();
+    expect(files.where((f) => !f.path.contains('.part')), isEmpty);
+    expect(
+        await File(
+                '${temp.path}/sherpa-whisper-base/base-encoder.int8.onnx.part')
+            .readAsBytes(),
+        [1, 2]);
   });
 
   test('legacy files without completion receipts are downloaded again',
@@ -188,7 +217,7 @@ void main() {
     await manager.ensureModel(onProgress: (_) {});
     expect(requests, 5);
   });
-  test('connection closed retries and resumes only the validated partial',
+  test('connection closed resumes the banked partial in the same attempt',
       () async {
     var requests = 0;
     final manager = ModelManager(
@@ -477,8 +506,368 @@ void main() {
     final files = await manager.ensureModel(onProgress: (_) {});
     expect(requests, 4);
     expect(await File(files.encoder).readAsBytes(), [1, 2, 3]);
-    final receipt =
-        await File('${files.encoder}.size').readAsString();
+    final receipt = await File('${files.encoder}.size').readAsString();
     expect(receipt, contains('sha256'));
+  });
+
+  // Issue #153: real users' downloads fail repeatedly. The cases below are
+  // the reproduction — each one fails against the pre-fix downloader
+  // (bounded 206 restarts and consumes the attempt, no-validator partials
+  // are deleted, 416 consumes the attempt, full-size partials are
+  // discarded instead of verified in place).
+
+  Future<void> seedPartial(String name, List<int> bytes,
+      {String? validator, int? total}) async {
+    final dir = await Directory('${temp.path}/sherpa-whisper-base').create();
+    await File('${dir.path}/$name.part').writeAsBytes(bytes);
+    await File('${dir.path}/$name.part.json').writeAsString(
+        '{"validator":${validator == null ? 'null' : '"$validator"'},"total":$total}');
+  }
+
+  test('bounded 206 ranges loop within one attempt (#153)', () async {
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        if (requests == 1) {
+          return http.StreamedResponse(() async* {
+            yield [1];
+            throw const SocketException('Connection closed');
+          }(), 200, contentLength: 3, headers: {'etag': '"v1"'});
+        }
+        if (requests == 2) {
+          expect(request.headers['range'], 'bytes=1-');
+          // Bounded range: the intermediary caps the response at one byte
+          // instead of serving to the end of the file.
+          return http.StreamedResponse(Stream.value([2]), 206,
+              contentLength: 1,
+              headers: {'content-range': 'bytes 1-1/3', 'etag': '"v1"'});
+        }
+        if (requests == 3) {
+          expect(request.headers['range'], 'bytes=2-');
+          return http.StreamedResponse(Stream.value([3]), 206,
+              contentLength: 1,
+              headers: {'content-range': 'bytes 2-2/3', 'etag': '"v1"'});
+        }
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 6);
+  });
+
+  test('partial without a validator is banked and resumed (#153)', () async {
+    var firstRequests = 0;
+    final first = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        firstRequests++;
+        if (firstRequests == 1) {
+          // No ETag / Last-Modified: the server offers no validator.
+          return http.StreamedResponse(() async* {
+            yield [1];
+            throw const SocketException('Connection closed');
+          }(), 200, contentLength: 3);
+        }
+        throw const SocketException('still offline');
+      }),
+    );
+    await expectLater(first.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>()));
+    final partial =
+        File('${temp.path}/sherpa-whisper-base/base-encoder.int8.onnx.part');
+    expect(await partial.readAsBytes(), [1],
+        reason: 'banked progress survives a validator-less failure');
+
+    var requests = 0;
+    final next = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        if (requests == 1) {
+          expect(request.headers['range'], 'bytes=1-');
+          expect(request.headers['if-range'], isNull);
+          return http.StreamedResponse(Stream.value([2, 3]), 206,
+              contentLength: 2, headers: {'content-range': 'bytes 1-2/3'});
+        }
+        return ok();
+      }),
+    );
+    final model = await next.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 4);
+  });
+
+  test('416 restarts inside the attempt instead of consuming it (#153)',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [1],
+        validator: '"v1"', total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        if (requests == 1) {
+          expect(request.headers['range'], 'bytes=1-');
+          return http.StreamedResponse(Stream.value(<int>[]), 416);
+        }
+        expect(request.headers['range'], isNull);
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 5);
+  });
+
+  test('full-size partial is verified in place with no request (#153)',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [1, 2, 3],
+        validator: '"v1"', total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        requests++;
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 3, reason: 'encoder needed no network request');
+    expect(await File('${model.encoder}.part').exists(), isFalse);
+    expect(await File('${model.encoder}.size').exists(), isTrue);
+  });
+
+  test('full-size partial with wrong bytes is discarded and re-downloaded',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [4, 5, 6],
+        validator: '"v1"', total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        expect(request.headers['range'], isNull);
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 4);
+  });
+
+  test('mirror source rotates in after the primary fails (#153)', () async {
+    final urls = <String>[];
+    final files = [
+      const ModelFileSpec(
+          key: 'encoder',
+          name: 'base-encoder.int8.onnx',
+          url: 'https://primary.test/base-encoder.int8.onnx',
+          mirrors: ['https://mirror.test/base-encoder.int8.onnx'],
+          size: 3,
+          sha256: _testSha256),
+      ..._testFiles().skip(1),
+    ];
+    final manager = ModelManager(
+      maxAttempts: 2,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: files,
+      clientFactory: () => MockClient.streaming((request, _) async {
+        urls.add(request.url.toString());
+        if (request.url.host == 'primary.test') {
+          return http.StreamedResponse(Stream.value(<int>[]), 500);
+        }
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(urls.first, contains('primary.test'));
+    expect(urls[1], contains('mirror.test'),
+        reason: 'attempt 2 starts at the mirror');
+  });
+
+  test('failure codes classify server, verification, storage, download',
+      () async {
+    Future<ModelDownloadFailure> failureOf(ModelManager manager) async {
+      try {
+        await manager.ensureModel(onProgress: (_) {});
+        fail('must fail');
+      } on ModelDownloadException catch (e) {
+        return e.failure;
+      }
+    }
+
+    // Server: every source answers 500.
+    expect(
+        await failureOf(ModelManager(
+          maxAttempts: 1,
+          retryDelay: Duration.zero,
+          documentsDirectory: () async => temp,
+          files: _testFiles(),
+          clientFactory: () => MockClient.streaming((_, __) async =>
+              http.StreamedResponse(Stream.value(<int>[]), 503)),
+        )),
+        ModelDownloadFailure.server);
+
+    // Verification: right length, wrong bytes.
+    expect(
+        await failureOf(ModelManager(
+          maxAttempts: 1,
+          retryDelay: Duration.zero,
+          documentsDirectory: () async => temp,
+          files: _testFiles(),
+          clientFactory: () => MockClient.streaming((_, __) async =>
+              http.StreamedResponse(Stream.value([4, 5, 6]), 200,
+                  contentLength: 3)),
+        )),
+        ModelDownloadFailure.verification);
+
+    // Storage: the documents directory itself cannot be used.
+    expect(
+        await failureOf(ModelManager(
+          maxAttempts: 1,
+          retryDelay: Duration.zero,
+          documentsDirectory: () async =>
+              throw const FileSystemException('no space'),
+          files: _testFiles(),
+          clientFactory: () => MockClient.streaming((_, __) async => ok()),
+        )),
+        ModelDownloadFailure.storage);
+
+    // Download: the connection never opens.
+    expect(
+        await failureOf(ModelManager(
+          maxAttempts: 1,
+          retryDelay: Duration.zero,
+          documentsDirectory: () async => temp,
+          files: _testFiles(),
+          clientFactory: () => MockClient.streaming(
+              (_, __) async => throw const SocketException('offline')),
+        )),
+        ModelDownloadFailure.download);
+  });
+
+  test('backoff grows exponentially, caps at 30 s, and jitters (#153)',
+      () async {
+    final manager = ModelManager(
+      retryDelay: const Duration(seconds: 1),
+      random: Random(7),
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+    );
+    expect(manager.maxAttempts, 8);
+    expect(manager.backoffForAttempt(0),
+        greaterThanOrEqualTo(const Duration(milliseconds: 500)));
+    expect(manager.backoffForAttempt(0),
+        lessThanOrEqualTo(const Duration(seconds: 1)));
+    expect(manager.backoffForAttempt(4),
+        greaterThanOrEqualTo(const Duration(seconds: 8)));
+    expect(manager.backoffForAttempt(4),
+        lessThanOrEqualTo(const Duration(seconds: 16)));
+    for (final attempt in [5, 6, 7]) {
+      expect(manager.backoffForAttempt(attempt),
+          greaterThanOrEqualTo(const Duration(seconds: 15)),
+          reason: 'attempt $attempt is capped, jitter floor 50%');
+      expect(manager.backoffForAttempt(attempt),
+          lessThanOrEqualTo(const Duration(seconds: 30)),
+          reason: 'attempt $attempt never exceeds the 30 s cap');
+    }
+    final zero = ModelManager(
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+    );
+    expect(zero.backoffForAttempt(3), Duration.zero);
+  });
+
+  test('Stop interrupts the backoff wait promptly (#157 review)', () async {
+    final firstRequest = Completer<void>();
+    late ModelManager manager;
+    manager = ModelManager(
+      // Backoff after attempt 1 is 15-30 s: without a cancellable wait,
+      // Stop would sleep through it.
+      retryDelay: const Duration(seconds: 30),
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        if (!firstRequest.isCompleted) firstRequest.complete();
+        throw const SocketException('offline');
+      }),
+    );
+    final stopwatch = Stopwatch()..start();
+    final future = manager.ensureModel(onProgress: (_) {});
+    await firstRequest.future;
+    // Let the attempt fail and the backoff wait begin.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    manager.cancel();
+    await expectLater(
+        future,
+        throwsA(isA<ModelDownloadException>().having(
+            (e) => e.failure, 'failure', ModelDownloadFailure.stopped)));
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+  });
+
+  test('a storage failure mid-stream surfaces as storage (#157 review)',
+      () async {
+    // A directory where the .part file must go: opening the sink fails
+    // with FileSystemException, which must classify as storage, never
+    // as a resumable network interruption.
+    final dir = await Directory('${temp.path}/sherpa-whisper-base').create();
+    await Directory('${dir.path}/base-encoder.int8.onnx.part').create();
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async => ok()),
+    );
+    await expectLater(
+        manager.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>().having(
+            (e) => e.failure, 'failure', ModelDownloadFailure.storage)));
+  });
+
+  test('without a hash pin, validator-less partials are not resumed',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [1], total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(sha256: null),
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        expect(request.headers['range'], isNull,
+            reason: 'no optimistic resume without a SHA-256 gate');
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 4);
   });
 }

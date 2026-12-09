@@ -942,19 +942,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// Map a model failure to a short analytics reason code (N2): the user
-  /// stopping the download, a storage failure, or anything else. Never
-  /// the raw message — it could carry paths or file names. Message
-  /// strings are the consts thrown in `model_manager.dart`.
+  /// Map a model failure to a short analytics reason code (N2): the
+  /// typed failure class from `model_manager.dart` (issue #153) —
+  /// `stopped` / `storage` / `server` / `verification` / `download`.
+  /// Never the raw message — it could carry paths or file names.
   String _modelFailureReason(Object e) {
     if (_modelManager.isCancelled) return 'stopped';
-    if (e is ModelDownloadException) {
-      if (e.message == 'Caption job stopped') return 'stopped';
-      if (e.message ==
-          'Could not store the speech model. Check free storage and retry.') {
-        return 'storage';
-      }
-    }
+    if (e is ModelDownloadException) return e.reasonCode;
     return 'download';
   }
 
@@ -2292,7 +2286,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       if (_captionAborted(generation) ||
           (e is ModelDownloadException &&
-              e.message == 'Caption job stopped')) {
+              e.failure == ModelDownloadFailure.stopped)) {
         // The user stopped the job (or the model download it was waiting
         // on): silent — the original video is intact and the notification
         // is already gone. (Checked against the exception, not the
