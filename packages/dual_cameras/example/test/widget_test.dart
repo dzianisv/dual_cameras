@@ -10,7 +10,6 @@ import 'package:dual_cameras_example/captions/last_failure_store.dart';
 import 'package:dual_cameras_example/captions/model_download_notifier.dart';
 import 'package:dual_cameras_example/captions/model_manager.dart';
 import 'package:dual_cameras_example/captions/caption_models.dart';
-import 'package:dual_cameras_example/captions/review_prompt_gate.dart';
 import 'package:dual_cameras_example/captions/transcriber.dart';
 import 'package:dual_cameras_example/map/camera_settings.dart';
 import 'package:dual_cameras_example/map/map_location.dart';
@@ -178,7 +177,8 @@ class FakeTranscriber extends Transcriber {
 }
 
 /// Fake Play review prompt (issue #37): records requests and returns a
-/// chosen availability, so tests count prompts without Play.
+/// chosen availability, so tests count success-moment prompts (#139)
+/// without Play.
 class FakeReviewPrompt implements ReviewPrompt {
   bool available = true;
   int availabilityChecks = 0;
@@ -535,8 +535,6 @@ void main() {
       CameraSettingsStore? cameraSettingsStore,
       PlaceNameService? placeNameService,
       ReviewPrompt? reviewPrompt,
-      ReviewPromptGate? reviewPromptGate,
-      String? appVersion,
       Future<void> Function(File file)? deleteFile,
       Transcriber? transcriber}) async {
     await tester.pumpWidget(DemoApp(
@@ -547,8 +545,6 @@ void main() {
         mapLocationService: mapLocationService,
         placeNameService: placeNameService,
         reviewPrompt: reviewPrompt,
-        reviewPromptGate: reviewPromptGate,
-        appVersion: appVersion,
         deleteFile: deleteFile,
         transcriber: transcriber));
     await tester.pumpAndSettle();
@@ -1808,131 +1804,156 @@ void main() {
     expect(shutter.bottom, lessThanOrEqualTo(menu.top));
   });
 
-  // In-app review prompt (issue #37): T1–T5. The prompt is requested at
-  // most once per app version, on the first completed recording of that
-  // version — never on first launch, never on a sideloaded build.
+  // In-app review prompt (issue #37, trigger fixed in #139): T1–T5.
+  // The prompt is requested at each qualifying success moment — a
+  // plain save with no burn pending, or a burn that just saved the
+  // enhanced video — and Play's own quota decides whether the dialog
+  // shows. Never on first launch, never on a failed burn, never on a
+  // sideloaded build.
   testWidgets('T1 review prompt is not requested on first launch',
       (tester) async {
-    final dir = Directory.systemTemp.createTempSync('review-prompt-');
-    addTearDown(() => dir.deleteSync(recursive: true));
     final review = FakeReviewPrompt();
-    final gate = ReviewPromptGate(documentsDirectory: () async => dir);
     await tester.pumpWidget(DemoApp(
         modelManager: model,
         backgroundCaptions: false,
-        reviewPrompt: review,
-        reviewPromptGate: gate,
-        appVersion: '0.5.11'));
+        reviewPrompt: review));
     await tester.pumpAndSettle();
     expect(review.requests, 0);
     expect(review.availabilityChecks, 0);
-    expect(File('${dir.path}/review_prompt_version.txt').existsSync(),
-        isFalse);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-      'T2 review prompt is requested once on the first save of a version',
+      'T2 review prompt is requested on a plain save with captions off',
       (tester) async {
-    final dir = Directory.systemTemp.createTempSync('review-prompt-');
-    addTearDown(() => dir.deleteSync(recursive: true));
     final review = FakeReviewPrompt();
-    final gate = ReviewPromptGate(documentsDirectory: () async => dir);
-    await openCamera(tester,
-        reviewPrompt: review,
-        reviewPromptGate: gate,
-        appVersion: '0.5.11');
+    await openCamera(tester, reviewPrompt: review);
     await recordAndStop(tester);
+    // Captions off and no map burn pending: the save itself completes
+    // the core loop, so it is the qualifying success moment.
     expect(find.text('Video saved to gallery'), findsOneWidget);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
     expect(review.requests, 1);
-    expect(
-        File('${dir.path}/review_prompt_version.txt').readAsStringSync(),
-        '0.5.11');
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-      'T3 review prompt is not requested again on the second save of a version',
-      (tester) async {
-    final dir = Directory.systemTemp.createTempSync('review-prompt-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final review = FakeReviewPrompt();
-    final gate = ReviewPromptGate(documentsDirectory: () async => dir);
-    await openCamera(tester,
-        reviewPrompt: review,
-        reviewPromptGate: gate,
-        appVersion: '0.5.11');
-    await recordAndStop(tester);
+    // Every qualifying success may request again — Play's quota, not
+    // an app-side once-per-version gate, decides display (#139).
     await recordAndStop(tester);
     expect(fake.stops, 2);
-    expect(find.text('Video saved to gallery'), findsOneWidget);
-    expect(review.requests, 1);
-    expect(
-        File('${dir.path}/review_prompt_version.txt').readAsStringSync(),
-        '0.5.11');
+    expect(review.requests, 2);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('T4 review prompt re-arms when the app version changes',
+  testWidgets(
+      'T3 review prompt waits for the caption burn and requests on burn success',
       (tester) async {
-    final dir = Directory.systemTemp.createTempSync('review-prompt-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    // Prompted already for 0.5.11 in a previous session.
-    File('${dir.path}/review_prompt_version.txt')
-        .writeAsStringSync('0.5.11');
     final review = FakeReviewPrompt();
-    final gate = ReviewPromptGate(documentsDirectory: () async => dir);
+    final captions = FakeCaptionJobNotifier();
+    // Hold the burn at the model stage: the save completes while the
+    // burn is still pending, so the two moments are separable.
+    model.gate = Completer<WhisperModelFiles>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/captions'),
+            (call) async {
+      if (call.method == 'extractAudio') return '/tmp/audio.wav';
+      if (call.method == 'burnCaptions') return '/tmp/story-captioned.mp4';
+      throw StateError('unexpected ${call.method}');
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/captions'), null));
     await openCamera(tester,
+        captions: captions,
         reviewPrompt: review,
-        reviewPromptGate: gate,
-        appVersion: '0.5.12');
+        transcriber: FakeTranscriber());
+    await tester.ensureVisible(find.byKey(const Key('menu-captions')));
+    await tester.tap(find.byKey(const Key('menu-captions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    await tester.tap(find.byTooltip('Close Camera settings'));
+    await tester.pumpAndSettle();
     await recordAndStop(tester);
+    // Saved, burn held at the model: no prompt yet — the save is not
+    // the success moment while a burn is pending.
     expect(find.text('Video saved to gallery'), findsOneWidget);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    model.gate!.complete(FakeModelManager.files);
+    for (var i = 0; captions.done.isEmpty && i < 50; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    // Burn succeeded: captioned video saved, done shown, prompt asked.
+    expect(captions.done, isNotEmpty);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 2);
     expect(review.requests, 1);
-    expect(
-        File('${dir.path}/review_prompt_version.txt').readAsStringSync(),
-        '0.5.12');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('T4 review prompt is not requested when the caption burn fails',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    final captions = FakeCaptionJobNotifier();
+    model.fail = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/captions'),
+            (call) async => '/tmp/audio.wav');
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/captions'), null));
+    await openCamera(tester,
+        captions: captions,
+        reviewPrompt: review,
+        transcriber: FakeTranscriber());
+    await tester.ensureVisible(find.byKey(const Key('menu-captions')));
+    await tester.tap(find.byKey(const Key('menu-captions')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    await tester.tap(find.byTooltip('Close Camera settings'));
+    await tester.pumpAndSettle();
+    await recordAndStop(tester);
+    for (var i = 0; captions.failed.isEmpty && i < 50; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    // The burn failed, but the original is still the gallery video —
+    // and a failed take never prompts.
+    expect(captions.failed, isNotEmpty);
+    expect(find.text('Video saved to gallery'), findsOneWidget);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('T5 sideloaded shape requests nothing and changes nothing',
       (tester) async {
-    // Variant A: Play reports unavailable (sideloaded build) — skip
-    // WITHOUT marking, so a later Play install can still prompt.
-    final dir = Directory.systemTemp.createTempSync('review-prompt-');
-    addTearDown(() => dir.deleteSync(recursive: true));
+    // Variant A: Play reports unavailable (sideloaded build) — the
+    // success moment asks, availability says no, nothing is requested.
     final review = FakeReviewPrompt()..available = false;
-    final gate = ReviewPromptGate(documentsDirectory: () async => dir);
-    await openCamera(tester,
-        reviewPrompt: review,
-        reviewPromptGate: gate,
-        appVersion: '0.5.11');
+    await openCamera(tester, reviewPrompt: review);
     await recordAndStop(tester);
     expect(find.text('Video saved to gallery'), findsOneWidget);
     // Issue #50: the persistent Share button is gone — the
     // last-video thumbnail takes its place after a recording.
     expect(find.byKey(const Key('share-button')), findsNothing);
     expect(find.byKey(const Key('last-video-thumbnail')), findsOneWidget);
+    expect(review.availabilityChecks, 1);
     expect(review.requests, 0);
-    expect(File('${dir.path}/review_prompt_version.txt').existsSync(),
-        isFalse);
     expect(tester.takeException(), isNull);
 
     // Variant B: no method-channel handler, so the real Play call throws
-    // (MissingPluginException) — swallowed, no crash, nothing marked.
+    // (MissingPluginException) — swallowed, no crash.
     // Pump a SizedBox first: pumping a second DemoApp over the first
     // reuses the old screen state (camera already open), so the fresh
     // screen only exists after the old one is disposed.
-    final dir2 = Directory.systemTemp.createTempSync('review-prompt-');
-    addTearDown(() => dir2.deleteSync(recursive: true));
-    final gate2 = ReviewPromptGate(documentsDirectory: () async => dir2);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     await tester.pumpWidget(DemoApp(
-        modelManager: model,
-        backgroundCaptions: false,
-        reviewPromptGate: gate2,
-        appVersion: '0.5.11'));
+        modelManager: model, backgroundCaptions: false));
     await tester.pumpAndSettle();
     // Issue #46: the camera auto-initialized on open; no 'Open camera' tap.
     expect(find.byTooltip('Start recording'), findsOneWidget);
@@ -1944,8 +1965,6 @@ void main() {
     // last-video thumbnail takes its place after a recording.
     expect(find.byKey(const Key('share-button')), findsNothing);
     expect(find.byKey(const Key('last-video-thumbnail')), findsOneWidget);
-    expect(File('${dir2.path}/review_prompt_version.txt').existsSync(),
-        isFalse);
     expect(tester.takeException(), isNull);
   });
 

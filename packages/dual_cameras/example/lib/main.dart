@@ -9,7 +9,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:gal/gal.dart';
 import 'package:latlong2/latlong.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:video_player/video_player.dart';
@@ -26,7 +25,6 @@ import 'captions/caption_pipeline.dart';
 import 'captions/model_download_notifier.dart';
 import 'captions/model_manager.dart';
 import 'captions/notification_center.dart';
-import 'captions/review_prompt_gate.dart';
 import 'captions/transcriber.dart';
 import 'crash_reporting.dart';
 import 'map/camera_settings.dart';
@@ -95,9 +93,7 @@ class DemoApp extends StatelessWidget {
       this.cameraSettingsStore,
       this.mapLocationService,
       this.placeNameService,
-      this.reviewPromptGate,
       this.reviewPrompt,
-      this.appVersion,
       this.deleteFile,
       this.transcriber});
 
@@ -112,13 +108,10 @@ class DemoApp extends StatelessWidget {
   final CameraSettingsStore? cameraSettingsStore;
   final MapLocationService? mapLocationService;
   final PlaceNameService? placeNameService;
-  // In-app review prompt (issue #37): injectable seams for widget tests.
-  // The gate persists the prompted version; the facade is the Play call;
-  // the version string is injected so tests never touch the
-  // package_info_plus channel. All three default to the real thing.
-  final ReviewPromptGate? reviewPromptGate;
+  // In-app review prompt (issue #37): injectable seam for widget tests.
+  // The facade is the Play call; tests inject a fake that counts
+  // requests. Defaults to the real thing.
   final ReviewPrompt? reviewPrompt;
-  final String? appVersion;
   // Issue #56: the real File.delete cannot be forced to throw in a widget
   // test (the host runs as root, so a read-only directory does not fail
   // the unlink), so the twin-failure leg is untestable without this seam
@@ -158,9 +151,7 @@ class DemoApp extends StatelessWidget {
           cameraSettingsStore: cameraSettingsStore,
           mapLocationService: mapLocationService,
           placeNameService: placeNameService,
-          reviewPromptGate: reviewPromptGate,
           reviewPrompt: reviewPrompt,
-          appVersion: appVersion,
           deleteFile: deleteFile,
           transcriber: transcriber),
     );
@@ -181,9 +172,7 @@ class DemoScreen extends StatefulWidget {
       this.cameraSettingsStore,
       this.mapLocationService,
       this.placeNameService,
-      this.reviewPromptGate,
       this.reviewPrompt,
-      this.appVersion,
       this.deleteFile,
       this.transcriber});
 
@@ -198,9 +187,7 @@ class DemoScreen extends StatefulWidget {
   final CameraSettingsStore? cameraSettingsStore;
   final MapLocationService? mapLocationService;
   final PlaceNameService? placeNameService;
-  final ReviewPromptGate? reviewPromptGate;
   final ReviewPrompt? reviewPrompt;
-  final String? appVersion;
   final Future<void> Function(File file)? deleteFile;
   final Transcriber? transcriber;
 
@@ -508,12 +495,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   late final LastFailureStore _lastFailureStore =
       widget.lastFailureStore ?? LastFailureStore();
 
-  // In-app review prompt (issue #37): at most once per app version, on
-  // the first completed recording of that version. The gate persists the
-  // prompted version; the facade is the Play call behind an injectable
-  // seam so widget tests count requests without Play.
-  late final ReviewPromptGate _reviewGate =
-      widget.reviewPromptGate ?? ReviewPromptGate();
+  // In-app review prompt (issue #37): requested at qualifying success
+  // moments (see _maybeRequestReview); Play's own quota decides
+  // whether the dialog shows. The facade is the Play call behind an
+  // injectable seam so widget tests count requests without Play.
   late final ReviewPrompt _reviewPrompt =
       widget.reviewPrompt ?? InAppReviewPrompt();
 
@@ -1730,30 +1715,37 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         _queueCaptions(file, mapManifest, captionsOn: captions);
       }
     }
-    // In-app review prompt (issue #37): the core loop is complete — the
-    // video is saved. Fire-and-forget: never awaited, never holds _busy,
-    // never changes status text. A failed save returned early above, so
-    // it can never prompt.
-    unawaited(_maybeRequestReview());
+    // In-app review prompt (issue #37, trigger fixed in #139): request
+    // only at a qualifying success moment. When a foreground burn will
+    // run (captions on, or a map manifest to burn), the save is not
+    // that moment — the burn outcome is not known yet, so _captionVideo
+    // requests after the burn succeeds instead. With no burn pending
+    // (captions off, no map manifest) the save itself completes the
+    // core loop, so request here. The background-jobs variant keeps
+    // its save-time request: its completion runs in an isolate with no
+    // foreground success moment (and it is not the production
+    // default). Fire-and-forget: never awaited, never holds _busy,
+    // never changes status text. A failed save returned early above,
+    // so it can never prompt.
+    if (_usesBackgroundJobs || (!captions && mapManifest == null)) {
+      unawaited(_maybeRequestReview());
+    }
   }
 
-  /// Ask Play for an in-app review, at most once per app version (#37).
-  /// Call order is load-bearing: gate check → availability (false = skip
-  /// WITHOUT marking, so a later Play install can still prompt) →
-  /// request → mark prompted. The whole attempt is a silent no-op on
-  /// sideloaded builds: any throw (no Play services, no method-channel
-  /// handler in tests) is swallowed — no status change, no _error, no
-  /// crash, captions unaffected. The version is read once per attempt
-  /// here, never cached across attempts; only the version string is
-  /// compared, never the build number.
+  /// Ask Play for an in-app review (#37; trigger fixed in #139).
+  /// Called only at qualifying success moments: a plain save with no
+  /// burn pending, or a foreground burn that just saved the enhanced
+  /// video to the gallery. Play's own quota decides whether the dialog
+  /// actually shows, so every qualifying success may request — there
+  /// is no app-side once-per-version gate (it burned the only chance
+  /// on a silent Play no-show). The whole attempt is a silent no-op on
+  /// sideloaded builds: availability false, or any throw (no Play
+  /// services, no method-channel handler in tests), is swallowed — no
+  /// status change, no _error, no crash, captions unaffected.
   Future<void> _maybeRequestReview() async {
     try {
-      final currentVersion =
-          widget.appVersion ?? (await PackageInfo.fromPlatform()).version;
-      if (!await _reviewGate.shouldPrompt(currentVersion)) return;
       if (!await _reviewPrompt.isAvailable()) return;
       await _reviewPrompt.requestReview();
-      await _reviewGate.markPrompted(currentVersion);
     } catch (_) {
       // Sideloaded / no-Play: silent no-op (see above).
     }
@@ -2237,6 +2229,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       }
       // The burn succeeded: drop any failure stored by an earlier run.
       unawaited(_lastFailureStore.clear(LastFailureKind.caption));
+      // In-app review prompt (#139): the enhanced video is in the
+      // gallery and the done notification is shown — the qualifying
+      // success moment for a burned take. Only reachable on the
+      // burnedOk path: burn failure throws into the catch below, and
+      // no-speech, abort and !mounted all return before here.
+      unawaited(_maybeRequestReview());
     } catch (e) {
       if (!mounted) return;
       if (_captionAborted(generation) ||

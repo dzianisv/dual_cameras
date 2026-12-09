@@ -146,16 +146,17 @@ by Den 2026-11-14); the $25 fee is paid. It is no longer a gate.
   Workflow files are pushed via the gh CLI / PR like any other file
   (`ios-build.yml` landed via PR #28; PRs #33/#34 merged the same
   way).
-- **In-app review prompt — wired in #37 (v0.5.11).** The app asks Play
-  for a review at most once per app version, on the first completed
-  recording of that version (`in_app_review` + `package_info_plus`,
-  `ReviewPromptGate` in `lib/captions/review_prompt_gate.dart` with the
-  `ReviewPrompt` facade in `lib/review_prompt.dart`; trigger is
-  the successful gallery save in `_stop()`, never first open, never the
-  Share tap). Sideloaded builds are a silent no-op (`isAvailable()`
-  false, or the platform call throws — swallowed, nothing marked, so a
-  later Play install can still prompt). Play throttles display itself,
-  so the dialog only shows on a Play-installed build.
+- **In-app review prompt — wired in #37 (v0.5.11), trigger fixed in
+  #139.** The app asks Play for a review at each qualifying success
+  moment — a plain save with no caption/map burn pending, or a burn
+  that just saved the enhanced video to the gallery — and Play's own
+  quota decides whether the dialog shows (`in_app_review`, behind the
+  `ReviewPrompt` facade in `lib/review_prompt.dart`; triggers are the
+  no-burn save in `_stop()` and the burn-success path in
+  `_captionVideo()`, never first open, never the Share tap, never a
+  failed burn). Sideloaded builds are a silent no-op (`isAvailable()`
+  false, or the platform call throws — swallowed). Play throttles
+  display itself, so the dialog only shows on a Play-installed build.
 - **Analytics events — done (issue #38).** The skill's funnel events
   (`app_open`, `record_started`, `core_action_done`,
   `core_action_repeat`, `captions_done`, `share_done`, `model_ready`,
