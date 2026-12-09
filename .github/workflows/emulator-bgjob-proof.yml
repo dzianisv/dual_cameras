@@ -4,7 +4,9 @@
 # (Leg A), the committed speech fixture burns captions (Leg B), and a
 # third job is stopped mid-run via cancel (Leg C) — with the
 # notification path evidenced by a dumpsys poller running during the
-# test. This is the gate that must pass on merged main before any
+# test. Fixture + evidence live in the app cacheDir (run-as staging:
+# the app process cannot dart:io-access the shell-created external
+# dir — proof run 48273199568). This is the gate that must pass on merged main before any
 # backgroundCaptions default flip; the default stays foreground until
 # then. Dispatch-only: the run downloads the ~160 MB speech model on
 # its first job and budgets ~35 min of test polling, so it must never
@@ -106,8 +108,9 @@ jobs:
             adb shell pm grant app.storycam android.permission.ACCESS_FINE_LOCATION || true
             adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
             adb shell mkdir -p /sdcard/Android/data/app.storycam/files
-            adb push tools/emulator-feeds/bgjob-speech.mp4 /sdcard/Android/data/app.storycam/files/bgjob-speech.mp4
-            adb shell ls -l /sdcard/Android/data/app.storycam/files/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: bgjob-speech.mp4 not on device'; exit 1)
+            adb push tools/emulator-feeds/bgjob-speech.mp4 /data/local/tmp/bgjob-speech.mp4
+            adb shell run-as app.storycam cp /data/local/tmp/bgjob-speech.mp4 cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: run-as could not copy the fixture into the app cacheDir'; exit 1)
+            adb shell run-as app.storycam ls -l cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: bgjob-speech.mp4 not in the app cacheDir'; exit 1)
             # Notification poller: 600 rounds x (dumpsys + 5 s) covers
             # ~50-80 min, past the test's 50 min budget, so the Leg C
             # notification is still being sampled when it posts.
@@ -122,6 +125,7 @@ jobs:
             # only then does the recorded code gate the step. The burn
             # checks after the gate only mean something on a pass.
             (cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter test --no-uninstall integration_test/background_job_test.dart); echo $? > bgjob-test-exit.txt
+            adb shell run-as app.storycam cp cache/bgjob-proof.json /sdcard/Android/data/app.storycam/files/bgjob-proof.json || echo 'BGJOB: no proof JSON in the app cacheDir to copy out (the test writes it even on leg failure)'
             adb pull /sdcard/Android/data/app.storycam/files/bgjob-proof.json bgjob-proof.json || echo 'BGJOB: no proof JSON to pull (the test writes it even on leg failure)'
             cat bgjob-proof.json || true
             adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|BGJOBPROOF' > bgjob-logcat.txt || true
