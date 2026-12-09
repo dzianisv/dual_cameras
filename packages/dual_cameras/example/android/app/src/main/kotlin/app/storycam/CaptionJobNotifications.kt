@@ -63,10 +63,13 @@ object CaptionJobNotifications {
             // notification names the map burn (foreground titles it
             // "Adding map to video"), never captions — including a
             // captions-on job whose burn is map-only (stage
-            // "Adding map to video").
+            // "Adding map to video") and one being stopped out of
+            // that burn (stage "Stopping map burn", Stage 4 delta
+            // Finding 1).
             .setContentTitle(
                 if (!record.captionsOn ||
-                    record.stage == "Adding map to video"
+                    record.stage == "Adding map to video" ||
+                    record.stage == "Stopping map burn"
                 ) {
                     "Adding map to video"
                 } else {

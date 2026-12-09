@@ -604,7 +604,7 @@ class CaptionJobWorker(
                 // derive the burn decision from the last stage and
                 // persist it, so the notification title keys on the
                 // same decision as the stage (Stage 4 Finding 4).
-                if (isMapBurnFailure(it)) it.mapOnly = true
+                if (isMapBurn(it)) it.mapOnly = true
                 it.state = CaptionJobStore.State.FAILED
                 it.stage = failedStage(it)
                 it.error = error
@@ -623,37 +623,25 @@ class CaptionJobWorker(
      * takes the caption label.
      */
     private fun failedStage(record: CaptionJobStore.Record): String =
-        if (isMapBurnFailure(record)) {
+        if (isMapBurn(record)) {
             "Map burn failed"
         } else {
             "Captions failed"
         }
 
     /**
-     * True when a failure is a map burn failure, mirroring
-     * foreground (burn in flight + no words): captions off, the
-     * runner's persisted mapOnly decision, or — for native-settled
-     * failures the runner never reported — a last stage of "Adding
-     * map to video" (the burn-start stage the runner sets exactly
-     * when no words are being burned).
-     */
-    private fun isMapBurnFailure(record: CaptionJobStore.Record): Boolean =
-        record.mapOnly || !record.captionsOn ||
-            record.stage == "Adding map to video" ||
-            // A failure settling after stop() overwrote the stage
-            // (watchdog/interrupted while cancelling) was still
-            // burning the map.
-            record.stage == "Stopping map burn"
-
-    /**
-     * True when a stop lands on a map burn (Stage 4 delta
-     * Finding 1): captions off, the runner's persisted mapOnly,
-     * or the burn in flight — the record's stage is "Adding map
-     * to video" while a captions-on no-speech take burns its map
-     * (mapOnly is only reported on settle), and "Stopping map
-     * burn" after stop() overwrote it. Mirrors the failedStage
-     * derivation so stopping/stopped name the burn in flight,
-     * not captionsOn.
+     * True when the burn in flight is (or was) map-only,
+     * mirroring foreground (burn in flight + no words): captions
+     * off, the runner's persisted mapOnly decision, or — for
+     * native-settled outcomes the runner never reported — a last
+     * stage of "Adding map to video" (the burn-start stage the
+     * runner sets exactly when no words are being burned). One
+     * predicate drives failed, stopping and stopped wording
+     * alike (Stage 4 delta Finding 1): a captions-on no-speech
+     * take reports mapOnly only on settle, so the burn in flight
+     * is told from the stage — "Adding map to video", or
+     * "Stopping map burn" after stop() overwrote it (a settle
+     * after that overwrite was still burning the map).
      */
     private fun isMapBurn(record: CaptionJobStore.Record): Boolean =
         record.mapOnly || !record.captionsOn ||

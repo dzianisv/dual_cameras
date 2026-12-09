@@ -133,8 +133,17 @@ class CaptionJob {
   /// True when this job's burn is (or was) map-only: captions off,
   /// or captions on but the runner's burn burned no words. Labels
   /// for terminal burn outcomes key on this, not [captionsOn]
-  /// alone (Stage 4 Finding 2).
-  bool get _mapBurn => mapOnly || !captionsOn;
+  /// alone (Stage 4 Finding 2). The stage derivation mirrors
+  /// native's failedStage (Stage 4 delta Finding 1): a
+  /// captions-on no-speech take reports mapOnly only on settle,
+  /// so a stop landing in its map burn is told from the stage —
+  /// "Adding map to video" (burn in flight) or "Stopping map
+  /// burn" (stop() overwrote the stage before the settle).
+  bool get _mapBurn =>
+      mapOnly ||
+      !captionsOn ||
+      stage == 'Adding map to video' ||
+      stage == 'Stopping map burn';
 
   // Terminal labels key on the native stage first: native decides
   // caption-vs-map failure from the work actually in flight and

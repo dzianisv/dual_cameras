@@ -28,41 +28,29 @@ import java.util.concurrent.Executors
 object CaptionJobScheduler {
     private const val TAG = "CaptionJobs"
 
-    // Terminal stage wording from the record's burn decision
-    // (Stage 4 Finding 2): a map-only burn never takes the
-    // caption label. Mirrors CaptionJobWorker's helpers,
-    // including the native-settled derivation: a last stage of
-    // "Adding map to video" means the map burn was in flight
-    // with no words (Stage 4 Finding 4).
-    private fun isMapBurnFailure(record: CaptionJobStore.Record): Boolean =
-        record.mapOnly || !record.captionsOn ||
-            record.stage == "Adding map to video" ||
-            // A failure settling after stop() overwrote the stage
-            // (watchdog/interrupted while cancelling) was still
-            // burning the map.
-            record.stage == "Stopping map burn"
-
-    private fun failedStage(record: CaptionJobStore.Record): String =
-        if (isMapBurnFailure(record)) {
-            "Map burn failed"
-        } else {
-            "Captions failed"
-        }
-
-    /**
-     * True when a stop lands on a map burn (Stage 4 delta
-     * Finding 1): captions off, the runner's persisted mapOnly,
-     * or the burn in flight — the record's stage is "Adding map
-     * to video" while a captions-on no-speech take burns its map
-     * (mapOnly is only reported on settle), and "Stopping map
-     * burn" after stop() overwrote it. Mirrors the failedStage
-     * derivation so stopping/stopped name the burn in flight,
-     * not captionsOn.
-     */
+    // Stage wording from the record's burn decision (Stage 4
+    // Finding 2): a map-only burn never takes the caption label.
+    // Mirrors CaptionJobWorker's helpers, including the
+    // native-settled derivation: a last stage of "Adding map to
+    // video" means the map burn was in flight with no words
+    // (Stage 4 Finding 4). One predicate drives failed, stopping
+    // and stopped wording alike (Stage 4 delta Finding 1): a
+    // captions-on no-speech take reports mapOnly only on settle,
+    // so the burn in flight is told from the stage — "Adding map
+    // to video", or "Stopping map burn" after stop() overwrote
+    // it (a settle after that overwrite was still burning the
+    // map).
     private fun isMapBurn(record: CaptionJobStore.Record): Boolean =
         record.mapOnly || !record.captionsOn ||
             record.stage == "Adding map to video" ||
             record.stage == "Stopping map burn"
+
+    private fun failedStage(record: CaptionJobStore.Record): String =
+        if (isMapBurn(record)) {
+            "Map burn failed"
+        } else {
+            "Captions failed"
+        }
 
     private fun stoppedStage(record: CaptionJobStore.Record): String =
         if (isMapBurn(record)) {
@@ -177,7 +165,7 @@ object CaptionJobScheduler {
                                 it.state = CaptionJobStore.State.CANCELLED
                                 it.stage = stoppedStage(it)
                             } else {
-                                if (isMapBurnFailure(it)) it.mapOnly = true
+                                if (isMapBurn(it)) it.mapOnly = true
                                 it.state = CaptionJobStore.State.FAILED
                                 it.stage = failedStage(it)
                                 it.error = "Caption job was interrupted. " +
@@ -190,7 +178,7 @@ object CaptionJobScheduler {
                     state == WorkInfo.State.SUCCEEDED -> {
                     CaptionJobStore.update(context, record.id) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
-                            if (isMapBurnFailure(it)) it.mapOnly = true
+                            if (isMapBurn(it)) it.mapOnly = true
                             it.state = CaptionJobStore.State.FAILED
                             it.stage = failedStage(it)
                             it.error = "Caption job was interrupted. " +

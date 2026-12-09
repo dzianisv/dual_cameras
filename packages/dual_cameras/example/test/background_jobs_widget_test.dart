@@ -207,6 +207,62 @@ void main() {
   });
 
   testWidgets(
+      'stopping a captions-on map burn reads map wording, not captions',
+      (tester) async {
+    // Stage 4 delta Finding 1: a captions-on no-speech take in
+    // its map burn (stage "Adding map to video", mapOnly not yet
+    // reported) stopped by the user must read "Stopping map
+    // burn…" and settle on "Map burn stopped" — captionsOn alone
+    // mislabeled it as a captions stop.
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'one',
+          state: 'running',
+          stage: 'Adding map to video',
+          progress: 75)
+    ];
+    await launch(tester);
+    await sheet(tester);
+    expect(find.text('Adding map to video · 75%'), findsOneWidget);
+    jobs.cancelGate = Completer<void>();
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    await tester.tap(find.text('Stop'));
+    await tester.pump();
+    expect(jobs.stopped, ['one']);
+    // Native stop() derived the map wording from the burn stage.
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'one',
+          state: 'cancelling',
+          stage: 'Stopping map burn',
+          progress: 75)
+    ];
+    jobs.cancelGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Stopping map burn…'), findsOneWidget);
+    expect(find.text('Stopping captions…'), findsNothing);
+    // The burn outlasts the cancel grace: the no-ack settle
+    // lands on the derived terminal string.
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'one',
+          state: 'cancelled',
+          stage: 'Map burn stopped',
+          progress: 75)
+    ];
+    // One poll cycle (pollJobs is declared further down this file).
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('Map burn stopped · original kept'), findsOneWidget);
+    expect(find.text('Captions stopped · original kept'), findsNothing);
+  });
+
+  testWidgets(
       'leaving screen does not cancel native jobs; reopening restores Open/Share',
       (tester) async {
     // Phone-tall surface (issue #20 fix round 2 / T2): the job card's

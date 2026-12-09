@@ -252,4 +252,75 @@ void main() {
     expect(parse({'state': 'cancelled', 'stage': 'Stopped'}).label,
         'Captions stopped · original kept');
   });
+
+  test('stop labels derive from the burn in flight (delta Finding 1)', () {
+    // A captions-on no-speech take reports mapOnly only on
+    // settle, so a stop landing in its map burn must derive the
+    // map wording from the stage, exactly like failedStage does
+    // natively — captionsOn alone read "Stopping captions…" and
+    // settled on "Captions stopped" for a map-only burn.
+    CaptionJob parse(Map<Object?, Object?> extra) =>
+        CaptionJob.fromMap({'id': 'one', 'progress': 75, ...extra});
+    // Stop during the captions-on no-speech map burn: the burn
+    // stage is still on the record (mapOnly not yet reported).
+    expect(
+        parse({
+          'state': 'cancelling',
+          'stage': 'Adding map to video',
+          'captionsOn': true
+        }).label,
+        'Stopping map burn…');
+    // Stop during a captions burn keeps the captions wording.
+    expect(
+        parse({
+          'state': 'cancelling',
+          'stage': 'Adding captions to video',
+          'captionsOn': true
+        }).label,
+        'Stopping captions…');
+    // A stop before the burn (still transcribing) is not a map
+    // burn either.
+    expect(
+        parse({
+          'state': 'cancelling',
+          'stage': 'Transcribing on device',
+          'captionsOn': true
+        }).label,
+        'Stopping captions…');
+    // No-ack settle after the cancel grace: stop() overwrote
+    // the stage with "Stopping map burn", and the terminal label
+    // derives from that stage — "Map burn stopped", never
+    // "Captions stopped".
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Stopping map burn',
+          'captionsOn': true
+        }).label,
+        'Map burn stopped · original kept');
+    // A settle that still carries the burn stage derives the
+    // same terminal string.
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Adding map to video',
+          'captionsOn': true
+        }).label,
+        'Map burn stopped · original kept');
+    // The captions-burn counterparts settle on captions wording.
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Stopping captions',
+          'captionsOn': true
+        }).label,
+        'Captions stopped · original kept');
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Adding captions to video',
+          'captionsOn': true
+        }).label,
+        'Captions stopped · original kept');
+  });
 }
