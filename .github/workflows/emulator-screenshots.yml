@@ -268,11 +268,17 @@ jobs:
             # pass on this route; it stays available for the Track B
             # real-device proof.
             python3 tools/preview_diff.py --not-black 01-launch.png || (echo 'LAUNCH PROOF FAILED: a feed region looks black in 01-launch.png - the camera did not open'; exit 1)
-            sleep 4
-            adb exec-out screencap -p > 01b-motion.png
-            sleep 4
-            adb exec-out screencap -p > 01c-motion.png
-            python3 tools/preview_diff.py --live 01-launch.png 01b-motion.png 01c-motion.png --min-diff 0.1 || (echo 'LAUNCH PROOF FAILED: no motion in the preview region over the 8 s three-shot window - preview frozen'; exit 1)
+            # Live-motion retry (issue #146): the emulated feed
+            # stalls transiently under load (gate run 48252220201
+            # attempt 2 scored 0.00%/0.00% while its screenshots
+            # showed feeds up), so a frozen triple is re-checked
+            # once with FRESH frames after a 15 s wait. Two frozen
+            # rounds still fail — only a stall that recovers
+            # passes. One physical line: each script line runs as
+            # a separate sh -c, so the loop and its variable must
+            # live on the same line (same shape as the smoke
+            # test's pre-check retry).
+            launch_ok=0; for attempt in 1 2; do adb exec-out screencap -p > 01-launch.png; sleep 4; adb exec-out screencap -p > 01b-motion.png; sleep 4; adb exec-out screencap -p > 01c-motion.png; if python3 tools/preview_diff.py --live 01-launch.png 01b-motion.png 01c-motion.png --min-diff 0.1; then launch_ok=1; break; fi; echo "launch proof attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; [ "$launch_ok" -eq 1 ] || (echo 'LAUNCH PROOF FAILED: no motion in the preview region over the 8 s three-shot window - preview frozen'; exit 1)
             echo 'LAUNCH PROOF: preview is live (not black, moving) on the emulated test-pattern feed'
             python3 tools/emulator_tap.py 'Original' || echo 'WALKTHROUGH filter-Original: FAIL (tap missed)'
             sleep 2

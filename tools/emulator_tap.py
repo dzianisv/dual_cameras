@@ -57,9 +57,22 @@ emulator throws a "Process system isn't responding" dialog at random
 points mid-walkthrough (filter taps in 43821624111, settings sections
 in 43817680362) — while it is up, dumps hold only the dialog's tree
 and every tap misses. dump_ui() therefore taps the dialog's 'Wait'
-button and re-dumps once, and retries a SIGKILLed dump (exit 137)
-once, before any caller sees the tree. A dialog that will not dismiss
-or a dump that keeps failing still fails loudly.
+button and re-dumps once, before any caller sees the tree. A dialog
+that will not dismiss still fails loudly.
+
+DUMP-RETRY RULE (issue #146, gate run 48252220201 attempt 1): under
+guest memory pressure the uiautomator process itself is SIGKILLed
+(exit 137) and the dump produces no file; the old single retry let
+that consume the caller's locate attempts and the 'Map' tap failed
+NOT FOUND 3/3 although the app was up. A dump FAILURE (non-zero exit
+including 137, missing/empty pulled file, unparseable XML) is not
+evidence the label is absent, so dump_ui() retries the dump itself
+up to 5 attempts ~4 s apart — logging each retry with its exit
+code — before the failure reaches a caller. Only a successful dump
+whose tree lacks the label counts toward the callers' existing 3
+NOT FOUND attempts, so a genuinely absent label still fails loudly,
+and a dump that fails all 5 attempts still fails the caller (bounded,
+never a silent pass).
 """
 
 import os
@@ -97,6 +110,14 @@ def _dump_once():
         check=True,
         capture_output=True,
     )
+    # A dump killed mid-write can leave an empty or truncated file
+    # behind a successful pull; treat that as a dump failure (raised
+    # here, retried by dump_ui) rather than letting ET.parse raise a
+    # ParseError no caller catches (issue #146).
+    if not os.path.exists("/tmp/ui.xml") or os.path.getsize("/tmp/ui.xml") == 0:
+        raise subprocess.CalledProcessError(
+            1, ["adb", "pull", "/data/local/tmp/ui.xml", "/tmp/ui.xml"],
+            output="pulled ui.xml is missing or empty")
     return ET.parse("/tmp/ui.xml").getroot()
 
 
@@ -110,23 +131,48 @@ def _anr_wait_node(root):
     return find_node(root, "Wait")
 
 
+DUMP_MAX_ATTEMPTS = 5
+DUMP_RETRY_SLEEP_SECS = 4
+
+
 def dump_ui():
     """uiautomator dump with two resiliences for the loaded CI
-    emulator (issue #79, runs 43817680362 + 43821624111): the dump
-    itself is sometimes SIGKILLed (exit 137) under load — retry once;
-    and an ANR dialog ('Process system isn't responding') sometimes
-    covers the app mid-walkthrough — tap its 'Wait' button and
-    re-dump once, so the caller sees the app's tree, not the dialog's.
-    A dump that still fails, or a dialog that will not dismiss, fails
-    loudly as before — never a silent pass."""
+    emulator: the dump itself is sometimes SIGKILLed (exit 137)
+    under guest memory pressure, or produces a missing/empty/
+    unparseable file (issue #146, gate run 48252220201 attempt 1;
+    issue #79, runs 43817680362 + 43821624111) — retry the dump up
+    to DUMP_MAX_ATTEMPTS times, DUMP_RETRY_SLEEP_SECS apart, logging
+    each retry with its exit code, before the failure reaches a
+    caller; and an ANR dialog ('Process system isn't responding')
+    sometimes covers the app mid-walkthrough — tap its 'Wait' button
+    and re-dump once, so the caller sees the app's tree, not the
+    dialog's. A dump failure is not evidence a label is absent, so
+    it never counts as a caller's NOT FOUND attempt until these
+    retries are exhausted; a dump that still fails, or a dialog
+    that will not dismiss, fails loudly as before — never a silent
+    pass."""
     dismissed = False
-    for _ in range(2):
+    failures = 0
+    while True:
         try:
             root = _dump_once()
-        except subprocess.CalledProcessError as e:
-            print(f"uiautomator dump failed: exit {e.returncode} — "
-                  f"retrying once after 3 s")
-            time.sleep(3)
+        except (subprocess.CalledProcessError, ET.ParseError, OSError) as e:
+            failures += 1
+            code = getattr(e, "returncode", None)
+            detail = (f"exit {code}" if code is not None
+                      else f"{type(e).__name__}: {e}")
+            if failures >= DUMP_MAX_ATTEMPTS:
+                print(f"uiautomator dump failed: {detail} — giving up "
+                      f"after {DUMP_MAX_ATTEMPTS} dump attempts")
+                if isinstance(e, subprocess.CalledProcessError):
+                    raise
+                raise subprocess.CalledProcessError(
+                    1, ["adb", "shell", "uiautomator", "dump",
+                        "/data/local/tmp/ui.xml"]) from e
+            print(f"uiautomator dump failed: {detail} — dump retry "
+                  f"{failures + 1}/{DUMP_MAX_ATTEMPTS} after "
+                  f"{DUMP_RETRY_SLEEP_SECS} s")
+            time.sleep(DUMP_RETRY_SLEEP_SECS)
             continue
         wait = None if dismissed else _anr_wait_node(root)
         if wait is None:
@@ -134,14 +180,28 @@ def dump_ui():
         x1, y1, x2, y2 = node_bounds(wait)
         print("ANR dialog up ('... isn't responding') — tapping 'Wait' "
               f"at {(x1 + x2) // 2},{(y1 + y2) // 2} and re-dumping")
-        subprocess.run(["adb", "shell", "input", "tap",
-                        str((x1 + x2) // 2), str((y1 + y2) // 2)],
-                       check=True)
+        try:
+            subprocess.run(["adb", "shell", "input", "tap",
+                            str((x1 + x2) // 2), str((y1 + y2) // 2)],
+                           check=True)
+        except subprocess.CalledProcessError as e:
+            # The input service is briefly unreachable on the loaded
+            # emulator (BACK RULE, screenshots run 43831064425): a
+            # failed Wait tap is a transient dump-path failure, not
+            # evidence about the app — count it against the same
+            # bounded dump retries instead of failing the caller.
+            failures += 1
+            if failures >= DUMP_MAX_ATTEMPTS:
+                print(f"ANR 'Wait' tap failed: exit {e.returncode} — "
+                      f"giving up after {DUMP_MAX_ATTEMPTS} attempts")
+                raise
+            print(f"ANR 'Wait' tap failed: exit {e.returncode} — "
+                  f"retry {failures + 1}/{DUMP_MAX_ATTEMPTS} after "
+                  f"{DUMP_RETRY_SLEEP_SECS} s")
+            time.sleep(DUMP_RETRY_SLEEP_SECS)
+            continue
         dismissed = True
         time.sleep(2)
-    # Both attempts exhausted (dump kept failing): one last dump,
-    # whose failure now raises loudly instead of passing silently.
-    return _dump_once()
 
 
 def find_node(root, needle):
@@ -188,16 +248,22 @@ def swipe_on(needle, direction):
     """Scroll a horizontal row at a visible label's y. Up to 3
     attempts: a dump can die (exit 137) or return a tree without the
     label while the sheet rebuilds (issue #86) — run 43833599869
-    failed a bare tap the same way. A swipe that lands is still a
-    single swipe; only the locate step retries."""
+    failed a bare tap the same way. Dump failures are first retried
+    inside dump_ui() (issue #146); only a successful dump without
+    the label counts as a NOT FOUND attempt. A swipe that lands is
+    still a single swipe; only the locate step retries."""
+    last_dump_exit = None
     for attempt in range(1, 4):
         try:
             root = dump_ui()
         except subprocess.CalledProcessError as e:
+            last_dump_exit = e.returncode
             print(f'swipe-on "{needle}": attempt {attempt}/3: dump '
-                  f'failed (exit {e.returncode}) — retrying')
+                  f'failed (exit {e.returncode}) after dump retries '
+                  f'— retrying')
             time.sleep(2)
             continue
+        last_dump_exit = None
         node = find_node(root, needle)
         if node is None:
             print(f'swipe-on "{needle}": attempt {attempt}/3: NOT '
@@ -206,7 +272,12 @@ def swipe_on(needle, direction):
             continue
         break
     else:
-        print(f'NOT FOUND: "{needle}"')
+        if last_dump_exit is not None:
+            print(f'DUMP FAILED: "{needle}" could not be located — '
+                  f'uiautomator dump kept failing (exit '
+                  f'{last_dump_exit})')
+        else:
+            print(f'NOT FOUND: "{needle}"')
         return 1
     w, _ = screen_size()
     _, y1, _, y2 = node_bounds(node)
@@ -378,9 +449,10 @@ def ensure_switch_on(label):
         except subprocess.CalledProcessError as e:
             # FRESHNESS RULE: a dump that cannot get idle state now
             # fails loudly (no file written) instead of serving a
-            # stale tree — retry the attempt, as tap() does.
+            # stale tree. dump_ui() has already retried the dump
+            # itself (issue #146); retry the attempt, as tap() does.
             print(f'attempt {attempt}/3: dump failed (exit '
-                  f'{e.returncode}) — retrying')
+                  f'{e.returncode}) after dump retries — retrying')
             time.sleep(2)
             continue
         switch = None
@@ -419,7 +491,7 @@ def ensure_switch_on(label):
             root = dump_ui()
         except subprocess.CalledProcessError as e:
             print(f'attempt {attempt}/3: re-read dump failed (exit '
-                  f'{e.returncode}) — retrying')
+                  f'{e.returncode}) after dump retries — retrying')
             time.sleep(2)
             continue
         switch = None
@@ -440,7 +512,6 @@ def ensure_switch_on(label):
         time.sleep(2)
     print(f'SWITCH FAILED: "{label}" not ON after 3 attempts')
     return 1
-    return 1
 
 
 def tap(needle):
@@ -449,9 +520,13 @@ def tap(needle):
     A dump can die (exit 137) or return a tree without the label
     while the sheet rebuilds (issue #86) or the app restarts — run
     43833599869 failed a bare 'Map' tap exactly that way (two dumps
-    died, the third tree held no camera screen). Only the locate
-    step retries; a tap that lands is still a single tap. Genuinely
-    absent labels still fail loudly after 3 attempts.
+    died, the third tree held no camera screen), and gate run
+    48252220201 attempt 1 lost its 'Map' tap to guest-memory dump
+    kills (issue #146). Dump failures are first retried inside
+    dump_ui() (5 attempts, ~4 s apart); only a successful dump
+    without the label counts as a NOT FOUND attempt. Only the
+    locate step retries; a tap that lands is still a single tap.
+    Genuinely absent labels still fail loudly after 3 attempts.
     """
     # MATCH RULE (run 43534775105, 2026-11-14): the first node whose text
     # merely CONTAINS the needle is not necessarily the button. Tapping
@@ -460,14 +535,18 @@ def tap(needle):
     # the dialog stayed up and the next tap ('Captions') failed. Prefer
     # an exact text/content-desc match, then a clickable node; only then
     # fall back to the first substring match in document order.
+    last_dump_exit = None
     for attempt in range(1, 4):
         try:
             root = dump_ui()
         except subprocess.CalledProcessError as e:
+            last_dump_exit = e.returncode
             print(f'tap "{needle}": attempt {attempt}/3: dump failed '
-                  f'(exit {e.returncode}) — retrying')
+                  f'(exit {e.returncode}) after dump retries — '
+                  f'retrying')
             time.sleep(2)
             continue
+        last_dump_exit = None
         matches = []
         for node in root.iter("node"):
             text = node.get("text") or ""
@@ -483,7 +562,12 @@ def tap(needle):
             continue
         break
     else:
-        print(f'NOT FOUND: "{needle}"')
+        if last_dump_exit is not None:
+            print(f'DUMP FAILED: "{needle}" could not be located — '
+                  f'uiautomator dump kept failing (exit '
+                  f'{last_dump_exit})')
+        else:
+            print(f'NOT FOUND: "{needle}"')
         return 1
     for node, exact, clickable in matches:
         print(
