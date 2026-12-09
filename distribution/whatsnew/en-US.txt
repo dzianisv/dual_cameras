@@ -1,2 +1,5 @@
-Captions are now on by default.
-Caption jobs run in the background with a progress notification, and a job can be stopped from the notification.
+StoryCam — front and back camera recorder
+- Caption model downloads now survive bad networks and resume instead of failing.
+- Caption jobs now run reliably in the background, with progress in a notification you can stop.
+- Fixed a crash when burning the map and captions into a video, so exports finish reliably.
+- Same dual front+back recording, filters, and offline Russian/English captions.
