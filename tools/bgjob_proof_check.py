@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""Evidence checks for the emulator background-job proof (issue #139).
+
+Used by .github/workflows/emulator-bgjob-proof.yml after the
+integration test (integration_test/background_job_test.dart) writes
+bgjob-proof.json. Kept as a committed tool (like tools/longrec_check.py)
+so every emulator-script line stays a single self-contained command —
+android-emulator-runner runs each script line as a separate sh -c, so
+multi-line shell/python constructs in the workflow would silently break.
+
+Subcommands:
+  output-path <bgjob-proof.json>
+      Print the burn leg's output mp4 path (legs.burn.output) — the
+      only thing this subcommand ever writes to stdout, because the
+      workflow captures stdout into the run-as cp argument. Failures
+      print to stderr and exit 1, so the copy fails loudly instead of
+      copying a garbage path.
+  probe <mp4>
+      Probe with ffmpeg -i (imageio-ffmpeg's static binary; ffprobe is
+      not shipped by that wheel). Fail when no Duration is reported or
+      it is zero — a burned file with no duration is not a video.
+  frames <burned.mp4> <fixture.mp4> <out-prefix>
+      Extract the t=2 s frame from both files to <out-prefix>-burned.png
+      and <out-prefix>-fixture.png, then compare pixels with Pillow:
+      mean absolute per-channel diff over the bottom 25% band (where
+      burned captions land) and over the full frame. Both numbers are
+      printed. FAIL only when the bottom band differs by < 3.0 AND the
+      full frame by < 1.0 — captions landing outside the bottom band
+      still pass on the full-frame number, while a byte-identical
+      re-encode (no captions burned) fails both.
+"""
+
+import json
+import re
+import subprocess
+import sys
+
+
+def ffmpeg_exe():
+    import imageio_ffmpeg
+
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def cmd_output_path(proof_path):
+    try:
+        with open(proof_path, encoding="utf-8") as f:
+            proof = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"BGJOB-CHECK FAILED: cannot read {proof_path}: {e}",
+              file=sys.stderr)
+        return 1
+    burn = (proof.get("legs") or {}).get("burn") or {}
+    output = burn.get("output") or (burn.get("raw") or {}).get("output")
+    if not output:
+        print("BGJOB-CHECK FAILED: no burn output path in proof JSON; "
+              f"legs present: {sorted((proof.get('legs') or {}).keys())}",
+              file=sys.stderr)
+        return 1
+    print(output)
+    return 0
+
+
+def cmd_probe(mp4):
+    result = subprocess.run(
+        [ffmpeg_exe(), "-i", mp4],
+        capture_output=True, text=True)
+    text = result.stderr or ""
+    match = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
+    if not match:
+        print(f"BGJOB-CHECK FAILED: no Duration in ffmpeg probe of {mp4}")
+        print(text[-2000:])
+        return 1
+    seconds = (int(match.group(1)) * 3600 + int(match.group(2)) * 60
+               + float(match.group(3)))
+    print(f"BGJOB-CHECK probe: {mp4} duration {seconds:.2f} s")
+    if seconds <= 0:
+        print(f"BGJOB-CHECK FAILED: {mp4} duration is zero")
+        return 1
+    return 0
+
+
+def extract_frame(mp4, png, at_seconds=2.0):
+    result = subprocess.run(
+        [ffmpeg_exe(), "-y", "-ss", str(at_seconds), "-i", mp4,
+         "-frames:v", "1", png],
+        capture_output=True, text=True)
+    if result.returncode != 0:
+        print(f"BGJOB-CHECK FAILED: frame extract from {mp4} failed")
+        print((result.stderr or "")[-2000:])
+        return False
+    return True
+
+
+def mean_abs_diff(a, b, y0_frac=0.0):
+    """Mean absolute per-channel diff of PIL images a/b over rows from
+    y0_frac to the bottom. Images must share size/mode (RGB)."""
+    width, height = a.size
+    y0 = int(height * y0_frac)
+    pa = a.crop((0, y0, width, height)).tobytes()
+    pb = b.crop((0, y0, width, height)).tobytes()
+    total = sum(abs(x - y) for x, y in zip(pa, pb))
+    return total / len(pa)
+
+
+def cmd_frames(burned_mp4, fixture_mp4, out_prefix):
+    from PIL import Image
+
+    burned_png = f"{out_prefix}-burned.png"
+    fixture_png = f"{out_prefix}-fixture.png"
+    if not extract_frame(burned_mp4, burned_png):
+        return 1
+    if not extract_frame(fixture_mp4, fixture_png):
+        return 1
+    burned = Image.open(burned_png).convert("RGB")
+    fixture = Image.open(fixture_png).convert("RGB")
+    if burned.size != fixture.size:
+        print(f"BGJOB-CHECK frames: resizing burned {burned.size} to "
+              f"fixture {fixture.size} for comparison")
+        burned = burned.resize(fixture.size)
+    bottom = mean_abs_diff(burned, fixture, y0_frac=0.75)
+    full = mean_abs_diff(burned, fixture, y0_frac=0.0)
+    print(f"BGJOB-CHECK frames: bottom-25% mean abs diff {bottom:.3f}, "
+          f"full-frame mean abs diff {full:.3f}")
+    if bottom < 3.0 and full < 1.0:
+        print("BGJOB-CHECK FAILED: burned frame matches the fixture "
+              "(bottom band < 3.0 and full frame < 1.0) — no captions "
+              "appear burned in")
+        return 1
+    print("BGJOB-CHECK frames: PASS (caption band differs)")
+    return 0
+
+
+def main(argv):
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    cmd = argv[1]
+    if cmd == "output-path" and len(argv) == 3:
+        return cmd_output_path(argv[2])
+    if cmd == "probe" and len(argv) == 3:
+        return cmd_probe(argv[2])
+    if cmd == "frames" and len(argv) == 5:
+        return cmd_frames(argv[2], argv[3], argv[4])
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
