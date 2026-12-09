@@ -14,6 +14,10 @@ name: Publish to Google Play Store
 # version codes to `track` at `status`/`user_fraction` via the Android
 # Publisher API (tools/promote_play_release.py). Do NOT re-dispatch the
 # upload for a version code that is already live on any track.
+# When the source track holds several releases, set version_code to the
+# one to move: without it the script prefers the completed release, so a
+# newer draft next to a completed release would never promote (run
+# 48340260822 re-promoted vc26 instead of moving the vc29 draft).
 #
 # DRAFT-APP LIMIT (runs 43878320544 + 43878646446, 2026-11-16): while the
 # app has never had a production release, the API allows ONLY draft
@@ -66,6 +70,11 @@ on:
         type: string
       promote_from:
         description: "Promote instead of uploading: source track whose release moves to `track` (internal/alpha/beta). Leave empty to build + upload a fresh AAB."
+        required: false
+        default: ""
+        type: string
+      version_code:
+        description: "Promote mode only: version code of the source-track release to promote (any status). Required when the source track holds several releases (e.g. a completed release next to a newer draft) — empty keeps the default (completed release preferred)."
         required: false
         default: ""
         type: string
@@ -189,7 +198,8 @@ jobs:
           echo "status=$STATUS" >> "$GITHUB_OUTPUT"
           echo "user_fraction=$USER_FRACTION" >> "$GITHUB_OUTPUT"
           echo "promote_from=${{ github.event.inputs.promote_from }}" >> "$GITHUB_OUTPUT"
-          echo "dispatch -> track=$TRACK status=$STATUS user_fraction=${USER_FRACTION:-none} promote_from=${{ github.event.inputs.promote_from || 'none (upload)' }}"
+          echo "version_code=${{ github.event.inputs.version_code }}" >> "$GITHUB_OUTPUT"
+          echo "dispatch -> track=$TRACK status=$STATUS user_fraction=${USER_FRACTION:-none} promote_from=${{ github.event.inputs.promote_from || 'none (upload)' }} version_code=${{ github.event.inputs.version_code || 'default' }}"
 
       - name: Publish to Play Store
         if: ${{ github.event.inputs.promote_from == '' }}
@@ -207,8 +217,10 @@ jobs:
       # via the Android Publisher API. No build, no upload, no keystore —
       # the version codes already exist, which is exactly why the upload
       # path rejects them (run 43867508615: "Version code 21 has already
-      # been used"). The script reads the source track's version codes
-      # from Play itself, so the dispatch needs no version input.
+      # been used"). The script reads the source track's releases from
+      # Play itself; version_code (when set) selects which of them moves,
+      # otherwise the completed release is preferred (run 48340260822:
+      # that default re-promoted vc26 over the newer vc29 draft).
       - name: Promote release on Play Store
         if: ${{ github.event.inputs.promote_from != '' }}
         env:
@@ -216,13 +228,18 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --quiet google-api-python-client google-auth
-          python3 tools/promote_play_release.py \
-            --package app.storycam \
-            --from-track "${{ github.event.inputs.promote_from }}" \
-            --to-track "${{ steps.channel.outputs.track }}" \
-            --status "${{ steps.channel.outputs.status }}" \
-            --user-fraction "${{ github.event.inputs.user_fraction || '0.20' }}" \
+          PROMOTE_ARGS=(
+            --package app.storycam
+            --from-track "${{ github.event.inputs.promote_from }}"
+            --to-track "${{ steps.channel.outputs.track }}"
+            --status "${{ steps.channel.outputs.status }}"
+            --user-fraction "${{ github.event.inputs.user_fraction || '0.20' }}"
             --whatsnew-dir distribution/whatsnew
+          )
+          if [ -n "${{ github.event.inputs.version_code }}" ]; then
+            PROMOTE_ARGS+=(--version-code "${{ github.event.inputs.version_code }}")
+          fi
+          python3 tools/promote_play_release.py "${PROMOTE_ARGS[@]}"
 
       - name: Record where it landed
         if: always()
@@ -231,6 +248,7 @@ jobs:
             echo "### Play publish"
             echo ""
             echo "- mode: \`$( [ -n "${{ steps.channel.outputs.promote_from }}" ] && echo "promote from ${{ steps.channel.outputs.promote_from }}" || echo "upload" )\`"
+            echo "- version_code (promote selection): \`${{ steps.channel.outputs.version_code || 'default (completed preferred)' }}\`"
             echo "- track: \`${{ steps.channel.outputs.track }}\`"
             echo "- status: \`${{ steps.channel.outputs.status }}\`"
             echo "- userFraction: \`${{ steps.channel.outputs.user_fraction || 'none' }}\`"
