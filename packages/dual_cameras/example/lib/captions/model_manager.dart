@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
@@ -8,9 +9,23 @@ import 'package:path_provider/path_provider.dart';
 
 import 'caption_models.dart';
 
+/// Why a model download failed, as a short analytics-safe code (issue
+/// #153). The classes separate what the user or the network can fix
+/// (`download`), a server-side problem (`server`), bytes that failed the
+/// pinned size/hash gate (`verification`), local storage (`storage`),
+/// and a user stop (`stopped`) — so field telemetry can tell them apart
+/// instead of collapsing everything into one bucket.
+enum ModelDownloadFailure { download, server, verification, storage, stopped }
+
 class ModelDownloadException implements Exception {
-  const ModelDownloadException(this.message);
+  const ModelDownloadException(this.message,
+      {this.failure = ModelDownloadFailure.download});
   final String message;
+  final ModelDownloadFailure failure;
+
+  /// Short reason code for analytics (`model_download_failed.reason`).
+  String get reasonCode => failure.name;
+
   @override
   String toString() => message;
 }
@@ -27,6 +42,7 @@ class ModelFileSpec {
     required this.key,
     required this.name,
     required this.url,
+    this.mirrors = const [],
     this.size,
     this.sha256,
   });
@@ -34,14 +50,31 @@ class ModelFileSpec {
   /// 'encoder' | 'decoder' | 'tokens' | 'vad'.
   final String key;
   final String name;
+
+  /// Primary source URL.
   final String url;
+
+  /// Alternate source URLs for the same pinned bytes, tried in rotation
+  /// when the primary fails (issue #153: a single host meant one blocked
+  /// path failed forever). Every source is held to the same size +
+  /// SHA-256 gate, so a mirror cannot smuggle different bytes.
+  final List<String> mirrors;
+
   final int? size;
   final String? sha256;
+
+  /// All sources in preference order: primary first, then mirrors.
+  List<String> get sources => [url, ...mirrors];
 }
 
-/// Downloads the model once. Interrupted transfers retry automatically and
-/// resume only with a server validator, so bytes from different files cannot
-/// be combined. Neither network exceptions nor signed CDN URLs reach the UI.
+/// Downloads the model once. Interrupted transfers bank their progress
+/// unconditionally and resume optimistically (issue #153): the pinned
+/// size + SHA-256 gate at completion is what makes that safe — bytes
+/// from different files can never combine into a cache hit, because a
+/// combined file fails the hash and is discarded. Retries span real
+/// mobile outages (8 attempts, exponential backoff capped at 30 s with
+/// jitter) and rotate across mirror sources. Neither network exceptions
+/// nor signed CDN URLs reach the UI.
 ///
 /// The multilingual Whisper base model (not base.en) plus the Silero VAD
 /// model are downloaded into a fresh directory, so an old base.en cache can
@@ -53,16 +86,19 @@ class ModelManager {
     Future<Directory> Function()? documentsDirectory,
     this.baseUrl = _defaultWhisperBaseUrl,
     this.vadBaseUrl = _defaultVadBaseUrl,
-    this.maxAttempts = 4,
+    this.maxAttempts = 8,
     this.retryDelay = const Duration(seconds: 1),
+    Random? random,
     List<ModelFileSpec>? files,
   })  : _clientFactory = clientFactory ?? http.Client.new,
         _documentsDirectory =
             documentsDirectory ?? getApplicationDocumentsDirectory,
+        _random = random ?? Random(),
         _files = files ?? _defaultFiles(baseUrl, vadBaseUrl);
 
   final http.Client Function() _clientFactory;
   final Future<Directory> Function() _documentsDirectory;
+  final Random _random;
 
   /// Override only for controlled download integration tests.
   final String baseUrl;
@@ -82,8 +118,37 @@ class ModelManager {
       'https://huggingface.co/clairemcw/sherpa-onnx-whisper-base-attention/resolve/main';
   static const _defaultVadBaseUrl =
       'https://huggingface.co/csukuangfj/vad/resolve/main';
+
+  /// Owner-controlled mirror of the 4 model files (GitHub release assets,
+  /// issue #153). `hf-mirror.com` was rejected as the mirror: it
+  /// 308-redirects to huggingface.co, so it is not an independent byte
+  /// source. The release assets are the same pinned bytes (Whisper and
+  /// Silero VAD are MIT-licensed); the SHA-256 gate makes the mirror
+  /// integrity-safe.
+  static const _mirrorBaseUrl =
+      'https://github.com/dzianisv/dual_cameras/releases/download/models-v1';
   static const _dirName = 'sherpa-whisper-base';
   static const _timeout = Duration(seconds: 60);
+
+  /// Bounds inside one attempt: range rounds (each must make progress or
+  /// restart) and full restarts after discarding banked bytes. Progress
+  /// persists across attempts, so a range-capping intermediary still
+  /// converges over the retry budget.
+  static const _maxRounds = 512;
+  static const _maxRestarts = 4;
+  static const _backoffCap = Duration(seconds: 30);
+
+  /// Delay before retry [attempt] (0-based): exponential growth from
+  /// [retryDelay], capped at 30 s, with jitter in [50%, 100%] of the
+  /// capped value so simultaneous retries do not synchronize. The old
+  /// fixed 1 s/2 s/4 s schedule burned the whole budget in ~7 s (issue
+  /// #153); this one spans minutes of outage. Exposed for tests.
+  Duration backoffForAttempt(int attempt) {
+    if (retryDelay <= Duration.zero) return Duration.zero;
+    var base = retryDelay * (1 << attempt);
+    if (base > _backoffCap) base = _backoffCap;
+    return base * (0.5 + 0.5 * _random.nextDouble());
+  }
 
   /// Production file list with sizes and hashes pinned from the HuggingFace
   /// Hub tree API (2026-11-11). The int8 encoder/decoder hashes are the
@@ -105,13 +170,13 @@ class ModelManager {
   /// downloads (2026-11-11, runs 43002757885/43004840994): the tokens hash
   /// is identical for the csukuangfj and clairemcw copies of the file
   /// (same bytes), and the VAD hash matches the Hub tree API LFS oid.
-  static List<ModelFileSpec> _defaultFiles(
-      String whisperBase, String vadBase) {
+  static List<ModelFileSpec> _defaultFiles(String whisperBase, String vadBase) {
     return [
       ModelFileSpec(
         key: 'encoder',
         name: 'base-encoder.int8.onnx',
         url: '$whisperBase/base-encoder.int8.onnx',
+        mirrors: const ['$_mirrorBaseUrl/base-encoder.int8.onnx'],
         size: 29122009,
         sha256:
             '1eaf4df4dc40ec020926955b0f44eb817007fde8ea5702d8e5808df45e3cb895',
@@ -120,6 +185,7 @@ class ModelManager {
         key: 'decoder',
         name: 'base-decoder.int8.onnx',
         url: '$whisperBase/base-decoder.int8.onnx',
+        mirrors: const ['$_mirrorBaseUrl/base-decoder.int8.onnx'],
         size: 130804195,
         sha256:
             '331c3f61b61ae3480e5e636b78033f9db5e5c4766ac1dcf8404e91698d447bff',
@@ -128,6 +194,7 @@ class ModelManager {
         key: 'tokens',
         name: 'base-tokens.txt',
         url: '$whisperBase/base-tokens.txt',
+        mirrors: const ['$_mirrorBaseUrl/base-tokens.txt'],
         size: 816730,
         sha256:
             'b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126',
@@ -136,6 +203,7 @@ class ModelManager {
         key: 'vad',
         name: 'silero_vad.onnx',
         url: '$vadBase/silero_vad.onnx',
+        mirrors: const ['$_mirrorBaseUrl/silero_vad.onnx'],
         size: 1807522,
         sha256:
             'a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28',
@@ -153,7 +221,10 @@ class ModelManager {
   bool get isCancelled => _cancelled;
 
   void _checkCancelled() {
-    if (_cancelled) throw const ModelDownloadException('Caption job stopped');
+    if (_cancelled) {
+      throw const ModelDownloadException('Caption job stopped',
+          failure: ModelDownloadFailure.stopped);
+    }
   }
 
   Future<WhisperModelFiles> ensureModel({
@@ -245,21 +316,22 @@ class ModelManager {
       rethrow;
     } on FileSystemException {
       throw const ModelDownloadException(
-          'Could not store the speech model. Check free storage and retry.');
+          'Could not store the speech model. Check free storage and retry.',
+          failure: ModelDownloadFailure.storage);
     } catch (_) {
       throw const ModelDownloadException(
           'Speech model unavailable. Check your connection and retry.');
     }
   }
 
-  Future<void> _downloadWithRetry(ModelFileSpec spec, File dest,
-      void Function(double) onProgress) async {
+  Future<void> _downloadWithRetry(
+      ModelFileSpec spec, File dest, void Function(double) onProgress) async {
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       _checkCancelled();
       final client = _clientFactory();
       _activeClient = client;
       try {
-        await _download(client, spec, dest, onProgress);
+        await _download(client, spec, dest, onProgress, attempt: attempt);
         return;
       } on FileSystemException {
         rethrow;
@@ -277,159 +349,293 @@ class ModelManager {
         client.close();
         _activeClient = null;
       }
-      await Future<void>.delayed(retryDelay * (1 << attempt));
+      await Future<void>.delayed(backoffForAttempt(attempt));
     }
     throw const ModelDownloadException(
         'Speech model download could not start.');
   }
 
+  /// Download one file, banking progress in `<dest>.part` as it goes.
+  ///
+  /// Issue #153 semantics:
+  /// - Banked bytes are kept unconditionally (a validator only enables
+  ///   `If-Range`; it is no longer required to keep progress). The pinned
+  ///   size + SHA-256 gate in [tryFinalize] is what makes optimistic
+  ///   resume safe.
+  /// - Bounded 206 responses append and loop for the next range inside
+  ///   the same attempt; a stream that closes early loops the same way
+  ///   while progress is made.
+  /// - 416, a changed validator, an invalid range, or a size mismatch
+  ///   discards the banked bytes and restarts inside the attempt from
+  ///   the next source — none of them consume retry budget.
+  /// - Sources rotate: attempt N starts at source N, and each in-attempt
+  ///   restart moves to the next source.
   Future<void> _download(http.Client client, ModelFileSpec spec, File dest,
-      void Function(double) onProgress) async {
+      void Function(double) onProgress,
+      {required int attempt}) async {
     final partial = File('${dest.path}.part');
-    final resume = File('${dest.path}.part.json');
+    final resumeFile = File('${dest.path}.part.json');
     final receipt = File('${dest.path}.size');
     final receiptPartial = File('${receipt.path}.part');
-    Future<void> resetPartial() async {
+    final sources = spec.sources;
+    var sourceIndex = attempt % sources.length;
+    var received = 0;
+
+    Future<void> discardPartial() async {
       if (await partial.exists()) await partial.delete();
-      if (await resume.exists()) await resume.delete();
+      if (await resumeFile.exists()) await resumeFile.delete();
     }
 
-    var offset = 0;
-    String? validator;
-    int? expectedTotal;
-    try {
-      if (await partial.exists() && await resume.exists()) {
-        final metadata = jsonDecode(await resume.readAsString()) as Map;
-        validator = metadata['validator'] as String?;
-        expectedTotal = metadata['total'] as int?;
-        offset = await partial.length();
-        if (validator == null ||
-            validator.isEmpty ||
-            expectedTotal == null ||
-            offset <= 0 ||
-            offset >= expectedTotal ||
-            (spec.size != null && expectedTotal != spec.size)) {
-          offset = 0;
-        }
-      }
-    } on FormatException {
-      offset = 0;
-    } on TypeError {
-      offset = 0;
-    }
-    if (offset == 0) {
-      await resetPartial();
-      validator = null;
-      expectedTotal = null;
-    }
-    if (await receipt.exists()) await receipt.delete();
-    final request = http.Request('GET', Uri.parse(spec.url));
-    request.headers['Accept-Encoding'] = 'identity';
-    if (offset > 0) {
-      request.headers['Range'] = 'bytes=$offset-';
-      request.headers['If-Range'] = validator!;
-    }
-    final response = await client.send(request).timeout(_timeout);
-    _checkCancelled();
-    if (response.statusCode == 416) {
-      await resetPartial();
-      throw const ModelDownloadException('Restarting speech model download.');
-    }
-    if (response.statusCode == 206) {
-      final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+)$')
-          .firstMatch(response.headers['content-range'] ?? '');
-      final returnedValidator = validator?.startsWith('"') == true
-          ? response.headers['etag']
-          : response.headers['last-modified'];
-      if ((returnedValidator != null && returnedValidator != validator) ||
-          offset == 0 ||
-          range == null ||
-          int.parse(range[1]!) != offset ||
-          int.parse(range[3]!) != expectedTotal ||
-          int.parse(range[2]!) != expectedTotal! - 1) {
-        await resetPartial();
-        throw const ModelDownloadException('Restarting speech model download.');
-      }
-    } else if (response.statusCode == 200) {
-      offset =
-          0; // Range ignored or file changed: never append a full response.
-      expectedTotal = response.contentLength;
-      final etag = response.headers['etag'];
-      validator = etag != null && !etag.startsWith('W/')
-          ? etag
-          : response.headers['last-modified'];
-      await resetPartial();
-    } else {
-      throw const ModelDownloadException('Speech model server unavailable.');
-    }
-    // The file on the server must be the pinned file; a different size means
-    // it changed upstream and the pin no longer describes it.
-    if (spec.size != null &&
-        expectedTotal != null &&
-        expectedTotal != spec.size) {
-      await resetPartial();
-      throw const ModelDownloadException(
-          'Speech model changed on the server. Check for an app update.');
-    }
-    final canResume =
-        validator != null && expectedTotal != null && expectedTotal > 0;
-    if (canResume) {
-      await resume.writeAsString(
-          jsonEncode({'validator': validator, 'total': expectedTotal}),
-          flush: true);
-    }
-    var received = offset;
-    final sink =
-        partial.openWrite(mode: offset > 0 ? FileMode.append : FileMode.write);
-    var complete = false;
-    try {
-      try {
-        await sink.addStream(response.stream.timeout(_timeout).map((chunk) {
-          _checkCancelled();
-          received += chunk.length;
-          if (expectedTotal != null && expectedTotal > 0) {
-            onProgress((received / expectedTotal).clamp(0.0, 1.0).toDouble());
-          }
-          return chunk;
-        }));
-      } catch (_) {
-        // Preserve the transfer error if addStream already closed its sink.
-        try {
-          await sink.close();
-        } catch (_) {}
-        rethrow;
-      }
-      await sink.close();
-      _checkCancelled();
-      if (received == 0 ||
-          (expectedTotal != null && received != expectedTotal)) {
-        throw const ModelDownloadException(
-            'Speech model download was incomplete.');
-      }
+    Future<void> bankState(String? validator, int? total) =>
+        resumeFile.writeAsString(
+            jsonEncode({'validator': validator, 'total': total}),
+            flush: true);
+
+    /// Verify the banked bytes against the pins and promote them to a
+    /// cache hit. Returns false when verification fails (bytes kept);
+    /// the caller decides whether to discard and restart.
+    Future<bool> tryFinalize(int bytes) async {
+      if (bytes <= 0) return false;
+      if (spec.size != null && bytes != spec.size) return false;
+      final digest = await _sha256Hex(partial);
+      if (spec.sha256 != null && digest != spec.sha256) return false;
       await partial.rename(dest.path);
-      // Verify the pinned size and hash before the file can become a cache
-      // hit. A mismatch is discarded, never trusted.
-      if (spec.size != null && received != spec.size) {
-        await dest.delete();
-        throw const ModelDownloadException(
-            'Speech model failed verification. Check your connection and retry.');
-      }
-      final digest = await _sha256Hex(dest);
-      if (spec.sha256 != null && digest != spec.sha256) {
-        await dest.delete();
-        throw const ModelDownloadException(
-            'Speech model failed verification. Check your connection and retry.');
-      }
       await receiptPartial.writeAsString(
-          jsonEncode({'size': received, 'sha256': digest}),
+          jsonEncode({'size': bytes, 'sha256': digest}),
           flush: true);
       await receiptPartial.rename(receipt.path);
-      complete = true;
-    } finally {
-      if (complete || !canResume || received >= expectedTotal) {
-        await resetPartial();
+      if (await resumeFile.exists()) await resumeFile.delete();
+      return true;
+    }
+
+    try {
+      if (await receipt.exists()) await receipt.delete();
+
+      // Load banked progress. The partial's length is authoritative; the
+      // resume JSON only carries the validator/total learned earlier.
+      String? validator;
+      int? expectedTotal = spec.size;
+      if (await partial.exists()) {
+        received = await partial.length();
+        try {
+          if (await resumeFile.exists()) {
+            final metadata = jsonDecode(await resumeFile.readAsString()) as Map;
+            validator = metadata['validator'] as String?;
+            final total = metadata['total'] as int?;
+            if (total != null) {
+              if (spec.size != null && total != spec.size) {
+                // Banked bytes belong to a different upstream file.
+                await discardPartial();
+                received = 0;
+                validator = null;
+              } else {
+                expectedTotal = total;
+              }
+            }
+          }
+        } on FormatException {
+          validator = null; // keep the bytes; the hash gate decides
+        } on TypeError {
+          validator = null;
+        }
+        if (spec.size != null && received > spec.size!) {
+          await discardPartial();
+          received = 0;
+          validator = null;
+        }
       }
+      if (received > 0 && expectedTotal != null && received >= expectedTotal) {
+        if (received == expectedTotal && await tryFinalize(received)) {
+          // Full-size partial from an earlier session, verified in
+          // place with zero network.
+          onProgress(1.0);
+          return;
+        }
+        await discardPartial();
+        received = 0;
+        validator = null;
+      }
+
+      var restarts = 0;
+      var rounds = 0;
+
+      /// Discard banked bytes and restart inside this attempt from the
+      /// next source. Returns false when the restart budget is spent.
+      Future<bool> restart() async {
+        await discardPartial();
+        received = 0;
+        validator = null;
+        expectedTotal = spec.size;
+        sourceIndex = (sourceIndex + 1) % sources.length;
+        return ++restarts <= _maxRestarts;
+      }
+
+      while (true) {
+        _checkCancelled();
+        if (++rounds > _maxRounds) {
+          throw const ModelDownloadException(
+              'Speech model download was incomplete.');
+        }
+        final roundStart = received;
+        final request = http.Request('GET', Uri.parse(sources[sourceIndex]));
+        request.headers['Accept-Encoding'] = 'identity';
+        if (received > 0) {
+          request.headers['Range'] = 'bytes=$received-';
+          final ifRange = validator;
+          if (ifRange != null) request.headers['If-Range'] = ifRange;
+        }
+        final response = await client.send(request).timeout(_timeout);
+        _checkCancelled();
+
+        if (response.statusCode == 416) {
+          // The banked offset is unsatisfiable on this source (its file
+          // differs). A full-size partial was already verified above, so
+          // this never discards a complete file.
+          if (!await restart()) {
+            throw const ModelDownloadException(
+                'Speech model server unavailable.',
+                failure: ModelDownloadFailure.server);
+          }
+          continue;
+        }
+        if (response.statusCode == 206) {
+          final range = RegExp(r'^bytes (\d+)-(\d+)/(\d+|\*)$')
+              .firstMatch(response.headers['content-range'] ?? '');
+          final start = range == null ? null : int.tryParse(range[1]!);
+          final total = (range == null || range[3] == '*')
+              ? null
+              : int.tryParse(range[3]!);
+          final returnedValidator = validator?.startsWith('"') == true
+              ? response.headers['etag']
+              : response.headers['last-modified'];
+          final validatorChanged = validator != null &&
+              returnedValidator != null &&
+              returnedValidator != validator;
+          final totalMismatch = total != null &&
+              ((spec.size != null && total != spec.size) ||
+                  (expectedTotal != null && total != expectedTotal));
+          if (range == null ||
+              start != received ||
+              validatorChanged ||
+              totalMismatch) {
+            if (!await restart()) {
+              throw const ModelDownloadException(
+                  'Speech model server unavailable.',
+                  failure: ModelDownloadFailure.server);
+            }
+            continue;
+          }
+          if (total != null) expectedTotal = total;
+          await bankState(validator, expectedTotal);
+          received = await _streamRound(response, partial, received,
+              expectedTotal, onProgress, roundStart);
+        } else if (response.statusCode == 200) {
+          // Full body: banked bytes are replaced, never appended to.
+          final total = response.contentLength ?? spec.size;
+          if (spec.size != null && total != null && total != spec.size) {
+            if (!await restart()) {
+              throw const ModelDownloadException(
+                  'Speech model changed on the server. Check for an app update.',
+                  failure: ModelDownloadFailure.server);
+            }
+            continue;
+          }
+          received = 0;
+          expectedTotal = total;
+          final etag = response.headers['etag'];
+          validator = etag != null && !etag.startsWith('W/')
+              ? etag
+              : response.headers['last-modified'];
+          await bankState(validator, expectedTotal);
+          received = await _streamRound(response, partial, received,
+              expectedTotal, onProgress, roundStart);
+        } else {
+          throw const ModelDownloadException('Speech model server unavailable.',
+              failure: ModelDownloadFailure.server);
+        }
+
+        if (expectedTotal != null && received >= expectedTotal!) {
+          if (received == expectedTotal && await tryFinalize(received)) {
+            onProgress(1.0);
+            return;
+          }
+          // Overshoot or hash mismatch: the bytes are wrong.
+          if (!await restart()) {
+            throw const ModelDownloadException(
+                'Speech model failed verification. Check your connection and retry.',
+                failure: ModelDownloadFailure.verification);
+          }
+          continue;
+        }
+        if (expectedTotal == null) {
+          // Clean end of a body with no declared length: the pins decide.
+          if (await tryFinalize(received)) {
+            onProgress(1.0);
+            return;
+          }
+          if (!await restart()) {
+            throw const ModelDownloadException(
+                'Speech model failed verification. Check your connection and retry.',
+                failure: ModelDownloadFailure.verification);
+          }
+          continue;
+        }
+        if (received <= roundStart) {
+          throw const ModelDownloadException(
+              'Speech model download was incomplete.');
+        }
+        // Progress was made: loop for the next range within this attempt.
+      }
+    } catch (_) {
+      // A zero-byte partial is not progress; do not leave one behind.
+      // The file's length is the ground truth (a failed round may have
+      // streamed bytes the local counter never saw assigned).
+      try {
+        if (!await partial.exists() || await partial.length() == 0) {
+          await discardPartial();
+        }
+      } catch (_) {}
+      rethrow;
+    } finally {
       if (await receiptPartial.exists()) await receiptPartial.delete();
     }
+  }
+
+  /// Stream one response body into [partial], continuing at [received]
+  /// bytes. Returns the new byte count. A stream error after progress
+  /// was made returns normally (the caller loops for the next range);
+  /// an error with no progress rethrows so the attempt fails and backs
+  /// off. Banked bytes stay on disk either way.
+  Future<int> _streamRound(
+    http.StreamedResponse response,
+    File partial,
+    int received,
+    int? expectedTotal,
+    void Function(double) onProgress,
+    int roundStart,
+  ) async {
+    final sink = partial.openWrite(
+        mode: received > 0 ? FileMode.append : FileMode.write);
+    var count = received;
+    try {
+      await sink.addStream(response.stream.timeout(_timeout).map((chunk) {
+        _checkCancelled();
+        count += chunk.length;
+        if (expectedTotal != null && expectedTotal > 0) {
+          onProgress((count / expectedTotal).clamp(0.0, 1.0).toDouble());
+        }
+        return chunk;
+      }));
+      await sink.close();
+    } catch (_) {
+      try {
+        await sink.close();
+      } catch (_) {}
+      _checkCancelled();
+      if (count > roundStart) return count;
+      rethrow;
+    }
+    _checkCancelled();
+    return count;
   }
 }
