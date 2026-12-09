@@ -6,18 +6,20 @@ import 'dart:io';
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
 import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/map/camera_settings.dart';
+import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:dual_cameras_platform_interface/dual_cameras_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'widget_test.dart' show FakeCamera, FakeModelManager;
+import 'widget_test.dart' show FakeCamera, FakeModelManager, FakeReviewPrompt;
 
 class FakeJobs extends CaptionJobs {
   List<CaptionJob> jobs = [];
   bool notifications = true;
   bool failOpen = false;
   bool failList = false;
+  bool failEnqueue = false;
   final List<String> enqueued = [],
       enqueuedLanguages = [],
       stopped = [],
@@ -35,6 +37,7 @@ class FakeJobs extends CaptionJobs {
   Future<bool> notificationsEnabled() async => notifications;
   @override
   Future<String> enqueue(String mp4, {String language = ''}) async {
+    if (failEnqueue) throw StateError('enqueue failed');
     enqueued.add(mp4);
     enqueuedLanguages.add(language);
     return 'new-job';
@@ -125,12 +128,14 @@ void main() {
   }
 
   Future<void> launch(WidgetTester tester,
-      {CameraSettingsStore? cameraSettingsStore}) async {
+      {CameraSettingsStore? cameraSettingsStore,
+      ReviewPrompt? reviewPrompt}) async {
     await tester.pumpWidget(DemoApp(
         modelManager: model,
         captionJobs: jobs,
         backgroundCaptions: true,
-        cameraSettingsStore: cameraSettingsStore));
+        cameraSettingsStore: cameraSettingsStore,
+        reviewPrompt: reviewPrompt));
     await tester.pumpAndSettle();
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox());
@@ -376,5 +381,194 @@ void main() {
     expect(jobs.enqueuedLanguages, ['', '']);
     expect(model.calls, 0);
     expect(camera.starts, 2);
+  });
+
+  // In-app review prompt (issue #139): in the background variant the
+  // qualifying success moment is the caption burn finishing, not the
+  // save that queued it. _refreshJobs diffs each 1 s poll against the
+  // previous list; FakeJobs.enqueue returns 'new-job', and list()
+  // returns jobs.jobs, so the tests drive the job's life by replacing
+  // jobs.jobs between polls.
+  Future<void> recordWithCaptions(WidgetTester tester) async {
+    // Captions are on by default (#139, PR #144): assert the switch
+    // state instead of tapping it (a tap would turn captions off).
+    await sheet(tester);
+    final tile = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    expect(tile.value, isTrue);
+    await tester.tap(find.byTooltip('Close Camera settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> pollJobs(WidgetTester tester) async {
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+      'background burn success requests the review once at completion, not at save',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    await launch(tester, reviewPrompt: review);
+    await recordWithCaptions(tester);
+    // The save only queued the job: no prompt yet, not even an
+    // availability check.
+    expect(jobs.enqueued, ['/tmp/story.mp4']);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'new-job',
+          state: 'running',
+          stage: 'Adding captions',
+          progress: 80)
+    ];
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'new-job',
+          state: 'succeeded',
+          stage: 'Captions ready',
+          progress: 100,
+          output: '/tmp/story-captioned.mp4')
+    ];
+    await pollJobs(tester);
+    expect(review.requests, 1);
+    // Repeat polls of the same succeeded job never re-request.
+    await pollJobs(tester);
+    await pollJobs(tester);
+    expect(review.requests, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'background burn failure and cancellation never request the review',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    await launch(tester, reviewPrompt: review);
+    await recordWithCaptions(tester);
+    expect(jobs.enqueued, ['/tmp/story.mp4']);
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'new-job',
+          state: 'running',
+          stage: 'Transcribing on device',
+          progress: 40)
+    ];
+    await pollJobs(tester);
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'new-job',
+          state: 'failed',
+          stage: 'Failed',
+          progress: 40,
+          error: 'Caption burn failed.')
+    ];
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    // Same rule for a cancelled job: observed active, then cancelling,
+    // then cancelled — still no prompt.
+    jobs.jobs = [
+      ...jobs.jobs,
+      const CaptionJob(
+          id: 'two',
+          state: 'running',
+          stage: 'Adding captions',
+          progress: 60)
+    ];
+    await pollJobs(tester);
+    jobs.jobs = [
+      jobs.jobs.first,
+      const CaptionJob(
+          id: 'two', state: 'cancelling', stage: 'Stopping', progress: 60)
+    ];
+    await pollJobs(tester);
+    jobs.jobs = [
+      jobs.jobs.first,
+      const CaptionJob(
+          id: 'two', state: 'cancelled', stage: 'Stopped', progress: 60)
+    ];
+    await pollJobs(tester);
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'a failed background enqueue saves the original and never requests the review',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    jobs.failEnqueue = true;
+    await launch(tester, reviewPrompt: review);
+    await recordWithCaptions(tester);
+    // The enqueue threw: the original is saved, the queue error shows,
+    // and no prompt fires at save or on later polls (foreground
+    // parity: a failed burn never prompts).
+    expect(saved.where((method) => method == 'putVideo').length, 1);
+    // The status line joins the save message and the queue error.
+    expect(find.textContaining('Video saved to gallery'), findsOneWidget);
+    expect(find.textContaining('Could not queue captions'), findsWidgets);
+    await pollJobs(tester);
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('background no-speech finish never requests the review',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    await launch(tester, reviewPrompt: review);
+    await recordWithCaptions(tester);
+    expect(jobs.enqueued, ['/tmp/story.mp4']);
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'new-job',
+          state: 'running',
+          stage: 'Transcribing on device',
+          progress: 40)
+    ];
+    await pollJobs(tester);
+    // No speech: the runner completes with the original as output and
+    // noSpeech true — nothing was burned, so no prompt.
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'new-job',
+          state: 'succeeded',
+          stage: 'Captions ready',
+          progress: 100,
+          output: '/tmp/story.mp4',
+          noSpeech: true)
+    ];
+    await pollJobs(tester);
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a job already succeeded at launch never requests the review',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    jobs.jobs = [
+      const CaptionJob(
+          id: 'one',
+          state: 'succeeded',
+          stage: 'Captions ready',
+          progress: 100,
+          output: '/private/result.mp4')
+    ];
+    await launch(tester, reviewPrompt: review);
+    await pollJobs(tester);
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
   });
 }

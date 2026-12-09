@@ -244,6 +244,11 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   late final CaptionJobs _jobs = widget.captionJobs ?? CaptionJobs();
   List<CaptionJob> _backgroundJobs = [];
   Timer? _jobPoll;
+  // Job ids that already requested the in-app review at burn
+  // completion (issue #139): _refreshJobs diffs each poll against the
+  // previous list, and this set keeps repeat polls of the same
+  // succeeded job from requesting again.
+  final Set<String> _reviewPromptedJobIds = {};
   // Resume guard (issue #13): `resumed` also fires when a system dialog
   // closes, with no backgrounding in between — re-initing there would tear
   // down a healthy session and kill a live recording. Only a real
@@ -732,11 +737,31 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     try {
       final jobs = await _jobs.list();
       final enabled = await _jobs.notificationsEnabled();
+      // In-app review prompt (issue #139): the background variant's
+      // qualifying success moment is the caption burn finishing, not
+      // the save (which only queued the job). Diff against the
+      // previously observed list: a job that was active
+      // (queued/running/cancelling) last poll and is now
+      // burn-succeeded (succeeded with output, speech found) requests
+      // once per job id. A job already succeeded at first observation
+      // (restored from an earlier session) never prompts, and neither
+      // do failed/cancelled/no-speech finishes.
+      final previous = {for (final job in _backgroundJobs) job.id: job};
       _update(() {
         _backgroundJobs = jobs;
         _notificationsEnabled = enabled;
         _jobLoadError = null;
       });
+      if (!mounted) return;
+      for (final job in jobs) {
+        final wasActive = previous[job.id]?.active ?? false;
+        if (wasActive &&
+            job.ready &&
+            !job.noSpeech &&
+            _reviewPromptedJobIds.add(job.id)) {
+          unawaited(_maybeRequestReview());
+        }
+      }
     } catch (_) {
       _update(() => _jobLoadError =
           'Could not load caption jobs. Reopen Captions to retry.');
@@ -1711,9 +1736,17 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     if (!_usesBackgroundJobs && mapManifest != null) {
       _pendingMapDirs.add(mapManifest.framesDir);
     }
+    // Issue #139: in the background variant a captions-on take hands
+    // its review-prompt moment to the caption job — the save only
+    // queued it, so _refreshJobs requests when the burn finishes.
+    // Set before the enqueue attempt: a failed enqueue suppresses
+    // the save-time request too (foreground parity: a failed burn
+    // never prompts).
+    var backgroundJobOwnsReview = false;
     if (captions || mapManifest != null) {
       if (_usesBackgroundJobs) {
         if (captions) {
+          backgroundJobOwnsReview = true;
           try {
             // Issue #50: retain the enqueued id so Delete can cancel the
             // job for this video through _jobAction (it was discarded).
@@ -1734,24 +1767,30 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     // only at a qualifying success moment. When a foreground burn will
     // run (captions on, or a map manifest to burn), the save is not
     // that moment — the burn outcome is not known yet, so _captionVideo
-    // requests after the burn succeeds instead. With no burn pending
-    // (captions off, no map manifest) the save itself completes the
-    // core loop, so request here. The background-jobs variant keeps
-    // its save-time request: its completion runs in an isolate with no
-    // foreground success moment (and it is not the production
-    // default). Fire-and-forget: never awaited, never holds _busy,
-    // never changes status text. A failed save returned early above,
-    // so it can never prompt.
-    if (_usesBackgroundJobs || (!captions && mapManifest == null)) {
+    // requests after the burn succeeds instead. The background-jobs
+    // variant follows the same rule: a captions-on take queued a job
+    // above, so _refreshJobs requests when that burn finishes (and a
+    // failed enqueue never prompts). With no burn pending (captions
+    // off, no map manifest — in the background variant also a
+    // map-only take, which has no burn there, N-F) the save itself
+    // completes the core loop, so request here. Fire-and-forget:
+    // never awaited, never holds _busy, never changes status text.
+    // A failed save returned early above, so it can never prompt.
+    final reviewAtSave = _usesBackgroundJobs
+        ? !backgroundJobOwnsReview
+        : (!captions && mapManifest == null);
+    if (reviewAtSave) {
       unawaited(_maybeRequestReview());
     }
   }
 
   /// Ask Play for an in-app review (#37; trigger fixed in #139).
   /// Called only at qualifying success moments: a plain save with no
-  /// burn pending, or a foreground burn that just saved the enhanced
-  /// video to the gallery. Play's own quota decides whether the dialog
-  /// actually shows, so every qualifying success may request — there
+  /// burn pending, a foreground burn that just saved the enhanced
+  /// video to the gallery, or a background caption job whose burn
+  /// just succeeded (observed by _refreshJobs). Play's own quota
+  /// decides whether the dialog actually shows, so every qualifying
+  /// success may request — there
   /// is no app-side once-per-version gate (it burned the only chance
   /// on a silent Play no-show). The whole attempt is a silent no-op on
   /// sideloaded builds: availability false, or any throw (no Play
