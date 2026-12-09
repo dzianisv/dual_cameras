@@ -1,10 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
+import 'package:dual_cameras_example/captions/caption_pipeline.dart';
 import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
@@ -35,8 +38,59 @@ import 'package:path_provider/path_provider.dart';
 //   Leg C (stop): enqueue the fixture again, wait for running, assert
 //     notifications are enabled, cancel → the job must settle
 //     cancelled and the review count must stay 1.
+//   Leg D (map): enqueue the fixture WITH a map manifest (test-written
+//     solid-red PNG snapshots) → the job must settle succeeded
+//     + noSpeech=false, and a decoded frame of the burned output
+//     must show the snapshot red inside the map-circle region
+//     (Stage 4 Finding 3: byte-difference cannot prove compositing
+//     — re-encodes differ anyway and the fallback disc also changes
+//     bytes; the pale fallback disc cannot satisfy red dominance).
+//     Leg B's captions-only output is the negative control (its
+//     circle region must NOT be red-dominant). The manifest frames
+//     dir must be deleted after completion, and the review count
+//     reaches 2.
+//   Leg E (map-only): enqueue the fixture captionsOn=false + manifest
+//     → succeeded + noSpeech=false with the "Map ready" stage,
+//     snapshot-red pixels in the circle region, frames dir deleted,
+//     review +1. (Fix-round Finding 3: this coverage moved here
+//     from mock unit cases.)
+//   Leg F (no-speech + manifest): enqueue Leg A's silent take
+//     captionsOn=true + manifest → the runner burns map-only:
+//     succeeded + noSpeech=false, output != the silent take, frames
+//     dir deleted, review +1.
+//   Leg G (malformed manifest): enqueue the fixture with an
+//     unreadable manifest JSON (raw channel call — the typed API
+//     cannot carry one) → degrades to a captions-only burn:
+//     succeeded + noSpeech=false, review +1.
+//   Leg H (default seam): re-pump DemoApp with NO injected
+//     backgroundCaptions flag — the production Platform.isAndroid
+//     default must select background jobs on the emulator: a silent
+//     take queues a job settling noSpeech=true, review unchanged.
+//   Leg I (retry keeps frames, Finding 1): enqueue fixture +
+//     manifest, cancel mid-run → cancelled with frames intact;
+//     record a take (the stale sweep runs at its start) → the
+//     cancelled job's frames dir must SURVIVE; Retry → succeeded
+//     with the real map burn (output differs from Leg B), frames
+//     dir deleted after success, review +1.
+//   Leg J (retry with frames gone, Finding 1): same cancel setup,
+//     then delete the frames dir by hand → Retry must settle
+//     FAILED with a "Map frames missing" error (never a fallback-
+//     disc success), review unchanged.
+//   Leg K (map-failure label, Finding 2): enqueue a silent take
+//     whose video sample-entry type is renamed (the burn then
+//     throws "no video track" after transcription finds no speech)
+//     captionsOn=true + manifest → FAILED with stage and in-app
+//     label "Map burn failed", review unchanged.
+//   Leg L (stop during map burn, delta Finding 1): enqueue the
+//     silent take captionsOn=true + manifest, wait for the "Adding
+//     map to video" stage, stop → the cancelling stage (when
+//     observed) reads "Stopping map burn" and the job settles
+//     cancelled with stage/label "Map burn stopped", frames
+//     surviving, review unchanged.
 //
-// Evidence: a JSON map {legs: {nospeech, burn, stop}, reviewRequests}
+// Evidence: a JSON map {legs: {nospeech, burn, stop, map, maponly,
+// nospeechmap, malformed, defaultseam, retrykeeps, retrymissing,
+// mapfail, mapstop}, reviewRequests}
 // holding each leg's raw native list() payload (id/state/stage/
 // progress/output/error/noSpeech plus the native-only complete/status
 // keys the Dart CaptionJob drops) is written to
@@ -100,7 +154,8 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'background caption job: no-speech, burn, stop (issue #139)',
+    'background caption job: no-speech, burn, stop, map, map legs, '
+    'retry, labels (issue #139)',
     (WidgetTester tester) async {
       final CaptionJobs jobs = CaptionJobs();
       final _CountingReviewPrompt review = _CountingReviewPrompt();
@@ -244,6 +299,9 @@ void main() {
         );
 
         // ---- Leg A: no-speech -------------------------------------
+        // Leg A's silent take output (the original mp4) is Leg F/K's
+        // no-speech input.
+        String? silentMp4;
         try {
           final Set<String> beforeIds =
               (await jobs.list()).map((CaptionJob j) => j.id).toSet();
@@ -290,6 +348,7 @@ void main() {
             reason: 'no-speech leg: review prompt must not fire on a '
                 'no-speech finish. Payload: $dump',
           );
+          silentMp4 = job.output;
           await writeEvidence('nospeech');
         } catch (_) {
           await writeEvidence('nospeech-failed');
@@ -297,6 +356,8 @@ void main() {
         }
 
         // ---- Leg B: burn ------------------------------------------
+        List<int>? burnOutputBytes;
+        String? burnOutputPath;
         try {
           final File fixture = File(_fixturePath);
           expect(
@@ -350,6 +411,31 @@ void main() {
             greaterThan(0),
             reason: 'burn leg: burned output is empty. Payload: $dump',
           );
+          // Kept for Leg D: the captions+map burn of the same fixture
+          // must differ byte-for-byte from this captions-only burn.
+          burnOutputBytes = output.readAsBytesSync();
+          // Negative control for the pixel proof (Stage 4 Finding
+          // 3): this captions-only burn's map-circle region must
+          // NOT be red-dominant, so Leg D/E/I's red assertions
+          // discriminate compositing from the fixture's own pixels.
+          burnOutputPath = job.output;
+          final ({double r, double g, double b}) control =
+              await _mapCircleMeanRgb(burnOutputPath!);
+          (legs()['burn']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': control.r,
+            'g': control.g,
+            'b': control.b,
+          };
+          expect(
+            control.r - control.g,
+            lessThan(110),
+            reason: 'burn leg: captions-only output is already '
+                'red-dominant in the map-circle region '
+                '(r=${control.r} g=${control.g} b=${control.b}) — '
+                'the pixel proof could not discriminate. '
+                'Payload: $dump',
+          );
           // The review prompt fires from the app's 1 s _jobPoll diff;
           // give it up to 10 s after terminal, pumping frames.
           final DateTime reviewDeadline = DateTime.now().add(
@@ -361,6 +447,12 @@ void main() {
             await Future<void>.delayed(const Duration(seconds: 1));
           }
           legs()['burn'] = await _payload(jobs, job, review.requests);
+          (legs()['burn']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': control.r,
+            'g': control.g,
+            'b': control.b,
+          };
           expect(
             review.requests,
             1,
@@ -419,14 +511,1105 @@ void main() {
           await writeEvidence('stop-failed');
           rethrow;
         }
+
+        // ---- Leg D: map -------------------------------------------
+        try {
+          final File fixture = File(_fixturePath);
+          expect(
+            fixture.existsSync(),
+            isTrue,
+            reason: 'map leg: speech fixture missing at $_fixturePath',
+          );
+          // Test-written manifest: three solid-red snapshots across
+          // the take. The native burner draws the snapshot into the
+          // top-left circle; the proof decodes a frame of the
+          // burned output and asserts the snapshot red inside the
+          // circle region (Stage 4 Finding 3) — the pale fallback
+          // disc (#E8F0E4) and a captions-only re-encode both fail
+          // that assertion.
+          final Directory framesDir = Directory('$_tempDir/map_frames_legd');
+          if (framesDir.existsSync()) {
+            await framesDir.delete(recursive: true);
+          }
+          await framesDir.create(recursive: true);
+          final List<MapBurnFrame> frames = <MapBurnFrame>[];
+          for (int i = 0; i < 3; i++) {
+            final String name = 'map_legd_$i.png';
+            await File('${framesDir.path}/$name')
+                .writeAsBytes(await _solidPngBytes(), flush: true);
+            frames
+                .add(MapBurnFrame(file: name, tMs: i * 1000, mapVisible: true));
+          }
+          final MapBurnManifest manifest =
+              MapBurnManifest(framesDir: framesDir.path, frames: frames);
+          final String id = await jobs.enqueue(_fixturePath,
+              captionsOn: true, mapManifest: manifest);
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 15),
+            leg: 'map',
+          );
+          legs()['map'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['map']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'map leg: job did not succeed. Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'map leg: speech fixture + manifest must settle '
+                'noSpeech=false. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNotNull,
+            reason: 'map leg: output is null. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(_fixturePath),
+            reason: 'map leg: output must be the burned file, not '
+                'the fixture. Payload: $dump',
+          );
+          final File output = File(job.output!);
+          expect(
+            output.existsSync(),
+            isTrue,
+            reason: 'map leg: burned output missing at '
+                '${job.output}. Payload: $dump',
+          );
+          expect(
+            output.lengthSync(),
+            greaterThan(0),
+            reason: 'map leg: burned output is empty. Payload: $dump',
+          );
+          // The map circle is in the frame: the captions+map burn
+          // differs from Leg B's captions-only burn of the same
+          // fixture.
+          expect(
+            burnOutputBytes,
+            isNotNull,
+            reason: 'map leg: Leg B output bytes were not captured',
+          );
+          expect(
+            output.readAsBytesSync(),
+            isNot(equals(burnOutputBytes)),
+            reason: 'map leg: captions+map output is byte-identical '
+                'to the captions-only burn — the manifest did not '
+                'reach the burn. Payload: $dump',
+          );
+          // The snapshot pixels are in the frame (Stage 4 Finding
+          // 3): byte-difference alone cannot prove compositing, so
+          // decode the output and assert red dominance in the
+          // map-circle region. Leg B's output is the negative
+          // control (asserted not red-dominant there).
+          expect(
+            burnOutputPath,
+            isNotNull,
+            reason: 'map leg: Leg B output path was not captured',
+          );
+          final ({double r, double g, double b}) mapCircle =
+              await _expectMapCircleRed(
+            job.output!,
+            leg: 'map',
+            evidence: legs()['map']! as Map<String, Object?>,
+            dump: dump,
+          );
+          // The worker deletes the frames dir after the complete
+          // write persists (Stage 4 Finding 1).
+          expect(
+            framesDir.existsSync(),
+            isFalse,
+            reason: 'map leg: frames dir must be deleted after the '
+                'burn completes. Payload: $dump',
+          );
+          // A burn success prompts once more (Leg B was the first).
+          final DateTime reviewDeadline = DateTime.now().add(
+            const Duration(seconds: 10),
+          );
+          while (
+              review.requests < 2 && DateTime.now().isBefore(reviewDeadline)) {
+            await tester.pump(const Duration(milliseconds: 100));
+            await Future<void>.delayed(const Duration(seconds: 1));
+          }
+          legs()['map'] = await _payload(jobs, job, review.requests);
+          (legs()['map']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': mapCircle.r,
+            'g': mapCircle.g,
+            'b': mapCircle.b,
+          };
+          expect(
+            review.requests,
+            2,
+            reason: 'map leg: review prompt must fire on the '
+                'captions+map burn success. Payload: '
+                '${jsonEncode(legs()['map'])}',
+          );
+          await writeEvidence('map');
+        } catch (_) {
+          await writeEvidence('map-failed');
+          rethrow;
+        }
+
+        // ---- Leg E: map-only --------------------------------------
+        try {
+          final int reviewBefore = review.requests;
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_lege');
+          final String id = await jobs.enqueue(_fixturePath,
+              captionsOn: false, mapManifest: manifest);
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 10),
+            leg: 'maponly',
+          );
+          legs()['maponly'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['maponly']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'map-only leg: job did not succeed. Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'map-only leg: a map burn is a burn success, '
+                'not noSpeech. Payload: $dump',
+          );
+          expect(
+            job.stage,
+            'Map ready',
+            reason: 'map-only leg: terminal stage must name the '
+                'map, never captions. Payload: $dump',
+          );
+          expect(
+            job.captionsOn,
+            isFalse,
+            reason: 'map-only leg: payload must carry '
+                'captionsOn=false. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(_fixturePath),
+            reason: 'map-only leg: output must be the burned file. '
+                'Payload: $dump',
+          );
+          final File output = File(job.output!);
+          expect(
+            output.existsSync() && output.lengthSync() > 0,
+            isTrue,
+            reason: 'map-only leg: burned output missing/empty. '
+                'Payload: $dump',
+          );
+          expect(
+            output.readAsBytesSync(),
+            isNot(equals(burnOutputBytes)),
+            reason: 'map-only leg: output is byte-identical to the '
+                'captions-only burn — the map did not reach the '
+                'burn (or captions leaked in). Payload: $dump',
+          );
+          // Pixel proof (Stage 4 Finding 3): the snapshot red must
+          // be inside the map-circle region of the decoded output
+          // — the native map-only path composited the snapshots,
+          // not a fallback disc or a captions-only re-encode.
+          final ({double r, double g, double b}) mapCircle =
+              await _expectMapCircleRed(
+            job.output!,
+            leg: 'maponly',
+            evidence: legs()['maponly']! as Map<String, Object?>,
+            dump: dump,
+          );
+          expect(
+            framesDir.existsSync(),
+            isFalse,
+            reason: 'map-only leg: frames dir must be deleted '
+                'after the burn completes. Payload: $dump',
+          );
+          await _expectReview(tester, review, reviewBefore + 1, 'maponly');
+          legs()['maponly'] = await _payload(jobs, job, review.requests);
+          (legs()['maponly']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': mapCircle.r,
+            'g': mapCircle.g,
+            'b': mapCircle.b,
+          };
+          await writeEvidence('maponly');
+        } catch (_) {
+          await writeEvidence('maponly-failed');
+          rethrow;
+        }
+
+        // ---- Leg F: no-speech + manifest --------------------------
+        try {
+          final int reviewBefore = review.requests;
+          expect(
+            silentMp4,
+            isNotNull,
+            reason: 'no-speech+map leg: Leg A silent take missing',
+          );
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_legf');
+          final String id = await jobs.enqueue(silentMp4!,
+              captionsOn: true, mapManifest: manifest);
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 10),
+            leg: 'nospeechmap',
+          );
+          legs()['nospeechmap'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['nospeechmap']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'no-speech+map leg: job did not succeed. '
+                'Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'no-speech+map leg: no speech + manifest must '
+                'burn map-only (noSpeech=false), not settle as '
+                'no-speech. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(silentMp4),
+            reason: 'no-speech+map leg: output must be the burned '
+                'file, not the silent original. Payload: $dump',
+          );
+          final File output = File(job.output!);
+          expect(
+            output.existsSync() && output.lengthSync() > 0,
+            isTrue,
+            reason: 'no-speech+map leg: burned output '
+                'missing/empty. Payload: $dump',
+          );
+          expect(
+            framesDir.existsSync(),
+            isFalse,
+            reason: 'no-speech+map leg: frames dir must be '
+                'deleted after the burn completes. Payload: $dump',
+          );
+          await _expectReview(tester, review, reviewBefore + 1, 'nospeechmap');
+          legs()['nospeechmap'] = await _payload(jobs, job, review.requests);
+          await writeEvidence('nospeechmap');
+        } catch (_) {
+          await writeEvidence('nospeechmap-failed');
+          rethrow;
+        }
+
+        // ---- Leg G: malformed manifest ----------------------------
+        try {
+          final int reviewBefore = review.requests;
+          // The typed enqueue cannot carry a malformed manifest;
+          // the raw channel call is the same one CaptionJobs makes.
+          final String? id =
+              await CaptionJobs.channel.invokeMethod<String>('enqueue', {
+            'mp4': _fixturePath,
+            'language': '',
+            'captionsOn': true,
+            'mapManifest': '{not json',
+          });
+          expect(id, isNotNull,
+              reason: 'malformed leg: raw enqueue returned no id');
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id!,
+            const Duration(minutes: 15),
+            leg: 'malformed',
+          );
+          legs()['malformed'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['malformed']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'malformed leg: an unreadable manifest must '
+                'degrade to a captions-only burn, not fail the '
+                'job. Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'malformed leg: speech fixture must settle '
+                'noSpeech=false. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(_fixturePath),
+            reason: 'malformed leg: output must be the burned '
+                'file. Payload: $dump',
+          );
+          await _expectReview(tester, review, reviewBefore + 1, 'malformed');
+          legs()['malformed'] = await _payload(jobs, job, review.requests);
+          await writeEvidence('malformed');
+        } catch (_) {
+          await writeEvidence('malformed-failed');
+          rethrow;
+        }
+
+        // ---- Leg H: default seam (no injected flag) ---------------
+        try {
+          final int reviewBefore = review.requests;
+          // NO backgroundCaptions argument: the production default
+          // (Platform.isAndroid) must select background jobs on
+          // the emulator end-to-end (Finding 3b).
+          await tester.pumpWidget(DemoApp(reviewPrompt: review));
+          await tester.pump();
+          final bool ready = await _waitFor(
+            tester,
+            find.byTooltip('Start recording'),
+            const Duration(seconds: 60),
+          );
+          if (!ready) {
+            if (find.byTooltip('Open camera').evaluate().isNotEmpty) {
+              await tester.tap(find.byTooltip('Open camera'));
+              await tester.pump();
+            }
+            expect(
+              await _waitFor(
+                tester,
+                find.byTooltip('Start recording'),
+                const Duration(seconds: 30),
+              ),
+              isTrue,
+              reason: 'default-seam leg: camera did not '
+                  're-initialize after the flagless re-pump',
+            );
+          }
+          // Settings persist across the re-pump; re-assert them so
+          // the leg does not depend on that persistence.
+          await tester.tap(find.byKey(const Key('menu-settings')));
+          await tester.pump();
+          expect(
+            await _waitFor(
+              tester,
+              find.text('Location circle'),
+              const Duration(seconds: 10),
+            ),
+            isTrue,
+            reason: 'default-seam leg: Settings sheet did not open',
+          );
+          await _ensureSwitchOff(tester, 'Location circle');
+          await _ensureSwitchOn(tester, 'Auto-captions');
+          await tester.tap(find.byTooltip('Close Camera settings'));
+          await tester.pump();
+          expect(
+            await _waitFor(
+              tester,
+              find.byTooltip('Start recording'),
+              const Duration(seconds: 10),
+            ),
+            isTrue,
+            reason: 'default-seam leg: camera screen did not '
+                'come back after closing Settings',
+          );
+          final Set<String> beforeIds =
+              (await jobs.list()).map((CaptionJob j) => j.id).toSet();
+          await tester.tap(find.byTooltip('Start recording'));
+          await tester.pump();
+          await _waitWithPump(tester, const Duration(seconds: 8));
+          await tester.tap(find.byTooltip('Stop recording'));
+          await tester.pump();
+          final CaptionJob job = await _pollNewJobToTerminal(
+            tester,
+            jobs,
+            beforeIds,
+            const Duration(minutes: 12),
+            leg: 'defaultseam',
+          );
+          legs()['defaultseam'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['defaultseam']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'default-seam leg: the flagless launch must '
+                'queue a background job that succeeds (a '
+                'foreground launch queues none and this poll '
+                'times out). Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isTrue,
+            reason: 'default-seam leg: silent take must settle '
+                'noSpeech=true. Payload: $dump',
+          );
+          expect(
+            review.requests,
+            reviewBefore,
+            reason: 'default-seam leg: review prompt must not '
+                'fire on a no-speech finish. Payload: $dump',
+          );
+          await writeEvidence('defaultseam');
+        } catch (_) {
+          await writeEvidence('defaultseam-failed');
+          rethrow;
+        }
+
+        // ---- Leg I: retry keeps frames (Finding 1) ----------------
+        try {
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_legi');
+          final String id = await jobs.enqueue(_fixturePath,
+              captionsOn: true, mapManifest: manifest);
+          await _pollJobUntil(
+            tester,
+            jobs,
+            id,
+            (CaptionJob j) => j.state == 'running',
+            const Duration(minutes: 3),
+            leg: 'retrykeeps',
+            waitingFor: "state == 'running'",
+          );
+          await jobs.cancel(id);
+          final CaptionJob cancelled = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 3),
+            leg: 'retrykeeps',
+          );
+          expect(
+            cancelled.state,
+            'cancelled',
+            reason: 'retry-keeps leg: setup job must settle '
+                'cancelled. Payload: '
+                '${jsonEncode(await _payload(jobs, cancelled, review.requests))}',
+          );
+          expect(
+            framesDir.existsSync(),
+            isTrue,
+            reason: 'retry-keeps leg: frames dir must survive '
+                'the cancel (only a recorded success deletes it)',
+          );
+          // The next take runs the stale sweep at its start: the
+          // cancelled (retryable) job's frames must survive it.
+          final Set<String> beforeIds =
+              (await jobs.list()).map((CaptionJob j) => j.id).toSet();
+          await tester.tap(find.byTooltip('Start recording'));
+          await tester.pump();
+          await _waitWithPump(tester, const Duration(seconds: 3));
+          await tester.tap(find.byTooltip('Stop recording'));
+          await tester.pump();
+          final CaptionJob takeJob = await _pollNewJobToTerminal(
+            tester,
+            jobs,
+            beforeIds,
+            const Duration(minutes: 12),
+            leg: 'retrykeeps',
+          );
+          expect(
+            takeJob.state,
+            'succeeded',
+            reason: 'retry-keeps leg: the sweep take job must '
+                'settle. Payload: '
+                '${jsonEncode(await _payload(jobs, takeJob, review.requests))}',
+          );
+          expect(
+            framesDir.existsSync(),
+            isTrue,
+            reason: 'retry-keeps leg: the next take\'s stale '
+                'sweep deleted a cancelled job\'s frames — a '
+                'retry would burn fallback discs (Finding 1a)',
+          );
+          final int reviewBefore = review.requests;
+          final String? retryId = await jobs.retry(id);
+          expect(retryId, id,
+              reason: 'retry-keeps leg: retry must requeue the '
+                  'same job');
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 15),
+            leg: 'retrykeeps',
+          );
+          legs()['retrykeeps'] = <String, Object?>{
+            ...await _payload(jobs, job, review.requests),
+            'sweepSurvived': true,
+          };
+          final String dump = jsonEncode(legs()['retrykeeps']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'retry-keeps leg: retry must succeed. '
+                'Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'retry-keeps leg: speech fixture + manifest '
+                'must settle noSpeech=false. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(_fixturePath),
+            reason: 'retry-keeps leg: output must be the burned '
+                'file. Payload: $dump',
+          );
+          final File output = File(job.output!);
+          expect(
+            output.existsSync() && output.lengthSync() > 0,
+            isTrue,
+            reason: 'retry-keeps leg: burned output '
+                'missing/empty. Payload: $dump',
+          );
+          expect(
+            output.readAsBytesSync(),
+            isNot(equals(burnOutputBytes)),
+            reason: 'retry-keeps leg: retry output matches the '
+                'captions-only burn — the real map did not burn. '
+                'Payload: $dump',
+          );
+          // Pixel proof (Stage 4 Finding 3): the retry burned the
+          // real snapshots — red dominance in the circle region,
+          // which a fallback-disc burn cannot satisfy.
+          final ({double r, double g, double b}) mapCircle =
+              await _expectMapCircleRed(
+            job.output!,
+            leg: 'retrykeeps',
+            evidence: legs()['retrykeeps']! as Map<String, Object?>,
+            dump: dump,
+          );
+          expect(
+            framesDir.existsSync(),
+            isFalse,
+            reason: 'retry-keeps leg: frames dir must be '
+                'deleted once the retry success is recorded. '
+                'Payload: $dump',
+          );
+          await _expectReview(tester, review, reviewBefore + 1, 'retrykeeps');
+          legs()['retrykeeps'] = <String, Object?>{
+            ...await _payload(jobs, job, review.requests),
+            'sweepSurvived': true,
+            'mapCircle': <String, Object?>{
+              'r': mapCircle.r,
+              'g': mapCircle.g,
+              'b': mapCircle.b,
+            },
+          };
+          await writeEvidence('retrykeeps');
+        } catch (_) {
+          await writeEvidence('retrykeeps-failed');
+          rethrow;
+        }
+
+        // ---- Leg J: retry with frames gone (Finding 1) ------------
+        try {
+          final int reviewBefore = review.requests;
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_legj');
+          final String id = await jobs.enqueue(_fixturePath,
+              captionsOn: true, mapManifest: manifest);
+          await _pollJobUntil(
+            tester,
+            jobs,
+            id,
+            (CaptionJob j) => j.state == 'running',
+            const Duration(minutes: 3),
+            leg: 'retrymissing',
+            waitingFor: "state == 'running'",
+          );
+          await jobs.cancel(id);
+          final CaptionJob cancelled = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 3),
+            leg: 'retrymissing',
+          );
+          expect(
+            cancelled.state,
+            'cancelled',
+            reason: 'retry-missing leg: setup job must settle '
+                'cancelled. Payload: '
+                '${jsonEncode(await _payload(jobs, cancelled, review.requests))}',
+          );
+          await framesDir.delete(recursive: true);
+          expect(framesDir.existsSync(), isFalse,
+              reason: 'retry-missing leg: manual frames deletion '
+                  'did not land');
+          await jobs.retry(id);
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 5),
+            leg: 'retrymissing',
+          );
+          legs()['retrymissing'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['retrymissing']);
+          expect(
+            job.state,
+            'failed',
+            reason: 'retry-missing leg: retry into missing '
+                'frames must fail honestly, never burn fallback '
+                'discs and report success. Payload: $dump',
+          );
+          expect(
+            (job.error ?? '').toLowerCase(),
+            contains('frames'),
+            reason: 'retry-missing leg: the failure must name '
+                'the missing frames. Payload: $dump',
+          );
+          expect(
+            job.ready,
+            isFalse,
+            reason: 'retry-missing leg: a frames-missing failure '
+                'must not present a ready output. Payload: $dump',
+          );
+          expect(
+            review.requests,
+            reviewBefore,
+            reason: 'retry-missing leg: review prompt must not '
+                'fire on the honest failure. Payload: $dump',
+          );
+          await writeEvidence('retrymissing');
+        } catch (_) {
+          await writeEvidence('retrymissing-failed');
+          rethrow;
+        }
+
+        // ---- Leg K: map-failure label (Finding 2) -----------------
+        try {
+          final int reviewBefore = review.requests;
+          expect(
+            silentMp4,
+            isNotNull,
+            reason: 'map-fail leg: Leg A silent take missing',
+          );
+          // Force the burn-phase throw: rename the silent take's
+          // video sample-entry type (avc1 -> zzzz inside stsd), so
+          // audio extraction + transcription still succeed (no
+          // speech) but the burner finds no video track and
+          // throws. That is exactly captions-on + no-speech + map
+          // burn failure.
+          final File patched = File('$_tempDir/legk_silent.mp4');
+          await patched.writeAsBytes(
+            _renameVideoSampleEntry(File(silentMp4).readAsBytesSync()),
+            flush: true,
+          );
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_legk');
+          final String id = await jobs.enqueue(patched.path,
+              captionsOn: true, mapManifest: manifest);
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 10),
+            leg: 'mapfail',
+          );
+          legs()['mapfail'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['mapfail']);
+          expect(
+            job.state,
+            'failed',
+            reason: 'map-fail leg: the forced burn failure must '
+                'settle failed. Payload: $dump',
+          );
+          expect(
+            job.stage,
+            contains('Map burn failed'),
+            reason: 'map-fail leg: worker stage must name the '
+                'map burn failure (Finding 2). Payload: $dump',
+          );
+          expect(
+            job.label,
+            contains('Map burn failed'),
+            reason: 'map-fail leg: in-app label must read "Map '
+                'burn failed", not "Captions failed" '
+                '(Finding 2). Payload: $dump',
+          );
+          expect(
+            framesDir.existsSync(),
+            isTrue,
+            reason: 'map-fail leg: frames must survive the '
+                'failed burn for a retry. Payload: $dump',
+          );
+          expect(
+            review.requests,
+            reviewBefore,
+            reason: 'map-fail leg: review prompt must not fire '
+                'on a failed burn. Payload: $dump',
+          );
+          await writeEvidence('mapfail');
+        } catch (_) {
+          await writeEvidence('mapfail-failed');
+          rethrow;
+        }
+
+        // ---- Leg L: stop during map burn (delta Finding 1) -------
+        try {
+          final int reviewBefore = review.requests;
+          expect(
+            silentMp4,
+            isNotNull,
+            reason: 'map-stop leg: Leg A silent take missing',
+          );
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_legl');
+          final String id = await jobs.enqueue(silentMp4,
+              captionsOn: true, mapManifest: manifest);
+          // Wait for the map burn itself: captions-on + no speech
+          // reaches "Adding map to video" with the record's
+          // mapOnly still false (the runner reports it only on
+          // settle) — the exact state the delta finding names.
+          await _pollJobUntil(
+            tester,
+            jobs,
+            id,
+            (CaptionJob j) => j.stage == 'Adding map to video',
+            const Duration(minutes: 5),
+            leg: 'mapstop',
+            waitingFor: "stage == 'Adding map to video'",
+          );
+          await jobs.cancel(id);
+          // Poll fast through the cancelling window: whenever the
+          // cancelling state is observed, its stage must name the
+          // map burn ("Stopping map burn"), never captions.
+          String? cancellingStage;
+          CaptionJob? settled;
+          final DateTime deadline = DateTime.now().add(
+            const Duration(minutes: 5),
+          );
+          while (DateTime.now().isBefore(deadline)) {
+            await tester.pump(const Duration(milliseconds: 100));
+            for (final CaptionJob j in await jobs.list()) {
+              if (j.id != id) continue;
+              if (j.state == 'cancelling') cancellingStage = j.stage;
+              if (_terminalStates.contains(j.state)) settled = j;
+            }
+            if (settled != null) break;
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+          }
+          expect(
+            settled,
+            isNotNull,
+            reason: 'map-stop leg: job did not settle within '
+                '5 min of the stop',
+          );
+          final CaptionJob job = settled!;
+          legs()['mapstop'] = <String, Object?>{
+            ...await _payload(jobs, job, review.requests),
+            'cancellingStage': cancellingStage,
+          };
+          final String dump = jsonEncode(legs()['mapstop']);
+          if (cancellingStage != null) {
+            expect(
+              cancellingStage,
+              'Stopping map burn',
+              reason: 'map-stop leg: the cancelling stage must '
+                  'name the burn in flight, not captions '
+                  '(delta Finding 1). Payload: $dump',
+            );
+          }
+          expect(
+            job.state,
+            'cancelled',
+            reason: 'map-stop leg: stopped map burn must settle '
+                'cancelled. Payload: $dump',
+          );
+          expect(
+            job.stage,
+            'Map burn stopped',
+            reason: 'map-stop leg: worker stage must read "Map '
+                'burn stopped", not "Captions stopped" '
+                '(delta Finding 1). Payload: $dump',
+          );
+          expect(
+            job.label,
+            contains('Map burn stopped'),
+            reason: 'map-stop leg: in-app label must read "Map '
+                'burn stopped" (delta Finding 1). Payload: $dump',
+          );
+          expect(
+            framesDir.existsSync(),
+            isTrue,
+            reason: 'map-stop leg: frames must survive the '
+                'stopped burn for a retry. Payload: $dump',
+          );
+          expect(
+            review.requests,
+            reviewBefore,
+            reason: 'map-stop leg: review prompt must not fire '
+                'on a stopped burn. Payload: $dump',
+          );
+          await writeEvidence('mapstop');
+        } catch (_) {
+          await writeEvidence('mapstop-failed');
+          rethrow;
+        }
       } finally {
         await writeEvidence('final');
       }
     },
-    // Legs budget: 12 + 15 + 3 + 3 min of polling + camera init and
-    // recording; the workflow job allows 90 min.
-    timeout: const Timeout(Duration(minutes: 50)),
+    // Legs budget: A–D 12 + 15 + 3 + 3 + 15, E–K ~45 min of
+    // polling worst case + camera inits and recordings; the
+    // workflow job allows 120 min. Typical runs are far under:
+    // the model is warm after Leg A and most legs settle in
+    // 1–3 min.
+    timeout: const Timeout(Duration(minutes: 85)),
   );
+}
+
+/// Decode one frame of [videoPath] through the app's thumbnail
+/// channel (native MediaMetadataRetriever, frame at 1500 ms — the
+/// tMs=1000 snapshot is in effect) and return the mean RGB inside
+/// the map-circle region. Geometry mirrors MapRenderer (design
+/// §4): diameter = w*120/412, padding = w*16/412 on both axes,
+/// circle at (padding, padding). The sampled square is the
+/// circle's inner ±20%-of-diameter box around its center — safely
+/// inside the circle, away from edge anti-aliasing and from the
+/// fallback disc's N badge at the top. The frame is decoded at
+/// maxWidth 640 (the fixture's native width), so the region math
+/// runs on real pixels.
+Future<({double r, double g, double b})> _mapCircleMeanRgb(
+    String videoPath) async {
+  const MethodChannel thumbnailChannel =
+      MethodChannel('dual_cameras_example/thumbnail');
+  final Uint8List? jpeg = await thumbnailChannel.invokeMethod<Uint8List>(
+    'videoThumbnail',
+    <String, Object?>{
+      'path': videoPath,
+      'maxWidth': 640,
+      'quality': 100,
+      'timeMs': 1500,
+    },
+  );
+  if (jpeg == null) {
+    fail('map pixel proof: thumbnail channel returned no frame for '
+        '$videoPath');
+  }
+  final ui.Codec codec = await ui.instantiateImageCodec(jpeg);
+  final ui.FrameInfo frame = await codec.getNextFrame();
+  final ui.Image image = frame.image;
+  final ByteData? data =
+      await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  if (data == null) {
+    fail('map pixel proof: could not read decoded frame pixels for '
+        '$videoPath');
+  }
+  final int w = image.width;
+  final int h = image.height;
+  final double d = w * 120 / 412;
+  final double padding = w * 16 / 412;
+  final double cx = padding + d / 2;
+  final double cy = padding + d / 2;
+  final int x0 = (cx - d * 0.2).floor().clamp(0, w - 1);
+  final int x1 = (cx + d * 0.2).ceil().clamp(0, w - 1);
+  final int y0 = (cy - d * 0.2).floor().clamp(0, h - 1);
+  final int y1 = (cy + d * 0.2).ceil().clamp(0, h - 1);
+  double sumR = 0, sumG = 0, sumB = 0;
+  int count = 0;
+  for (int y = y0; y <= y1; y += 2) {
+    for (int x = x0; x <= x1; x += 2) {
+      final int offset = (y * w + x) * 4;
+      sumR += data.getUint8(offset);
+      sumG += data.getUint8(offset + 1);
+      sumB += data.getUint8(offset + 2);
+      count++;
+    }
+  }
+  image.dispose();
+  codec.dispose();
+  return (r: sumR / count, g: sumG / count, b: sumB / count);
+}
+
+/// Assert the solid-red snapshot composited into [videoPath]'s
+/// map-circle region (Stage 4 Finding 3): red dominance the pale
+/// fallback disc (#E8F0E4: r-g = -8) and a captions-only re-encode
+/// cannot satisfy. Records the sampled means into [evidence] and
+/// returns them so the caller can re-record after a payload
+/// refresh.
+Future<({double r, double g, double b})> _expectMapCircleRed(
+  String videoPath, {
+  required String leg,
+  required Map<String, Object?> evidence,
+  required String dump,
+}) async {
+  final ({double r, double g, double b}) mean =
+      await _mapCircleMeanRgb(videoPath);
+  evidence['mapCircle'] = <String, Object?>{
+    'r': mean.r,
+    'g': mean.g,
+    'b': mean.b,
+  };
+  expect(
+    mean.r,
+    greaterThan(190),
+    reason: '$leg leg: map-circle region is not snapshot-red '
+        '(r=${mean.r} g=${mean.g} b=${mean.b}) — the snapshots did '
+        'not composite into the output. Payload: $dump',
+  );
+  expect(
+    mean.r - mean.g,
+    greaterThan(110),
+    reason: '$leg leg: map-circle region lacks red dominance '
+        '(r-g=${mean.r - mean.g}) — fallback disc or missing map. '
+        'Payload: $dump',
+  );
+  expect(
+    mean.r - mean.b,
+    greaterThan(110),
+    reason: '$leg leg: map-circle region lacks red dominance '
+        '(r-b=${mean.r - mean.b}) — fallback disc or missing map. '
+        'Payload: $dump',
+  );
+  return mean;
+}
+
+/// A small solid-red PNG for Leg D's manifest snapshots: the native
+/// burner scales it into the top-left map circle, so the content
+/// only needs to be a valid, opaque image.
+Future<List<int>> _solidPngBytes() async {
+  final ui.PictureRecorder recorder = ui.PictureRecorder();
+  final ui.Canvas canvas = ui.Canvas(recorder);
+  canvas.drawRect(
+    const ui.Rect.fromLTWH(0, 0, 96, 96),
+    ui.Paint()..color = const ui.Color(0xFFFF0000),
+  );
+  final ui.Image image = await recorder.endRecording().toImage(96, 96);
+  final ByteData? data = await image.toByteData(format: ui.ImageByteFormat.png);
+  if (data == null) fail('map leg: could not encode the snapshot PNG');
+  return data.buffer.asUint8List();
+}
+
+/// Test-written manifest in a fresh `map_frames_*` dir under the
+/// app cacheDir (the name matters: the stale sweep only considers
+/// `map_frames_` dirs, which Leg I relies on). Three solid-color
+/// snapshots across the take, like Leg D's.
+Future<(Directory, MapBurnManifest)> _writeManifest(String dirName) async {
+  final Directory framesDir = Directory('$_tempDir/$dirName');
+  if (framesDir.existsSync()) {
+    await framesDir.delete(recursive: true);
+  }
+  await framesDir.create(recursive: true);
+  final List<MapBurnFrame> frames = <MapBurnFrame>[];
+  for (int i = 0; i < 3; i++) {
+    final String name = 'map_$i.png';
+    await File('${framesDir.path}/$name')
+        .writeAsBytes(await _solidPngBytes(), flush: true);
+    frames.add(MapBurnFrame(file: name, tMs: i * 1000, mapVisible: true));
+  }
+  return (
+    framesDir,
+    MapBurnManifest(framesDir: framesDir.path, frames: frames)
+  );
+}
+
+/// Pump until the review-request count reaches [target] (the
+/// prompt fires from the app's 1 s _jobPoll diff, up to ~10 s
+/// after the job settles), then assert it landed exactly there.
+Future<void> _expectReview(
+  WidgetTester tester,
+  _CountingReviewPrompt review,
+  int target,
+  String leg,
+) async {
+  final DateTime deadline = DateTime.now().add(
+    const Duration(seconds: 10),
+  );
+  while (review.requests < target && DateTime.now().isBefore(deadline)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    await Future<void>.delayed(const Duration(seconds: 1));
+  }
+  expect(
+    review.requests,
+    target,
+    reason: '$leg leg: review prompt count must be $target',
+  );
+}
+
+/// Rename the video sample-entry type (`avc1` -> `zzzz`) inside
+/// moov/trak/mdia/minf/stbl/stsd so the native burner finds no
+/// video track and throws, while the audio track stays intact for
+/// extraction + transcription (Leg K's burn-phase failure force).
+/// Walks real MP4 boxes — a raw byte search would also hit the
+/// `avc1` brand string in ftyp. Fails the leg loudly when the
+/// structure is not found.
+List<int> _renameVideoSampleEntry(List<int> bytes) {
+  final List<int> out = List<int>.of(bytes);
+  int u32(int o) =>
+      (out[o] << 24) | (out[o + 1] << 16) | (out[o + 2] << 8) | out[o + 3];
+  String typeAt(int o) => String.fromCharCodes(out.sublist(o, o + 4));
+
+  // (contentStart, boxEnd) of every child box of type [want] in
+  // [start, end). Handles 32-bit sizes and the size==1 64-bit
+  // largesize form. A malformed size ends the walk.
+  List<(int, int)> children(int start, int end, String want) {
+    final List<(int, int)> found = <(int, int)>[];
+    int o = start;
+    while (o + 8 <= end) {
+      int size = u32(o);
+      int header = 8;
+      if (size == 1) {
+        size = (u32(o + 8) << 32) | u32(o + 12);
+        header = 16;
+      } else if (size == 0) {
+        size = end - o;
+      }
+      if (size < header || o + size > end) break;
+      if (typeAt(o + 4) == want) found.add((o + header, o + size));
+      o += size;
+    }
+    return found;
+  }
+
+  (int, int)? child(int start, int end, String want) {
+    final List<(int, int)> found = children(start, end, want);
+    return found.isEmpty ? null : found.first;
+  }
+
+  (int, int)? descendFrom((int, int) range, List<String> path) {
+    (int, int)? current = range;
+    for (final String want in path) {
+      if (current == null) return null;
+      current = child(current.$1, current.$2, want);
+    }
+    return current;
+  }
+
+  // Walk EVERY trak: the recorded take's first trak is the audio
+  // track (mp4a), so descending into the first trak only finds
+  // the audio sample entry. The video trak is the one whose stsd
+  // first entry is avc1.
+  // stsd content: version/flags (4) + entry_count (4), then the
+  // sample entries as boxes; the first entry's type sits at
+  // content+8 (size) +4.
+  final (int, int)? moov = child(0, out.length, 'moov');
+  if (moov == null) {
+    fail('map-fail leg: no moov in the silent take — cannot force '
+        'the burn failure');
+  }
+  final List<String> foundEntries = <String>[];
+  for (final (int, int) trak in children(moov.$1, moov.$2, 'trak')) {
+    final (int, int)? stsd =
+        descendFrom(trak, <String>['mdia', 'minf', 'stbl', 'stsd']);
+    if (stsd == null) continue;
+    final int entryTypeAt = stsd.$1 + 8 + 4;
+    if (entryTypeAt + 4 > stsd.$2) continue;
+    final String entryType = typeAt(entryTypeAt);
+    foundEntries.add(entryType);
+    if (entryType == 'avc1') {
+      out[entryTypeAt] = 0x7A; // z
+      out[entryTypeAt + 1] = 0x7A;
+      out[entryTypeAt + 2] = 0x7A;
+      out[entryTypeAt + 3] = 0x7A;
+      return out;
+    }
+  }
+  fail('map-fail leg: no avc1 sample entry in any trak (found '
+      '$foundEntries) — cannot force the burn failure');
 }
 
 /// Evidence payload for one job: the typed CaptionJob fields plus the
@@ -460,6 +1643,9 @@ Future<Map<String, Object?>> _payload(
     'id': job.id,
     'state': job.state,
     'stage': job.stage,
+    // The in-app label is Finding 2's observable (Leg K); the
+    // proof-check legs gate reads it from here.
+    'label': job.label,
     'progress': job.progress,
     'output': output,
     'outputSize': (output != null && File(output).existsSync())
@@ -467,6 +1653,8 @@ Future<Map<String, Object?>> _payload(
         : null,
     'error': job.error,
     'noSpeech': job.noSpeech,
+    'captionsOn': job.captionsOn,
+    'mapOnly': job.mapOnly,
     'reviewRequests': reviewRequests,
     'raw': raw,
   };

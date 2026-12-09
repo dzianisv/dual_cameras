@@ -31,15 +31,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * the UI bridge; the messengers are different, so the two handlers
  * never collide):
  *
- * - Dart calls `ready` -> native replies `{mp4, language, cancelled}`.
+ * - Dart calls `ready` -> native replies `{mp4, language, cancelled,
+ *   captionsOn, mapManifest}`.
  * - Dart calls `progress {stage, progress}` -> record + foreground
  *   notification update.
- * - Dart calls `complete {path, noSpeech}` -> the record is written
+ * - Dart calls `complete {path, noSpeech, mapOnly}` -> the record is written
  *   succeeded with the runner's noSpeech flag (this write is the
  *   `complete` noSpeech forwarding the UI `list` payload carries),
  *   terminal notification posted.
- * - Dart calls `failed {error}` / `cancelled {error}` -> record
- *   written failed/cancelled.
+ * - Dart calls `failed {error, mapOnly}` / `cancelled {error,
+ *   mapOnly}` -> record written failed/cancelled, with the
+ *   runner's burn-phase mapOnly decision persisted for labeling.
  * - Native calls `cancel` on the worker channel to stop the runner.
  *
  * No retry: a Dart-reported failure is a job failure (the UI offers
@@ -149,15 +151,24 @@ class CaptionJobWorker(
         if (record.state == CaptionJobStore.State.CANCELLING) {
             // Stopped before the worker ever ran: no engine needed.
             CaptionJobStore.update(applicationContext, jobId) {
+                if (isMapBurn(it)) it.mapOnly = true
                 it.state = CaptionJobStore.State.CANCELLED
-                it.stage = "Captions stopped"
+                it.stage = stoppedStage(it)
             }
             return Result.failure()
         }
 
         val running = CaptionJobStore.update(applicationContext, jobId) {
             it.state = CaptionJobStore.State.RUNNING
-            it.stage = "Preparing speech model"
+            // Stage 4 Finding 4: a map-only job has no speech stage
+            // — its first stage names the burn it is about to run,
+            // so the progress notification never reads "Preparing
+            // speech model" for a job with no speech stage.
+            it.stage = if (it.captionsOn) {
+                "Preparing speech model"
+            } else {
+                "Adding map to video"
+            }
             it.progress = 0
             it.error = null
         } ?: return Result.failure()
@@ -348,8 +359,14 @@ class CaptionJobWorker(
                 if (isUserStop(jobId)) {
                     CaptionJobStore.update(applicationContext, jobId) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
+                            // No runner ack inside the grace window:
+                            // derive the map decision from the burn
+                            // in flight (stage "Adding map to
+                            // video" / "Stopping map burn"), since
+                            // the runner never reported mapOnly.
+                            if (isMapBurn(it)) it.mapOnly = true
                             it.state = CaptionJobStore.State.CANCELLED
-                            it.stage = "Captions stopped"
+                            it.stage = stoppedStage(it)
                         }
                     }
                     CaptionJobNotifications.cancelForeground(applicationContext, jobId)
@@ -403,6 +420,8 @@ class CaptionJobWorker(
                     mapOf(
                         "mp4" to record.mp4,
                         "language" to record.language,
+                        "captionsOn" to record.captionsOn,
+                        "mapManifest" to record.mapManifest,
                         "cancelled" to (
                             record.state == CaptionJobStore.State.CANCELLING ||
                                 record.state == CaptionJobStore.State.CANCELLED
@@ -440,16 +459,34 @@ class CaptionJobWorker(
             "complete" -> {
                 val path = args?.get("path") as? String
                 val noSpeech = args?.get("noSpeech") == true
-                Log.i(TAG, "caption job $jobId complete noSpeech=$noSpeech")
+                val mapOnly = args?.get("mapOnly") == true
+                Log.i(TAG, "caption job $jobId complete noSpeech=$noSpeech mapOnly=$mapOnly")
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     it.state = CaptionJobStore.State.SUCCEEDED
                     it.output = path
                     it.noSpeech = noSpeech
+                    it.mapOnly = mapOnly
                     it.progress = 100
                     it.error = null
-                    it.stage = if (noSpeech) "No speech detected" else "Captions ready"
+                    // A map-only burn (captions off, or on with no
+                    // speech) never takes the caption label
+                    // (foreground parity, N-G); the runner decided
+                    // noSpeech/mapOnly/output, native labels.
+                    it.stage = when {
+                        noSpeech -> "No speech detected"
+                        mapOnly -> "Map ready"
+                        else -> "Captions ready"
+                    }
                 }
                 if (updated != null) {
+                    // The succeeded outcome is durably recorded:
+                    // delete the map frames dir now (Stage 4
+                    // Finding 1b). Doing it here, after the store
+                    // write, means no settle-failed window can
+                    // strand a retry without its frames; the
+                    // runner never deletes it, and the next take's
+                    // sweep covers any leftover.
+                    deleteMapFrames(updated)
                     CaptionJobNotifications.notifyComplete(applicationContext, updated)
                 }
                 result.success(null)
@@ -457,11 +494,19 @@ class CaptionJobWorker(
             }
             "failed" -> {
                 val error = args?.get("error") as? String
-                Log.i(TAG, "caption job $jobId failed error=$error")
+                // The runner's burn-phase decision (Stage 4
+                // Finding 2): persist it so the stage, the
+                // notification and the in-app label name the map
+                // burn when a captions-on no-speech take's map
+                // burn failed — captionsOn alone cannot tell that
+                // from a caption failure.
+                val mapOnly = args?.get("mapOnly") == true
+                Log.i(TAG, "caption job $jobId failed mapOnly=$mapOnly error=$error")
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     it.state = CaptionJobStore.State.FAILED
                     it.error = error
-                    it.stage = "Captions failed"
+                    it.mapOnly = mapOnly
+                    it.stage = failedStage(it)
                 }
                 if (updated != null) {
                     CaptionJobNotifications.notifyFailed(applicationContext, updated)
@@ -471,10 +516,12 @@ class CaptionJobWorker(
             }
             "cancelled" -> {
                 if (isUserStop(jobId)) {
+                    val mapOnly = args?.get("mapOnly") == true
                     CaptionJobStore.update(applicationContext, jobId) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
                             it.state = CaptionJobStore.State.CANCELLED
-                            it.stage = "Captions stopped"
+                            it.mapOnly = mapOnly
+                            it.stage = stoppedStage(it)
                         }
                     }
                     CaptionJobNotifications.cancelForeground(applicationContext, jobId)
@@ -553,14 +600,91 @@ class CaptionJobWorker(
         var transitioned = false
         val updated = CaptionJobStore.update(applicationContext, jobId) {
             if (!CaptionJobStore.State.isTerminal(it.state)) {
+                // Native-settled failure (timeout, system stop):
+                // derive the burn decision from the last stage and
+                // persist it, so the notification title keys on the
+                // same decision as the stage (Stage 4 Finding 4).
+                if (isMapBurn(it)) it.mapOnly = true
                 it.state = CaptionJobStore.State.FAILED
-                it.stage = "Captions failed"
+                it.stage = failedStage(it)
                 it.error = error
                 transitioned = true
             }
         }
         if (transitioned && updated != null) {
             CaptionJobNotifications.notifyFailed(applicationContext, updated)
+        }
+    }
+
+    /**
+     * Terminal stage wording from the record's burn decision
+     * (Stage 4 Finding 2): a map-only burn (captions off, or the
+     * runner's mapOnly flag for a captions-on no-speech burn) never
+     * takes the caption label.
+     */
+    private fun failedStage(record: CaptionJobStore.Record): String =
+        if (isMapBurn(record)) {
+            "Map burn failed"
+        } else {
+            "Captions failed"
+        }
+
+    /**
+     * True when the burn in flight is (or was) map-only,
+     * mirroring foreground (burn in flight + no words): captions
+     * off, the runner's persisted mapOnly decision, or — for
+     * native-settled outcomes the runner never reported — a last
+     * stage of "Adding map to video" (the burn-start stage the
+     * runner sets exactly when no words are being burned). One
+     * predicate drives failed, stopping and stopped wording
+     * alike (Stage 4 delta Finding 1): a captions-on no-speech
+     * take reports mapOnly only on settle, so the burn in flight
+     * is told from the stage — "Adding map to video", or
+     * "Stopping map burn" after stop() overwrote it (a settle
+     * after that overwrite was still burning the map).
+     */
+    private fun isMapBurn(record: CaptionJobStore.Record): Boolean =
+        record.mapOnly || !record.captionsOn ||
+            record.stage == "Adding map to video" ||
+            record.stage == "Stopping map burn"
+
+    private fun stoppedStage(record: CaptionJobStore.Record): String =
+        if (isMapBurn(record)) {
+            "Map burn stopped"
+        } else {
+            "Captions stopped"
+        }
+
+    /**
+     * Delete the manifest's frames dir after the succeeded outcome
+     * is persisted (Stage 4 Finding 1b). The runner no longer
+     * deletes it, so the frames outlive every path that can re-run
+     * the burn. The dir comes from persisted store JSON, so
+     * validate before the recursive delete (Stage 4 Finding 6):
+     * only a `map_frames_*` directory directly under the app cache
+     * dir is deleted; anything else is left for the Dart stale
+     * sweep. Best-effort: the sweep covers a leftover from a
+     * succeeded job.
+     */
+    private fun deleteMapFrames(record: CaptionJobStore.Record) {
+        val manifest = record.mapManifest ?: return
+        try {
+            val dirPath = org.json.JSONObject(manifest).optString("dir")
+            if (dirPath.isEmpty()) return
+            val dir = java.io.File(dirPath).canonicalFile
+            val cacheDir = applicationContext.cacheDir.canonicalFile
+            if (dir.parentFile != cacheDir ||
+                !dir.name.startsWith("map_frames_")
+            ) {
+                Log.w(TAG, "frames dir not deleted (validation): ${dir.path}")
+                return
+            }
+            if (dir.exists()) {
+                val deleted = dir.deleteRecursively()
+                Log.i(TAG, "frames dir deleted=$deleted ${dir.path}")
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "map frames cleanup failed for ${record.id}", t)
         }
     }
 

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -6,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../analytics.dart';
 import 'background_transcriber.dart';
 import 'caption_jobs.dart';
+import 'caption_models.dart';
 import 'caption_pipeline.dart';
 import 'model_manager.dart';
 
@@ -65,6 +67,13 @@ Future<void> runCaptionJob({
   final backgroundTranscriber = transcriber ?? BackgroundTranscriber();
   final captionPipeline = pipeline ?? CaptionPipeline();
   var cancelled = false;
+  // Burn-phase tracking for the failure label (Stage 4 Finding 2):
+  // foreground labels a burn-phase failure by whether words were
+  // burned (main.dart _captionVideo: burn + no words -> "Map burn
+  // failed"), so the runner reports the same decision with its
+  // failed/cancelled message and native persists it on the record.
+  var inBurn = false;
+  var burnMapOnly = false;
   var lastProgress = -1;
   String? lastStage;
   void checkCancelled() {
@@ -106,69 +115,163 @@ Future<void> runCaptionJob({
     // The caption language chosen when the job was enqueued ('' = Auto).
     // The native side stores it with the job; a missing key means Auto.
     final language = args['language'] as String? ?? '';
-    await progress('Preparing speech model', 0);
-    final prepareWatch = Stopwatch()..start();
-    final model = await modelManager.ensureModel(
-      onProgress: (value) {
-        // Native handler persists and throttles these whole-percentage updates.
-        progress('Downloading speech model', (value * 25).floor());
-      },
-    );
-    logStage('speech model ready in ${prepareWatch.elapsed.inSeconds}s');
-    checkCancelled();
-    await progress('Extracting audio', 25);
-    final wav = await captionPipeline.extractAudio(mp4);
-    checkCancelled();
-    await progress('Transcribing on device', 35);
-    final result = await backgroundTranscriber.transcribe(
-      wavPath: wav,
-      model: model,
-      language: language,
-      onProgress: (value) =>
-          progress('Transcribing on device', 35 + (value * 40).floor()),
-    );
-    final words = result.words;
-    checkCancelled();
-    if (words.isEmpty) {
+    // Issue #139 flip: a job carries whether captions were on and the
+    // take's map manifest, mirroring the foreground burn exactly.
+    // Missing keys (jobs enqueued before the flip) mean captions on,
+    // no map — the pre-flip behavior.
+    final captionsOn = args['captionsOn'] != false;
+    MapBurnManifest? manifest;
+    final manifestJson = args['mapManifest'] as String?;
+    if (manifestJson != null && manifestJson.isNotEmpty) {
+      try {
+        manifest = MapBurnManifest.fromJson(
+            Map<String, Object?>.from(jsonDecode(manifestJson) as Map));
+      } catch (e) {
+        // A malformed manifest degrades to a captions-only burn,
+        // never a failed job (foreground parity: a manifest failure
+        // is "no map burn", not "no recording").
+        logStage('map manifest unreadable, burning without map: $e');
+        manifest = null;
+      }
+    }
+    logStage('job input captionsOn=$captionsOn '
+        'mapFrames=${manifest?.frames.length}');
+    List<CaptionWord> words = const [];
+    var detectedLanguage = '';
+    if (captionsOn) {
+      await progress('Preparing speech model', 0);
+      final prepareWatch = Stopwatch()..start();
+      final model = await modelManager.ensureModel(
+        onProgress: (value) {
+          // Native handler persists and throttles these whole-percentage updates.
+          progress('Downloading speech model', (value * 25).floor());
+        },
+      );
+      logStage('speech model ready in ${prepareWatch.elapsed.inSeconds}s');
+      checkCancelled();
+      await progress('Extracting audio', 25);
+      final wav = await captionPipeline.extractAudio(mp4);
+      checkCancelled();
+      await progress('Transcribing on device', 35);
+      final result = await backgroundTranscriber.transcribe(
+        wavPath: wav,
+        model: model,
+        language: language,
+        onProgress: (value) =>
+            progress('Transcribing on device', 35 + (value * 40).floor()),
+      );
+      words = result.words;
+      detectedLanguage = result.detectedLanguage;
+      checkCancelled();
+    }
+    if (words.isEmpty && manifest == null) {
+      // No speech and no map: nothing to burn (foreground parity).
       await channel.invokeMethod<void>('complete', {
         'path': mp4,
         'noSpeech': true,
       });
     } else {
-      await progress('Adding captions to video', 75);
+      // Words to burn, a map to burn, or both — one burn pass. A
+      // no-speech take with a manifest burns map-only and completes
+      // as a burn success (noSpeech=false), exactly like foreground.
+      final mapOnly = words.isEmpty;
+      inBurn = true;
+      burnMapOnly = mapOnly;
+      await progress(
+          mapOnly ? 'Adding map to video' : 'Adding captions to video', 75);
+      if (manifest != null) {
+        // Honest-failure guard (Stage 4 Finding 1c): a retry runs
+        // the persisted manifest, whose frames dir may be gone
+        // (swept, or deleted by an earlier attempt that settled
+        // failed after its burn). The native burner draws fallback
+        // discs for missing snapshots instead of failing, so
+        // without this check a retry into missing frames would
+        // report success with blank discs. Fail the job instead.
+        await _validateMapFrames(manifest);
+      }
+      // Foreground checks aborted right before the burn; mirror it
+      // so a cancel landing after the last stage boundary does not
+      // run the full burn first.
+      checkCancelled();
       final output = await captionPipeline.burnCaptions(
         mp4Path: mp4,
         words: words,
+        mapManifest: manifest,
       );
       checkCancelled();
-      // Analytics is belt-and-braces: its own try/catch, so an event
-      // failure can never flip a completed job to 'failed'. No event on
-      // the noSpeech path above (foreground parity).
-      try {
-        Analytics.captionsDone(
-          wordCount: words.length,
-          language: result.detectedLanguage,
-          captionLanguage: language,
-          job: 'background',
-        );
-        // Best effort: flush the queued event before `complete`, the
-        // terminal signal after which the engine may tear down.
-        await Analytics.flush();
-      } catch (e) {
-        debugPrint('StoryCam: background captions analytics failed: $e');
+      if (manifest != null) {
+        debugPrint('[MAPBURN] DONE original=$mp4 burned=$output '
+            'mapFrames=${manifest.frames.length} words=${words.length}');
+      }
+      if (words.isNotEmpty) {
+        // Analytics is belt-and-braces: its own try/catch, so an event
+        // failure can never flip a completed job to 'failed'. No event
+        // on a map-only burn (foreground parity).
+        try {
+          Analytics.captionsDone(
+            wordCount: words.length,
+            language: detectedLanguage,
+            captionLanguage: language,
+            job: 'background',
+          );
+          // Best effort: flush the queued event before `complete`, the
+          // terminal signal after which the engine may tear down.
+          await Analytics.flush();
+        } catch (e) {
+          debugPrint('StoryCam: background captions analytics failed: $e');
+        }
       }
       await channel.invokeMethod<void>('complete', {
         'path': output,
         'noSpeech': false,
+        // The runner decides map-only (no words burned); native
+        // forwards it into the record so the stage/notification
+        // never take the caption label for a map-only output
+        // (foreground parity, N-G).
+        'mapOnly': mapOnly,
       });
+      // The frames dir is NOT deleted here (Stage 4 Findings 1+6):
+      // the worker deletes it after the `complete` write persists,
+      // validating that it is a map_frames_* dir under the cache
+      // dir before the recursive delete. The runner deleting the
+      // persisted manifest's dir unvalidated — or before the
+      // outcome is durable — is what let a retry burn fallback
+      // discs and report success. A throw anywhere above leaves
+      // the dir guarded for the retry.
     }
   } catch (error) {
     await _breadcrumb('runner-failed: $error');
     logStage('runner ${cancelled ? 'cancelled' : 'failed'}: $error');
     await channel.invokeMethod<void>(cancelled ? 'cancelled' : 'failed', {
       'error': '$error',
+      // Burn-phase label decision (Stage 4 Finding 2): true only
+      // when the failure happened inside a map-only burn (no words
+      // to burn), mirroring the foreground's showMapFailed gate.
+      'mapOnly': inBurn && burnMapOnly,
     });
   } finally {
     channel.setMethodCallHandler(null);
+  }
+}
+
+/// Fail the job honestly when the manifest's frames are gone
+/// (Stage 4 Finding 1c): the frames dir must exist and every named
+/// snapshot file must be present. Visibility-only frames (file
+/// null) name no file and are skipped. The native burner never
+/// fails on a missing snapshot — it draws a fallback disc — so
+/// this check is what stands between a retry into missing frames
+/// and a false "Map ready".
+Future<void> _validateMapFrames(MapBurnManifest manifest) async {
+  if (!await Directory(manifest.framesDir).exists()) {
+    throw StateError('Map frames missing: the map snapshots for '
+        'this video are gone. Your original video is kept.');
+  }
+  for (final frame in manifest.frames) {
+    final name = frame.file;
+    if (name == null) continue;
+    if (!await File('${manifest.framesDir}/$name').exists()) {
+      throw StateError('Map frames missing: snapshot $name is gone. '
+          'Your original video is kept.');
+    }
   }
 }

@@ -35,6 +35,12 @@ Subcommands:
       full frame by < 1.0 — captions landing outside the bottom band
       still pass on the full-frame number, while a byte-identical
       re-encode (no captions burned) fails both.
+  legs <bgjob-proof.json>
+      Assert every expected leg is present in legs.* with its
+      expected terminal state (and, where named, noSpeech / stage /
+      label / error / sweepSurvived). The integration test asserts
+      these in-process; this gate re-checks the pulled evidence so
+      a leg that silently never ran cannot pass the proof.
 """
 
 import json
@@ -166,11 +172,98 @@ def cmd_frames(burned_mp4, fixture_mp4, out_prefix):
     return 0
 
 
+# Expected evidence per leg (integration_test/background_job_test.dart).
+# state is exact; noSpeech exact when present; stage/label/error are
+# case-insensitive substrings; sweepSurvived must be true when named.
+# mapCircleRed checks the leg's decoded-frame map-circle mean RGB
+# (Stage 4 Finding 3): True requires snapshot-red dominance
+# (r > 190, r-g > 110, r-b > 110 — the pale fallback disc and a
+# captions-only re-encode cannot satisfy it); False is the negative
+# control (the captions-only burn must NOT be red-dominant).
+EXPECTED_LEGS = {
+    "nospeech": {"state": "succeeded", "noSpeech": True},
+    "burn": {"state": "succeeded", "noSpeech": False,
+             "mapCircleRed": False},
+    "stop": {"state": "cancelled"},
+    "map": {"state": "succeeded", "noSpeech": False,
+            "mapCircleRed": True},
+    "maponly": {"state": "succeeded", "noSpeech": False,
+                "mapCircleRed": True},
+    "nospeechmap": {"state": "succeeded", "noSpeech": False},
+    "malformed": {"state": "succeeded", "noSpeech": False},
+    "defaultseam": {"state": "succeeded", "noSpeech": True},
+    "retrykeeps": {"state": "succeeded", "noSpeech": False,
+                   "sweepSurvived": True, "mapCircleRed": True},
+    "retrymissing": {"state": "failed", "error": "frames"},
+    "mapfail": {"state": "failed", "stage": "Map burn failed",
+                "label": "Map burn failed"},
+    "mapstop": {"state": "cancelled", "stage": "Map burn stopped",
+                "label": "Map burn stopped"},
+}
+
+
+def cmd_legs(proof_path):
+    try:
+        with open(proof_path, encoding="utf-8") as f:
+            proof = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"BGJOB-CHECK FAILED: cannot read {proof_path}: {e}")
+        return 1
+    legs = proof.get("legs") or {}
+    failures = []
+    for name, expected in EXPECTED_LEGS.items():
+        leg = legs.get(name)
+        if not isinstance(leg, dict):
+            failures.append(f"leg {name}: missing from evidence "
+                            f"(legs present: {sorted(legs.keys())})")
+            continue
+        for key, want in expected.items():
+            got = leg.get(key)
+            if key == "mapCircleRed":
+                circle = leg.get("mapCircle") or {}
+                r = circle.get("r")
+                g = circle.get("g")
+                b = circle.get("b")
+                if not all(isinstance(v, (int, float))
+                           for v in (r, g, b)):
+                    failures.append(
+                        f"leg {name}: mapCircle={circle!r} missing "
+                        f"numeric r/g/b — pixel proof not recorded")
+                elif want and not (r > 190 and r - g > 110
+                                   and r - b > 110):
+                    failures.append(
+                        f"leg {name}: mapCircle r={r} g={g} b={b} "
+                        f"is not snapshot-red — snapshots did not "
+                        f"composite (fallback disc or missing map)")
+                elif not want and r - g >= 110:
+                    failures.append(
+                        f"leg {name}: mapCircle r={r} g={g} b={b} "
+                        f"is red-dominant in the captions-only "
+                        f"control — pixel proof cannot discriminate")
+            elif key in ("stage", "label", "error"):
+                if want.lower() not in str(got or "").lower():
+                    failures.append(
+                        f"leg {name}: {key}={got!r} does not contain "
+                        f"{want!r}")
+            elif got != want:
+                failures.append(
+                    f"leg {name}: {key}={got!r}, expected {want!r}")
+    if failures:
+        for failure in failures:
+            print(f"BGJOB-CHECK FAILED: {failure}")
+        return 1
+    print(f"BGJOB-CHECK legs: PASS ({len(EXPECTED_LEGS)} legs: "
+          f"{', '.join(EXPECTED_LEGS)})")
+    return 0
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__)
         return 2
     cmd = argv[1]
+    if cmd == "legs" and len(argv) == 3:
+        return cmd_legs(argv[2])
     if cmd == "output-path" and len(argv) == 3:
         return cmd_output_path(argv[2])
     if cmd == "probe" and len(argv) == 3:

@@ -59,7 +59,23 @@ object CaptionJobNotifications {
         val progress = record.progress.coerceIn(0, 100)
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Adding captions")
+            // Stage 4 Finding 4: a map-only job's progress
+            // notification names the map burn (foreground titles it
+            // "Adding map to video"), never captions — including a
+            // captions-on job whose burn is map-only (stage
+            // "Adding map to video") and one being stopped out of
+            // that burn (stage "Stopping map burn", Stage 4 delta
+            // Finding 1).
+            .setContentTitle(
+                if (!record.captionsOn ||
+                    record.stage == "Adding map to video" ||
+                    record.stage == "Stopping map burn"
+                ) {
+                    "Adding map to video"
+                } else {
+                    "Adding captions"
+                }
+            )
             .setContentText("${record.stage} · $progress%")
             .setProgress(100, progress, false)
             .setOngoing(true)
@@ -72,10 +88,11 @@ object CaptionJobNotifications {
 
     fun notifyComplete(context: Context, record: CaptionJobStore.Record) {
         ensureChannel(context)
-        val (title, text) = if (record.noSpeech) {
-            "No speech detected" to "Original video kept."
-        } else {
-            "Captions ready" to "Open StoryCam to watch or share."
+        val (title, text) = when {
+            record.noSpeech -> "No speech detected" to "Original video kept."
+            // Map-only burn: no caption label (foreground parity, N-G).
+            record.mapOnly -> "Map ready" to "Open StoryCam to watch or share."
+            else -> "Captions ready" to "Open StoryCam to watch or share."
         }
         postTerminal(context, record, title, text,
             android.R.drawable.stat_sys_download_done)
@@ -86,7 +103,15 @@ object CaptionJobNotifications {
         postTerminal(
             context,
             record,
-            "Captioning failed",
+            // The runner's persisted burn decision (Stage 4
+            // Finding 2): a captions-on no-speech take whose map
+            // burn failed reads "Map burn failed", like the
+            // foreground — captionsOn alone mislabeled it.
+            if (record.mapOnly || !record.captionsOn) {
+                "Map burn failed"
+            } else {
+                "Captioning failed"
+            },
             "Original video kept.${record.error?.let { " $it" } ?: ""}",
             android.R.drawable.stat_notify_error,
         )
