@@ -282,6 +282,36 @@ def main() -> int:
                  "ls -t /data/data/app.storycam/cache/dcr_*.mp4"])
         newest = [x.strip() for x in (r.stdout or "").splitlines()
                   if x.strip().endswith(".mp4")]
+        # An adb transport failure also yields an empty listing,
+        # but the listing never ran (issue #155 R13): the absence
+        # headline below is reserved for a listing that actually
+        # ran. Decide ERRORED by whether the listing ran, not by
+        # an allowlist of transport error texts — real adb texts
+        # such as `error: closed` and `error: device
+        # unauthorized.` are not enumerable in advance. A genuine
+        # no-match `ls` exits nonzero too, but its stderr carries
+        # "No such file or directory", which proves the listing
+        # ran; any other stderr on a nonzero exit means it did
+        # not. The transport-pattern matches stay as a backstop
+        # for error text that arrives on stdout.
+        ls_err = ((r.stderr or "") + " " + (r.stdout or "")).lower()
+        ls_stderr = (r.stderr or "").strip()
+        listing_did_not_run = (
+            r.returncode != 0
+            and bool(ls_stderr)
+            and "no such file" not in ls_stderr.lower()
+        )
+        if (not newest
+                and (listing_did_not_run
+                     or "no devices/emulators" in ls_err
+                     or "device offline" in ls_err
+                     or "device not found" in ls_err
+                     or "cannot connect to daemon" in ls_err
+                     or "error: no devices" in ls_err)):
+            return fail("device cache listing ERRORED \u2014 adb "
+                        "transport failure, the check itself is "
+                        "broken, the save is unproven, "
+                        "not disproven")
         if not newest:
             return fail("no dcr_*.mp4 in the device app cache to pull")
         note(f"device cache newest: {newest[0]}")

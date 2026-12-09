@@ -120,7 +120,7 @@ jobs:
             python3 tools/emulator_tap.py 'Stop recording'
             sleep 10
             adb exec-out screencap -p > posthog-after-stop.png
-            python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label posthog6s || (echo 'MEDIASTORE CHECK FAILED: no saved video — core_action_done precondition unmet (issue #87 shape)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g'; exit 1)
+            out=$(python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label posthog6s 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'logcat read ERRORED'*) echo 'LONGREC CHECK BROKEN: logcat read failed (adb transport error) — save unproven, core_action_done precondition unverified (issue #87 shape)';; *'the check itself is broken'*) echo 'MEDIASTORE CHECK BROKEN: MediaStore query failed (adb/provider error) — save unproven, core_action_done precondition unverified (issue #87 shape)';; *'no video in MediaStore'*) echo 'MEDIASTORE CHECK FAILED: no saved video — core_action_done precondition unmet (issue #87 shape)';; *) echo 'LONGREC CHECK FAILED: longrec check failed — see log above (issue #87 shape)';; esac; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30 | sed -E 's/phc_[A-Za-z0-9]+/phc_REDACTED/g'; exit 1; fi
             echo 'mediastore: recording saved (core_action_done precondition met)'
             python3 tools/emulator_tap.py 'Share' || echo 'share: no Share control tapped (soft — share_done is not a required event for this leg)'
             sleep 5
