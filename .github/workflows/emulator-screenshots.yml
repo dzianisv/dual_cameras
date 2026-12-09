@@ -352,7 +352,7 @@ jobs:
             # the double-tap zoom worked.
             grep -o 'Map zoom [0-9.]*' /tmp/ui-map.xml | head -1 > /tmp/mapzoom.txt; cat /tmp/mapzoom.txt
             test -s /tmp/mapzoom.txt && (grep -q 'Map zoom 16.0' /tmp/mapzoom.txt && echo 'WALKTHROUGH map-zoom-doubletap: FAIL (still 16.0 after double-tap on the map circle)' || echo 'WALKTHROUGH map-zoom-doubletap: PASS (zoom value changed, see Map zoom line above)') || echo 'WALKTHROUGH map-zoom-doubletap: FAIL (no Map zoom text in tree)'
-            python3 tools/emulator_tap.py --drag-slider 'Map zoom' 0.8 || echo 'WALKTHROUGH map-zoom-slider: FAIL (value did not change)'
+            out=$(python3 tools/emulator_tap.py --drag-slider 'Map zoom' 0.8 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'WALKTHROUGH map-zoom-slider: DUMP FAILED (slider value unknown — uiautomator dump failed)';; *) echo 'WALKTHROUGH map-zoom-slider: FAIL (value did not change)';; esac; fi
             adb shell rm -f /data/local/tmp/ui.xml || true
             rm -f /tmp/ui-map2.xml
             adb shell uiautomator dump /data/local/tmp/ui.xml || true
