@@ -67,6 +67,13 @@ Future<void> runCaptionJob({
   final backgroundTranscriber = transcriber ?? BackgroundTranscriber();
   final captionPipeline = pipeline ?? CaptionPipeline();
   var cancelled = false;
+  // Burn-phase tracking for the failure label (Stage 4 Finding 2):
+  // foreground labels a burn-phase failure by whether words were
+  // burned (main.dart _captionVideo: burn + no words -> "Map burn
+  // failed"), so the runner reports the same decision with its
+  // failed/cancelled message and native persists it on the record.
+  var inBurn = false;
+  var burnMapOnly = false;
   var lastProgress = -1;
   String? lastStage;
   void checkCancelled() {
@@ -168,8 +175,20 @@ Future<void> runCaptionJob({
       // no-speech take with a manifest burns map-only and completes
       // as a burn success (noSpeech=false), exactly like foreground.
       final mapOnly = words.isEmpty;
+      inBurn = true;
+      burnMapOnly = mapOnly;
       await progress(
           mapOnly ? 'Adding map to video' : 'Adding captions to video', 75);
+      if (manifest != null) {
+        // Honest-failure guard (Stage 4 Finding 1c): a retry runs
+        // the persisted manifest, whose frames dir may be gone
+        // (swept, or deleted by an earlier attempt that settled
+        // failed after its burn). The native burner draws fallback
+        // discs for missing snapshots instead of failing, so
+        // without this check a retry into missing frames would
+        // report success with blank discs. Fail the job instead.
+        await _validateMapFrames(manifest);
+      }
       final output = await captionPipeline.burnCaptions(
         mp4Path: mp4,
         words: words,
@@ -179,14 +198,6 @@ Future<void> runCaptionJob({
       if (manifest != null) {
         debugPrint('[MAPBURN] DONE original=$mp4 burned=$output '
             'mapFrames=${manifest.frames.length} words=${words.length}');
-        // The burn consumed the manifest: delete the frames dir
-        // (foreground parity). Best-effort — a leftover dir is
-        // cleaned by the next take's stale sweep. On failure or
-        // cancel the throw above skips this, leaving the dir for
-        // that sweep (and for a retry of this job).
-        try {
-          await Directory(manifest.framesDir).delete(recursive: true);
-        } catch (_) {}
       }
       if (words.isNotEmpty) {
         // Analytics is belt-and-braces: its own try/catch, so an event
@@ -215,14 +226,54 @@ Future<void> runCaptionJob({
         // (foreground parity, N-G).
         'mapOnly': mapOnly,
       });
+      if (manifest != null) {
+        // Delete the frames dir only now that `complete` has
+        // returned — the worker persists the succeeded record
+        // before replying, so the outcome is durable (Stage 4
+        // Finding 1b). Deleting before `complete` (the old order)
+        // left a window where the job settled failed with its
+        // frames already gone, and a retry burned fallback discs.
+        // A throw anywhere above leaves the dir for the retry;
+        // the worker also deletes it after persisting success, so
+        // a runner death here cannot leak it past the next sweep.
+        try {
+          await Directory(manifest.framesDir).delete(recursive: true);
+        } catch (_) {}
+      }
     }
   } catch (error) {
     await _breadcrumb('runner-failed: $error');
     logStage('runner ${cancelled ? 'cancelled' : 'failed'}: $error');
     await channel.invokeMethod<void>(cancelled ? 'cancelled' : 'failed', {
       'error': '$error',
+      // Burn-phase label decision (Stage 4 Finding 2): true only
+      // when the failure happened inside a map-only burn (no words
+      // to burn), mirroring the foreground's showMapFailed gate.
+      'mapOnly': inBurn && burnMapOnly,
     });
   } finally {
     channel.setMethodCallHandler(null);
+  }
+}
+
+/// Fail the job honestly when the manifest's frames are gone
+/// (Stage 4 Finding 1c): the frames dir must exist and every named
+/// snapshot file must be present. Visibility-only frames (file
+/// null) name no file and are skipped. The native burner never
+/// fails on a missing snapshot — it draws a fallback disc — so
+/// this check is what stands between a retry into missing frames
+/// and a false "Map ready".
+Future<void> _validateMapFrames(MapBurnManifest manifest) async {
+  if (!await Directory(manifest.framesDir).exists()) {
+    throw StateError('Map frames missing: the map snapshots for '
+        'this video are gone. Your original video is kept.');
+  }
+  for (final frame in manifest.frames) {
+    final name = frame.file;
+    if (name == null) continue;
+    if (!await File('${manifest.framesDir}/$name').exists()) {
+      throw StateError('Map frames missing: snapshot $name is gone. '
+          'Your original video is kept.');
+    }
   }
 }

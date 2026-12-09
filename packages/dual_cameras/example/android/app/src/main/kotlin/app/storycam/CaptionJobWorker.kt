@@ -39,8 +39,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   succeeded with the runner's noSpeech flag (this write is the
  *   `complete` noSpeech forwarding the UI `list` payload carries),
  *   terminal notification posted.
- * - Dart calls `failed {error}` / `cancelled {error}` -> record
- *   written failed/cancelled.
+ * - Dart calls `failed {error, mapOnly}` / `cancelled {error,
+ *   mapOnly}` -> record written failed/cancelled, with the
+ *   runner's burn-phase mapOnly decision persisted for labeling.
  * - Native calls `cancel` on the worker channel to stop the runner.
  *
  * No retry: a Dart-reported failure is a job failure (the UI offers
@@ -151,7 +152,7 @@ class CaptionJobWorker(
             // Stopped before the worker ever ran: no engine needed.
             CaptionJobStore.update(applicationContext, jobId) {
                 it.state = CaptionJobStore.State.CANCELLED
-                it.stage = "Captions stopped"
+                it.stage = stoppedStage(it)
             }
             return Result.failure()
         }
@@ -350,7 +351,7 @@ class CaptionJobWorker(
                     CaptionJobStore.update(applicationContext, jobId) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
                             it.state = CaptionJobStore.State.CANCELLED
-                            it.stage = "Captions stopped"
+                            it.stage = stoppedStage(it)
                         }
                     }
                     CaptionJobNotifications.cancelForeground(applicationContext, jobId)
@@ -463,6 +464,14 @@ class CaptionJobWorker(
                     }
                 }
                 if (updated != null) {
+                    // The succeeded outcome is durably recorded:
+                    // delete the map frames dir now (Stage 4
+                    // Finding 1b). Doing it here, after the store
+                    // write, means no settle-failed window can
+                    // strand a retry without its frames; the
+                    // runner deletes it too after this reply, and
+                    // the next take's sweep covers any leftover.
+                    deleteMapFrames(updated)
                     CaptionJobNotifications.notifyComplete(applicationContext, updated)
                 }
                 result.success(null)
@@ -470,11 +479,19 @@ class CaptionJobWorker(
             }
             "failed" -> {
                 val error = args?.get("error") as? String
-                Log.i(TAG, "caption job $jobId failed error=$error")
+                // The runner's burn-phase decision (Stage 4
+                // Finding 2): persist it so the stage, the
+                // notification and the in-app label name the map
+                // burn when a captions-on no-speech take's map
+                // burn failed — captionsOn alone cannot tell that
+                // from a caption failure.
+                val mapOnly = args?.get("mapOnly") == true
+                Log.i(TAG, "caption job $jobId failed mapOnly=$mapOnly error=$error")
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     it.state = CaptionJobStore.State.FAILED
                     it.error = error
-                    it.stage = "Captions failed"
+                    it.mapOnly = mapOnly
+                    it.stage = failedStage(it)
                 }
                 if (updated != null) {
                     CaptionJobNotifications.notifyFailed(applicationContext, updated)
@@ -484,10 +501,12 @@ class CaptionJobWorker(
             }
             "cancelled" -> {
                 if (isUserStop(jobId)) {
+                    val mapOnly = args?.get("mapOnly") == true
                     CaptionJobStore.update(applicationContext, jobId) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
                             it.state = CaptionJobStore.State.CANCELLED
-                            it.stage = "Captions stopped"
+                            it.mapOnly = mapOnly
+                            it.stage = stoppedStage(it)
                         }
                     }
                     CaptionJobNotifications.cancelForeground(applicationContext, jobId)
@@ -567,13 +586,51 @@ class CaptionJobWorker(
         val updated = CaptionJobStore.update(applicationContext, jobId) {
             if (!CaptionJobStore.State.isTerminal(it.state)) {
                 it.state = CaptionJobStore.State.FAILED
-                it.stage = "Captions failed"
+                it.stage = failedStage(it)
                 it.error = error
                 transitioned = true
             }
         }
         if (transitioned && updated != null) {
             CaptionJobNotifications.notifyFailed(applicationContext, updated)
+        }
+    }
+
+    /**
+     * Terminal stage wording from the record's burn decision
+     * (Stage 4 Finding 2): a map-only burn (captions off, or the
+     * runner's mapOnly flag for a captions-on no-speech burn) never
+     * takes the caption label.
+     */
+    private fun failedStage(record: CaptionJobStore.Record): String =
+        if (record.mapOnly || !record.captionsOn) {
+            "Map burn failed"
+        } else {
+            "Captions failed"
+        }
+
+    private fun stoppedStage(record: CaptionJobStore.Record): String =
+        if (record.mapOnly || !record.captionsOn) {
+            "Map burn stopped"
+        } else {
+            "Captions stopped"
+        }
+
+    /**
+     * Delete the manifest's frames dir after the succeeded outcome
+     * is persisted (Stage 4 Finding 1b). Best-effort: the runner
+     * deletes it too once `complete` returns, and the next take's
+     * stale sweep covers a leftover from a succeeded job.
+     */
+    private fun deleteMapFrames(record: CaptionJobStore.Record) {
+        val manifest = record.mapManifest ?: return
+        try {
+            val dir = org.json.JSONObject(manifest).optString("dir")
+            if (dir.isNotEmpty()) {
+                java.io.File(dir).deleteRecursively()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "map frames cleanup failed for ${record.id}", t)
         }
     }
 

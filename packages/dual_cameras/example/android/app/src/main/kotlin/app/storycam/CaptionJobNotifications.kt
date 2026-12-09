@@ -87,7 +87,15 @@ object CaptionJobNotifications {
         postTerminal(
             context,
             record,
-            if (record.captionsOn) "Captioning failed" else "Map burn failed",
+            // The runner's persisted burn decision (Stage 4
+            // Finding 2): a captions-on no-speech take whose map
+            // burn failed reads "Map burn failed", like the
+            // foreground — captionsOn alone mislabeled it.
+            if (record.mapOnly || !record.captionsOn) {
+                "Map burn failed"
+            } else {
+                "Captioning failed"
+            },
             "Original video kept.${record.error?.let { " $it" } ?: ""}",
             android.R.drawable.stat_notify_error,
         )

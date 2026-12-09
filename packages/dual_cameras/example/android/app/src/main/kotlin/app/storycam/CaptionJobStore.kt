@@ -106,6 +106,11 @@ object CaptionJobStore {
             "complete" to complete,
             "noSpeech" to noSpeech,
             "captionsOn" to captionsOn,
+            // The runner's burn-phase decision (Stage 4 Finding 2):
+            // the Dart label keys its failed/cancelled wording on
+            // this, so a captions-on no-speech map burn failure
+            // reads "Map burn failed", not "Captions failed".
+            "mapOnly" to mapOnly,
             "mapManifest" to mapManifest,
             "output" to output,
             "error" to error,

@@ -1,8 +1,13 @@
 # Purpose: emulator proof gate for the background caption jobs
 # (issue #139, context pack comment 7545072559). One full background
 # job lifecycle on the CI emulator: a silent take settles no-speech
-# (Leg A), the committed speech fixture burns captions (Leg B), and a
-# third job is stopped mid-run via cancel (Leg C) — with the
+# (Leg A), the committed speech fixture burns captions (Leg B), a
+# third job is stopped mid-run via cancel (Leg C), the fixture
+# burns with a map manifest (Leg D), and the fix-round legs cover
+# map-only / no-speech+map / malformed-manifest burns, the
+# flagless Platform.isAndroid default seam, retry frame survival
+# across the next take's sweep, honest failure when retry frames
+# are gone, and the map-failure label (Legs E–K) — with the
 # notification path evidenced by a dumpsys poller running during the
 # test. Fixture + evidence live in the app cacheDir (run-as staging:
 # the app process cannot dart:io-access the shell-created external
@@ -47,7 +52,7 @@ permissions:
 jobs:
   bgjob-proof:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - name: Check out the repo
         uses: actions/checkout@v4
@@ -159,10 +164,11 @@ jobs:
             adb shell run-as app.storycam cp /data/local/tmp/base-encoder.int8.onnx app_flutter/sherpa-whisper-base/base-encoder.int8.onnx && adb shell run-as app.storycam cp /data/local/tmp/base-decoder.int8.onnx app_flutter/sherpa-whisper-base/base-decoder.int8.onnx && adb shell run-as app.storycam cp /data/local/tmp/base-tokens.txt app_flutter/sherpa-whisper-base/base-tokens.txt && adb shell run-as app.storycam cp /data/local/tmp/silero_vad.onnx app_flutter/sherpa-whisper-base/silero_vad.onnx || (echo 'MODEL SEEDING FAILED: run-as could not copy a model file into app_flutter/sherpa-whisper-base'; exit 1)
             adb shell run-as app.storycam cp /data/local/tmp/base-encoder.int8.onnx.size app_flutter/sherpa-whisper-base/base-encoder.int8.onnx.size && adb shell run-as app.storycam cp /data/local/tmp/base-decoder.int8.onnx.size app_flutter/sherpa-whisper-base/base-decoder.int8.onnx.size && adb shell run-as app.storycam cp /data/local/tmp/base-tokens.txt.size app_flutter/sherpa-whisper-base/base-tokens.txt.size && adb shell run-as app.storycam cp /data/local/tmp/silero_vad.onnx.size app_flutter/sherpa-whisper-base/silero_vad.onnx.size || (echo 'MODEL SEEDING FAILED: run-as could not copy a model receipt into app_flutter/sherpa-whisper-base'; exit 1)
             adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base || (echo 'MODEL SEEDING FAILED: model dir not listable after seeding'; exit 1)
-            # Notification poller: 600 rounds x (dumpsys + 5 s) covers
-            # ~50-80 min, past the test's 50 min budget, so the Leg C
-            # notification is still being sampled when it posts.
-            (for i in $(seq 1 600); do adb shell dumpsys notification --noredact 2>/dev/null | grep -i -A3 -B1 'caption' >> bgjob-notifications.txt || true; sleep 5; done) > /dev/null 2>&1 &
+            # Notification poller: 1500 rounds x (dumpsys + 5 s)
+            # covers ~2 h, past the test's 85 min budget, so the
+            # Leg C notification is still being sampled when it
+            # posts.
+            (for i in $(seq 1 1500); do adb shell dumpsys notification --noredact 2>/dev/null | grep -i -A3 -B1 'caption' >> bgjob-notifications.txt || true; sleep 5; done) > /dev/null 2>&1 &
             # EVIDENCE-ON-FAILURE RULE: android-emulator-runner aborts
             # the script at the first non-zero line, so a bare
             # `flutter test` line would strand the evidence pulls on
@@ -196,6 +202,7 @@ jobs:
             adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base > bgjob-modeldir.txt || true
             cat bgjob-modeldir.txt || true
             test "$(cat bgjob-test-exit.txt)" = "0" || (echo 'BGJOB TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
+            python3 tools/bgjob_proof_check.py legs bgjob-proof.json || (echo 'BGJOB LEGS CHECK FAILED: pulled evidence is missing an expected leg or a leg settled in the wrong state - see BGJOB-CHECK lines above'; exit 1)
             # The burned output lands in the app cacheDir
             # (/data/data/app.storycam/cache/...), which plain adb
             # pull cannot read. Same host-side pull as the proof

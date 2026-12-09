@@ -28,6 +28,23 @@ import java.util.concurrent.Executors
 object CaptionJobScheduler {
     private const val TAG = "CaptionJobs"
 
+    // Terminal stage wording from the record's burn decision
+    // (Stage 4 Finding 2): a map-only burn never takes the
+    // caption label. Mirrors CaptionJobWorker's helpers.
+    private fun failedStage(record: CaptionJobStore.Record): String =
+        if (record.mapOnly || !record.captionsOn) {
+            "Map burn failed"
+        } else {
+            "Captions failed"
+        }
+
+    private fun stoppedStage(record: CaptionJobStore.Record): String =
+        if (record.mapOnly || !record.captionsOn) {
+            "Map burn stopped"
+        } else {
+            "Captions stopped"
+        }
+
     // Live worker engines, by job id: invoking the entry sends the
     // runner its `cancel` call. WorkManager cancellation alone only
     // stops the worker coroutine; the Dart runner also needs the
@@ -77,7 +94,11 @@ object CaptionJobScheduler {
         CaptionJobStore.update(context, jobId) {
             if (CaptionJobStore.State.isActive(it.state)) {
                 it.state = CaptionJobStore.State.CANCELLING
-                it.stage = "Stopping captions"
+                it.stage = if (it.captionsOn) {
+                    "Stopping captions"
+                } else {
+                    "Stopping map burn"
+                }
             }
         }
         try {
@@ -121,10 +142,10 @@ object CaptionJobScheduler {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
                             if (it.state == CaptionJobStore.State.CANCELLING) {
                                 it.state = CaptionJobStore.State.CANCELLED
-                                it.stage = "Captions stopped"
+                                it.stage = stoppedStage(it)
                             } else {
                                 it.state = CaptionJobStore.State.FAILED
-                                it.stage = "Captions failed"
+                                it.stage = failedStage(it)
                                 it.error = "Caption job was interrupted. " +
                                     "Your original video is kept."
                             }
@@ -136,7 +157,7 @@ object CaptionJobScheduler {
                     CaptionJobStore.update(context, record.id) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
                             it.state = CaptionJobStore.State.FAILED
-                            it.stage = "Captions failed"
+                            it.stage = failedStage(it)
                             it.error = "Caption job was interrupted. " +
                                 "Your original video is kept."
                         }
@@ -274,6 +295,29 @@ object CaptionJobsChannel {
             return result.error(
                 "retry_failed", "original video no longer exists", null)
         }
+        // Honest-failure guard (Stage 4 Finding 1c): a retry
+        // re-runs the persisted manifest, so validate its frames
+        // before re-enqueueing. The burner draws fallback discs
+        // for missing snapshots instead of failing — without this
+        // check a retry into missing frames reported success with
+        // blank discs. Settle the job failed with the reason
+        // instead; the runner repeats the check at burn time.
+        val framesError = mapFramesError(record)
+        if (framesError != null) {
+            Log.w(TAG, "retry of $id refused: $framesError")
+            val updated = CaptionJobStore.update(activity, id) {
+                it.state = CaptionJobStore.State.FAILED
+                it.stage = "Map burn failed"
+                it.error = framesError
+                it.mapOnly = true
+                it.output = null
+                it.noSpeech = false
+            }
+            if (updated != null) {
+                CaptionJobNotifications.notifyFailed(activity, updated)
+            }
+            return result.success(id)
+        }
         CaptionJobStore.update(activity, id) {
             it.state = CaptionJobStore.State.QUEUED
             it.stage = "Waiting to start"
@@ -318,6 +362,43 @@ object CaptionJobsChannel {
             result.error(
                 "share_failed", t.message ?: t.javaClass.simpleName, null)
         }
+    }
+
+    /**
+     * Null when the record's map manifest can still burn (no
+     * manifest, an unreadable one the runner will degrade, or a
+     * frames dir with every named snapshot present); otherwise the
+     * honest failure to settle the job with (Stage 4 Finding 1c).
+     * Visibility-only frames name no file and are skipped.
+     */
+    private fun mapFramesError(record: CaptionJobStore.Record): String? {
+        val manifest = record.mapManifest ?: return null
+        val json = try {
+            org.json.JSONObject(manifest)
+        } catch (t: Throwable) {
+            // Malformed manifest: the runner degrades it to a
+            // captions-only burn, so it must not block the retry.
+            return null
+        }
+        val dir = json.optString("dir")
+        if (dir.isEmpty()) return null
+        val framesDir = File(dir)
+        if (!framesDir.isDirectory) {
+            return "Map frames missing: the map snapshots for this " +
+                "video are gone. Your original video is kept."
+        }
+        val frames = json.optJSONArray("frames") ?: return null
+        for (i in 0 until frames.length()) {
+            val file = frames.optJSONObject(i)?.let {
+                if (it.isNull("file")) null else it.optString("file")
+            }
+            if (file.isNullOrEmpty()) continue
+            if (!File(framesDir, file).isFile) {
+                return "Map frames missing: snapshot $file is gone. " +
+                    "Your original video is kept."
+            }
+        }
+        return null
     }
 
     /** Resolve the job's output file, completing [result] with an error on failure. */

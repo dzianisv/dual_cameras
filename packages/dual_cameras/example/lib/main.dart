@@ -282,8 +282,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   // the three fields changes; the sheet listens to it plus _revision
   // instead of the controller. The stats overlay keeps its own
   // ValueListenableBuilder on the controller, so it still updates live.
-  final ValueNotifier<_SheetControllerState> _sheetController =
-      ValueNotifier((
+  final ValueNotifier<_SheetControllerState> _sheetController = ValueNotifier((
     isRecording: false,
     isInitialized: false,
     errorMessage: null,
@@ -451,15 +450,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   bool _modelLoaded = false;
   // Issue #56: injectable so a widget test can force the twin delete to
   // throw; defaults to the real File.delete.
-  late final Future<void> Function(File file) _deleteFile =
-      widget.deleteFile ??
-          (File file) async {
-            await file.delete();
-          };
+  late final Future<void> Function(File file) _deleteFile = widget.deleteFile ??
+      (File file) async {
+        await file.delete();
+      };
   // Issue #50 (F2 fix): injectable so a widget test can complete a
   // caption job and produce the twin; defaults to the real FFI one.
-  late final Transcriber _transcriber =
-      widget.transcriber ?? Transcriber();
+  late final Transcriber _transcriber = widget.transcriber ?? Transcriber();
   // Generation counter for foreground caption jobs (v0.5.3): every stop
   // request bumps it; a job whose captured generation is stale aborts at
   // the next stage boundary, and jobs queued behind it are dropped. A new
@@ -478,9 +475,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   // fake never touch the plugin.
   ModelDownloadNotifier? _modelDownloadNotifier;
   ModelDownloadNotifier get _notifier {
-    final notifier = _modelDownloadNotifier ??=
-        widget.modelDownloadNotifier ??
-            SystemModelDownloadNotifier(center: _center);
+    final notifier = _modelDownloadNotifier ??= widget.modelDownloadNotifier ??
+        SystemModelDownloadNotifier(center: _center);
     notifier.onStop = () => _modelManager.cancel();
     return notifier;
   }
@@ -490,8 +486,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   // notifier.
   CaptionJobNotifier? _captionJobNotifier;
   CaptionJobNotifier get _captionNotifier {
-    final notifier = _captionJobNotifier ??= widget.captionJobNotifier ??
-        SystemCaptionJobNotifier(center: _center);
+    final notifier = _captionJobNotifier ??=
+        widget.captionJobNotifier ?? SystemCaptionJobNotifier(center: _center);
     notifier.onStop = _stopCaptionJob;
     return notifier;
   }
@@ -599,9 +595,9 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         // monotonic (nothing ever clears it), so OR-merge it.
         _update(() {
           _settings = stored.copyWith(
-            locationPermissionRequested: _settings
-                    .locationPermissionRequested ||
-                stored.locationPermissionRequested,
+            locationPermissionRequested:
+                _settings.locationPermissionRequested ||
+                    stored.locationPermissionRequested,
           );
           // Issue #139: captions follow the stored setting (the
           // merged settings carry stored.captionsEnabled — the
@@ -673,8 +669,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     return _guard(() async {
       if (!_controller.value.isInitialized) return;
       final wasRecording = _controller.value.isRecording;
-      final restored =
-          await _cameraCommand(() => _controller.reinitialize());
+      final restored = await _cameraCommand(() => _controller.reinitialize());
       if (!mounted) return;
       if (!restored) {
         _update(() {
@@ -690,7 +685,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         _update(() => _status =
             'Camera resumed — the recording was interrupted when the app was backgrounded.');
       }
-      }, 'Resume camera');
+    }, 'Resume camera');
   }
 
   /// Re-apply the EV / filter / debug tuning after a resume re-init: the
@@ -709,8 +704,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         'setAspectOverride', {'front': true, 'aspect': _frontAspect}));
     await _cameraCommand(() => _debug.invokeMethod<void>(
         'setAspectOverride', {'front': false, 'aspect': _backAspect}));
-    await _cameraCommand(() => _debug.invokeMethod<void>(
-        'setMirrorFront', {'on': _settings.mirrorFront}));
+    await _cameraCommand(() => _debug
+        .invokeMethod<void>('setMirrorFront', {'on': _settings.mirrorFront}));
     // The stored lens, best effort: a lens the API no longer offers must
     // not break the resume — the pills simply show the main lens.
     try {
@@ -767,12 +762,24 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             _reviewPromptedJobIds.add(job.id)) {
           unawaited(_maybeRequestReview());
         }
-        // Issue #139 flip: a terminal job no longer guards its map
-        // frames dir. On success the runner already deleted it; on
-        // failure/cancel dropping the guard lets the next take's
-        // stale sweep clean it up (foreground parity).
-        if (!job.active && job.mapFramesDir != null) {
-          _pendingMapDirs.remove(job.mapFramesDir);
+        // Issue #139 flip, fix round (Stage 4 Finding 1a): only a
+        // SUCCEEDED job releases its frames-dir guard — the
+        // runner/worker deleted the dir when the success was
+        // recorded. A failed/cancelled job stays retryable and its
+        // retry re-runs the persisted manifest, so its frames must
+        // survive the next take's stale sweep; dropping the guard
+        // for every terminal job let the sweep delete them and the
+        // retry then burned fallback discs and reported success.
+        // Foreground parity does not hold here: the foreground
+        // path has no persisted-manifest retry, so its frames are
+        // dead once its burn settles. Non-succeeded jobs re-enter
+        // the guard set so it stays accurate across restarts.
+        if (job.mapFramesDir != null) {
+          if (job.state == 'succeeded') {
+            _pendingMapDirs.remove(job.mapFramesDir);
+          } else {
+            _pendingMapDirs.add(job.mapFramesDir!);
+          }
         }
       }
     } catch (_) {
@@ -1148,8 +1155,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       return Future<void>.value();
     }
     return _guard(() async {
-      await _cameraCommand(
-          () => _controller.setLens(_primaryFront, ratio));
+      await _cameraCommand(() => _controller.setLens(_primaryFront, ratio));
       _updateSettings(_primaryFront
           ? _settings.copyWith(frontLens: ratio)
           : _settings.copyWith(rearLens: ratio));
@@ -1162,8 +1168,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   Future<void> _setVideoQuality(DualResolution quality) => _guard(() async {
         if (quality == _settings.videoQuality) return;
         _updateSettings(_settings.copyWith(videoQuality: quality));
-        if (!_controller.value.isInitialized ||
-            _controller.value.isRecording) {
+        if (!_controller.value.isInitialized || _controller.value.isRecording) {
           return;
         }
         final restored = await _cameraCommand(
@@ -1205,8 +1210,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       granted = await _location.isGranted();
     } else {
       granted = await _location.ensurePermission();
-      _updateSettings(
-          _settings.copyWith(locationPermissionRequested: true));
+      _updateSettings(_settings.copyWith(locationPermissionRequested: true));
       if (!mounted) return;
     }
     if (!granted) return;
@@ -1292,20 +1296,26 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     try {
       final cache = await getTemporaryDirectory();
       // Drop stale snapshot dirs from earlier takes (design: deleted on
-      // the next _start) — but never one with a burn still queued.
-      // Two guards (issue #139 flip): this session's _pendingMapDirs,
-      // and any non-terminal background job's manifest dir — the job
-      // list covers a dir enqueued before an app restart, when the
-      // in-memory set is empty but the native job still needs it.
-      final activeJobMapDirs = {
+      // the next _start) — but never one a job still needs. Two
+      // guards (issue #139 flip, fix round Finding 1a): this
+      // session's _pendingMapDirs, and the manifest dir of any
+      // background job that has not SUCCEEDED — active jobs need
+      // their frames for the burn, failed/cancelled jobs need them
+      // for Retry (the retry re-runs the persisted manifest), and
+      // the job list covers dirs enqueued before an app restart,
+      // when the in-memory set is empty. A succeeded job's dir was
+      // deleted when its success was recorded; a leftover is stale
+      // and swept here.
+      final guardedJobMapDirs = {
         for (final job in _backgroundJobs)
-          if (job.active && job.mapFramesDir != null) job.mapFramesDir!,
+          if (job.state != 'succeeded' && job.mapFramesDir != null)
+            job.mapFramesDir!,
       };
       for (final e in cache.listSync()) {
         if (e is Directory &&
             e.path.contains('map_frames_') &&
             !_pendingMapDirs.contains(e.path) &&
-            !activeJobMapDirs.contains(e.path)) {
+            !guardedJobMapDirs.contains(e.path)) {
           try {
             await e.delete(recursive: true);
           } catch (_) {}
@@ -1388,8 +1398,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapAttempted++;
     try {
       final image = await boundary.toImage(pixelRatio: _mapPixelRatio);
-      final byteData =
-          await image.toByteData(format: ui.ImageByteFormat.png);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
       if (byteData == null) {
         _mapSnapFailed++;
@@ -1556,8 +1565,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     return MapBurnManifest(
       framesDir: dir.path,
       frames: track
-          .map((s) => MapBurnFrame(
-              file: s.file, tMs: s.tMs, mapVisible: s.mapVisible))
+          .map((s) =>
+              MapBurnFrame(file: s.file, tMs: s.tMs, mapVisible: s.mapVisible))
           .toList(),
     );
   }
@@ -1749,9 +1758,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     // can delete the frames dir while _stop holds the guard lock, so it
     // only needs guarding once the burn is queued below. Both
     // variants guard it: foreground until _captionVideo consumes it,
-    // background until the job reaches a terminal state (the runner
-    // deletes it after a successful burn; _refreshJobs drops the
-    // guard for terminal jobs).
+    // background until the job SUCCEEDS (the runner/worker delete
+    // the dir when the success is recorded; _refreshJobs drops the
+    // guard only then — a failed/cancelled job keeps its frames
+    // for Retry, Stage 4 Finding 1a).
     if (mapManifest != null) {
       _pendingMapDirs.add(mapManifest.framesDir);
     }
@@ -2149,8 +2159,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   /// the map reports per-copy results — see ShareChannel.deleteVideo.
   Future<_DeleteResult?> _deleteVideoNative(String target) async {
     try {
-      final reply = await _shareChannel.invokeMethod<Map<Object?, Object?>>(
-          'deleteVideo', {'path': target});
+      final reply = await _shareChannel
+          .invokeMethod<Map<Object?, Object?>>('deleteVideo', {'path': target});
       if (reply == null) throw StateError('deleteVideo returned null');
       return _DeleteResult(
         cacheDeleted: reply['cacheDeleted'] == true,
@@ -2186,8 +2196,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         _update(() => _captionJobs--);
         return;
       }
-      await _captionVideo(mp4, generation, mapManifest,
-          captionsOn: captionsOn);
+      await _captionVideo(mp4, generation, mapManifest, captionsOn: captionsOn);
       _update(() => _captionJobs--);
     });
   }
@@ -2504,7 +2513,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     for (final section in SettingsSection.values) section: GlobalKey(),
   };
 
-  void _sheet(String title, List<Widget> Function(_SheetControllerState) contents,
+  void _sheet(
+      String title, List<Widget> Function(_SheetControllerState) contents,
       {SettingsSection? initialSection}) {
     // Scroll to the requested section once, when the sheet opens.
     var scrolled = false;
@@ -2517,12 +2527,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         if (initialSection != null && !scrolled) {
           scrolled = true;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            final sectionContext =
-                _sectionKeys[initialSection]?.currentContext;
+            final sectionContext = _sectionKeys[initialSection]?.currentContext;
             if (sectionContext != null) {
               Scrollable.ensureVisible(sectionContext,
-                  alignment: 0.0,
-                  duration: const Duration(milliseconds: 200));
+                  alignment: 0.0, duration: const Duration(milliseconds: 200));
             }
           });
         }
@@ -2614,8 +2622,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Location circle'),
-            subtitle:
-                const Text('Show the map on the camera screen'),
+            subtitle: const Text('Show the map on the camera screen'),
             value: _settings.mapVisible,
             onChanged: _busy
                 ? null
@@ -2647,8 +2654,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // Live on drag (state-only _update), saved on release
           // (_updateSettings) — the one sanctioned exception to D1.
           Text('Map zoom ${_settings.mapZoom.toStringAsFixed(1)}'),
-          const Text('How close the map looks',
-              style: TextStyle(fontSize: 12)),
+          const Text('How close the map looks', style: TextStyle(fontSize: 12)),
           Slider(
             key: const Key('map-zoom-slider'),
             min: CameraSettings.minMapZoom,
@@ -2658,22 +2664,20 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             value: _settings.mapZoom,
             onChanged: (v) =>
                 _update(() => _settings = _settings.copyWith(mapZoom: v)),
-            onChangeEnd: (v) =>
-                _updateSettings(_settings.copyWith(mapZoom: v)),
+            onChangeEnd: (v) => _updateSettings(_settings.copyWith(mapZoom: v)),
           ),
           _sectionHeader(SettingsSection.front),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('Mirror selfie'),
-            subtitle:
-                const Text('Flip the front preview like a mirror'),
+            subtitle: const Text('Flip the front preview like a mirror'),
             value: _settings.mirrorFront,
-            onChanged: _busy ? null : (v) => _guard(() => _setMirror(v), 'Mirror'),
+            onChanged:
+                _busy ? null : (v) => _guard(() => _setMirror(v), 'Mirror'),
           ),
           _sectionHeader(SettingsSection.rear),
           const Text('Video quality'),
-          const Text('Recording resolution',
-              style: TextStyle(fontSize: 12)),
+          const Text('Recording resolution', style: TextStyle(fontSize: 12)),
           if (!_supports4k)
             const Text('4K is not available on this device.',
                 style: TextStyle(fontSize: 12)),
@@ -2683,26 +2687,22 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             children: [
               ChoiceChip(
                 label: const Text('1080p'),
-                selected:
-                    _settings.videoQuality == DualResolution.hd1080,
+                selected: _settings.videoQuality == DualResolution.hd1080,
                 onSelected: _busy || value.isRecording
                     ? null
                     // _setVideoQuality is itself _guard-wrapped: wrapping
                     // it in another _guard here would set _busy first and
                     // make the inner guard return immediately (silent
                     // no-op, issue #20 fix round 2 / I1).
-                    : (_) =>
-                        _setVideoQuality(DualResolution.hd1080),
+                    : (_) => _setVideoQuality(DualResolution.hd1080),
               ),
               ChoiceChip(
                 label: const Text('4K'),
-                selected: _settings.videoQuality ==
-                    DualResolution.ultraHd2160,
+                selected: _settings.videoQuality == DualResolution.ultraHd2160,
                 onSelected: _busy || value.isRecording || !_supports4k
                     ? null
                     // Same as 1080p above: no outer _guard (I1).
-                    : (_) => _setVideoQuality(
-                        DualResolution.ultraHd2160),
+                    : (_) => _setVideoQuality(DualResolution.ultraHd2160),
               ),
             ],
           ),
@@ -2760,8 +2760,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('Circular selfie'),
-              subtitle:
-                  const Text('Use a circle instead of a rounded square.'),
+              subtitle: const Text('Use a circle instead of a rounded square.'),
               value: _circle,
               onChanged: _busy
                   ? null
@@ -2944,8 +2943,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // mid-command queues instead of vanishing silently.
           lensPills: value.isInitialized
               ? LensPills(
-                  lenses:
-                      _primaryFront ? _lensesFront : _lensesRear,
+                  lenses: _primaryFront ? _lensesFront : _lensesRear,
                   selectedRatio: (_primaryFront
                           ? _settings.frontLens
                           : _settings.rearLens) ??
@@ -2966,12 +2964,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             mapOn: _settings.mapVisible,
             frontPrimary: _primaryFront,
             captionsOn: _captions,
-            onMap: () =>
-                _settingsSheet(initialSection: SettingsSection.map),
+            onMap: () => _settingsSheet(initialSection: SettingsSection.map),
             onFront: () =>
                 _settingsSheet(initialSection: SettingsSection.front),
-            onRear: () =>
-                _settingsSheet(initialSection: SettingsSection.rear),
+            onRear: () => _settingsSheet(initialSection: SettingsSection.rear),
             onCaptions: () =>
                 _settingsSheet(initialSection: SettingsSection.captions),
             onSettings: () => _settingsSheet(),

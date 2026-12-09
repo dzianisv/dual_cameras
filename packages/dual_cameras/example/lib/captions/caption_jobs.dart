@@ -63,6 +63,7 @@ class CaptionJob {
       this.error,
       this.noSpeech = false,
       this.captionsOn = true,
+      this.mapOnly = false,
       this.mapManifest});
 
   factory CaptionJob.fromMap(Map<Object?, Object?> map) => CaptionJob(
@@ -74,6 +75,7 @@ class CaptionJob {
         error: map['error'] as String?,
         noSpeech: map['noSpeech'] == true,
         captionsOn: map['captionsOn'] != false,
+        mapOnly: map['mapOnly'] == true,
         mapManifest: map['mapManifest'] as String?,
       );
 
@@ -91,6 +93,14 @@ class CaptionJob {
   /// map-only job: its labels name the map burn, never captions
   /// (foreground parity, N-G). Defaults true for pre-flip payloads.
   final bool captionsOn;
+
+  /// The runner's burn-phase decision, persisted by native: true
+  /// when the job's burn burned (or, on failure, was burning) no
+  /// words — a map-only burn. A captions-on take with no speech
+  /// whose map burn fails reads "Map burn failed" from this flag,
+  /// exactly like the foreground (Stage 4 Finding 2); [captionsOn]
+  /// alone cannot tell that case from a caption failure.
+  final bool mapOnly;
 
   /// The frames dir named by [mapManifest], decoded null-safely: a
   /// missing or malformed manifest yields null (nothing to guard).
@@ -120,6 +130,12 @@ class CaptionJob {
   bool get active => canStop || state == 'cancelling';
   bool get ready => state == 'succeeded' && output != null;
 
+  /// True when this job's burn is (or was) map-only: captions off,
+  /// or captions on but the runner's burn burned no words. Labels
+  /// for terminal burn outcomes key on this, not [captionsOn]
+  /// alone (Stage 4 Finding 2).
+  bool get _mapBurn => mapOnly || !captionsOn;
+
   String get label => switch (state) {
         'queued' => captionsOn ? 'Captions queued' : 'Map burn queued',
         'running' => '$stage · $progress%',
@@ -127,12 +143,12 @@ class CaptionJob {
           stage.isEmpty ? (captionsOn ? 'Captions ready' : 'Map ready') : stage,
         'cancelling' =>
           captionsOn ? 'Stopping captions…' : 'Stopping map burn…',
-        'cancelled' => captionsOn
-            ? 'Captions stopped · original kept'
-            : 'Map burn stopped · original kept',
-        'failed' => captionsOn
-            ? 'Captions failed · original kept'
-            : 'Map burn failed · original kept',
+        'cancelled' => _mapBurn
+            ? 'Map burn stopped · original kept'
+            : 'Captions stopped · original kept',
+        'failed' => _mapBurn
+            ? 'Map burn failed · original kept'
+            : 'Captions failed · original kept',
         _ => stage,
       };
 }
