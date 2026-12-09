@@ -154,15 +154,19 @@ def main_menu() -> int:
     expected in the app.storycam package."""
     entries: list[tuple[str, str, str]] = []
     missing = list(MENU_ITEMS)
+    successful_dumps = 0
+    dump_failures = 0
     for attempt in range(1, ATTEMPTS + 1):
         try:
             root = dump_ui()
         except subprocess.CalledProcessError as e:
+            dump_failures += 1
             print(f"attempt {attempt}/{ATTEMPTS}: dump failed "
                   f"(exit {e.returncode}) after dump retries")
             if attempt < ATTEMPTS:
                 time.sleep(RETRY_SLEEP_S)
             continue
+        successful_dumps += 1
         texts, descs, entries = collect_nodes(root)
         seen = set(texts) | set(descs)
         missing = [item for item in MENU_ITEMS if item not in seen]
@@ -178,7 +182,16 @@ def main_menu() -> int:
     print("MENU NODES (package | text | content-desc):")
     for package, text, desc in entries:
         print(f"  - {package} | {text!r} | {desc!r}")
-    print(f"MENU NOT FOUND: missing {missing} after {ATTEMPTS} dumps")
+    if successful_dumps == 0:
+        # Distinguish infrastructure failure from a genuinely absent
+        # menu: no dump ever succeeded, so menu presence is unknown.
+        print(f"MENU DUMP FAILED: uiautomator dump failed on all "
+              f"{ATTEMPTS} attempts after dump retries - menu "
+              f"presence unknown")
+    else:
+        print(f"MENU NOT FOUND: missing {missing} after "
+              f"{successful_dumps} successful dumps "
+              f"({dump_failures} dump failures)")
     return 1
 
 
@@ -187,15 +200,19 @@ def main() -> int:
     texts: list[str] = []
     descs: list[str] = []
     entries: list[tuple[str, str, str]] = []
+    successful_dumps = 0
+    dump_failures = 0
     for attempt in range(1, ATTEMPTS + 1):
         try:
             root = dump_ui()
         except subprocess.CalledProcessError as e:
+            dump_failures += 1
             print(f"attempt {attempt}/{ATTEMPTS}: dump failed "
                   f"(exit {e.returncode}) after dump retries")
             if attempt < ATTEMPTS:
                 time.sleep(RETRY_SLEEP_S)
             continue
+        successful_dumps += 1
         texts = []
         descs = []
         entries = []
@@ -237,14 +254,27 @@ def main() -> int:
     if found:
         print(f"CHOOSER OPEN: {found}")
         return 0
-    print(
-        f"CHOOSER NOT FOUND: no {RESOLVER!r} window, no off-app "
-        f"{TITLE!r}, no off-app {EMPTY!r} after {ATTEMPTS} dumps"
-    )
-    if any("Could not open share sheet" in d for d in descs):
+    if successful_dumps == 0:
+        # Distinguish infrastructure failure from a genuinely absent
+        # chooser: no dump ever succeeded, so chooser presence is
+        # unknown - do not report it as NOT FOUND.
+        print(f"CHOOSER DUMP FAILED: uiautomator dump failed on all "
+              f"{ATTEMPTS} attempts after dump retries - chooser "
+              f"presence unknown")
+        print("DIAGNOSIS: every dump failed (see dump retry lines "
+              "above); this is an emulator/dump failure, not proof "
+              "the share call failed.")
+    else:
+        print(
+            f"CHOOSER NOT FOUND: no {RESOLVER!r} window, no off-app "
+            f"{TITLE!r}, no off-app {EMPTY!r} after "
+            f"{successful_dumps} successful dumps "
+            f"({dump_failures} dump failures)"
+        )
+    if successful_dumps and any("Could not open share sheet" in d for d in descs):
         print("DIAGNOSIS: app status reports the share call FAILED "
               "(native ShareChannel error) — real defect, not timing.")
-    else:
+    elif successful_dumps:
         print("DIAGNOSIS: no share-failure status visible; the chooser "
               "never appeared — check the Share log lines below.")
     logcat = subprocess.run(
