@@ -269,6 +269,57 @@ Future<void> _waitWithPump(WidgetTester tester, Duration duration) async {
 /// its own Scrollables (the filter slider's ListView), which would
 /// make the default find.byType(Scrollable) ambiguous.
 Future<void> _ensureSwitchOn(WidgetTester tester, String title) async {
+  // Bounded retry, same shape as background_job_test.dart: the tap
+  // lands through the sheet's async path (onChanged ->
+  // _updateSettings -> setState + _revision bump + unawaited
+  // settings-file save in main.dart) and the new value only reads
+  // back after the sheet rebuilds ([SHEET86] REBUILD), so a single
+  // pump after the tap races the rebuild (bgjob proof run
+  // 48296199207 failed exactly that readback). Each attempt
+  // re-resolves the switch, taps only when OFF (a re-tap of a
+  // controlled Switch re-sends ON, never OFF), then pumps in real
+  // time for up to 5 s, re-reading after every pump. Up to 3
+  // attempts; the final expect names the attempts used and the
+  // last read value.
+  const int maxAttempts = 3;
+  bool? lastValue;
+  int attemptsUsed = 0;
+  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+    attemptsUsed = attempt;
+    final Finder switchFinder = await _switchFor(tester, title);
+    lastValue = tester.widget<Switch>(switchFinder).value;
+    if (lastValue == true) {
+      break;
+    }
+    await tester.ensureVisible(switchFinder);
+    await tester.pump();
+    await tester.tap(switchFinder);
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (DateTime.now().isBefore(deadline)) {
+      await tester.pump(const Duration(milliseconds: 500));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (switchFinder.evaluate().length == 1) {
+        lastValue = tester.widget<Switch>(switchFinder).value;
+        if (lastValue == true) {
+          break;
+        }
+      }
+    }
+    if (lastValue == true) {
+      break;
+    }
+  }
+  expect(
+    lastValue,
+    isTrue,
+    reason: '$title switch did not read ON '
+        'after $attemptsUsed attempt(s); last read value: $lastValue',
+  );
+}
+
+/// The Switch of the SwitchListTile titled [title], scrolled into
+/// view inside the settings sheet (see [_ensureSwitchOn]).
+Future<Finder> _switchFor(WidgetTester tester, String title) async {
   await tester.scrollUntilVisible(
     find.text(title),
     100,
@@ -290,12 +341,7 @@ Future<void> _ensureSwitchOn(WidgetTester tester, String title) async {
   expect(switchFinder, findsOneWidget, reason: 'no Switch for $title');
   await tester.ensureVisible(switchFinder);
   await tester.pump();
-  if (tester.widget<Switch>(switchFinder).value == false) {
-    await tester.tap(switchFinder);
-    await tester.pump();
-  }
-  expect(tester.widget<Switch>(switchFinder).value, isTrue,
-      reason: '$title switch did not read ON');
+  return switchFinder;
 }
 
 /// On-device front-vs-rear pixel diff on the mid-recording screenshot:

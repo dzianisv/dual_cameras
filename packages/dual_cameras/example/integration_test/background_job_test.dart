@@ -584,33 +584,67 @@ Future<void> _waitWithPump(WidgetTester tester, Duration duration) async {
   }
 }
 
-/// Reads the Switch behind the SwitchListTile titled [title] and taps
-/// it only when OFF, then verifies it reads ON. (Same helper as
-/// camera_flow_test.dart.)
-Future<void> _ensureSwitchOn(WidgetTester tester, String title) async {
-  final Finder switchFinder = await _switchFor(tester, title);
-  if (tester.widget<Switch>(switchFinder).value == false) {
-    await tester.tap(switchFinder);
-    await tester.pump();
-  }
-  expect(
-    tester.widget<Switch>(switchFinder).value,
-    isTrue,
-    reason: '$title switch did not read ON',
-  );
-}
+/// Reads the Switch behind the SwitchListTile titled [title] and
+/// drives it ON. (Same helper as camera_flow_test.dart.)
+Future<void> _ensureSwitchOn(WidgetTester tester, String title) =>
+    _ensureSwitchState(tester, title, true);
 
-/// Symmetric to [_ensureSwitchOn]: taps only when ON, verifies OFF.
-Future<void> _ensureSwitchOff(WidgetTester tester, String title) async {
-  final Finder switchFinder = await _switchFor(tester, title);
-  if (tester.widget<Switch>(switchFinder).value == true) {
-    await tester.tap(switchFinder);
+/// Symmetric to [_ensureSwitchOn]: drives the switch OFF.
+Future<void> _ensureSwitchOff(WidgetTester tester, String title) =>
+    _ensureSwitchState(tester, title, false);
+
+/// Drives the Switch titled [title] to [target] with a bounded
+/// retry. The tap lands through the sheet's async path — the
+/// switch's onChanged writes state via _updateSettings (setState +
+/// _revision bump + unawaited settings-file save in main.dart) and
+/// the new value only reads back after the sheet rebuilds
+/// ([SHEET86] REBUILD) — so a single pump after the tap races the
+/// rebuild: proof run 48296199207 read the old value and failed
+/// "Location circle switch did not read OFF", while run
+/// 48286205685 passed the same step on timing. Each attempt
+/// re-resolves the switch, taps only when the read value differs
+/// from [target] (a re-tap of a controlled Switch re-sends the same
+/// target value, never the opposite), then pumps in real time for
+/// up to 5 s, re-reading after every pump. Up to 3 attempts; the
+/// final expect names the attempts used and the last read value.
+Future<void> _ensureSwitchState(
+  WidgetTester tester,
+  String title,
+  bool target,
+) async {
+  const int maxAttempts = 3;
+  bool? lastValue;
+  int attemptsUsed = 0;
+  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+    attemptsUsed = attempt;
+    final Finder switchFinder = await _switchFor(tester, title);
+    lastValue = tester.widget<Switch>(switchFinder).value;
+    if (lastValue == target) {
+      break;
+    }
+    await tester.ensureVisible(switchFinder);
     await tester.pump();
+    await tester.tap(switchFinder);
+    final DateTime deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (DateTime.now().isBefore(deadline)) {
+      await tester.pump(const Duration(milliseconds: 500));
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (switchFinder.evaluate().length == 1) {
+        lastValue = tester.widget<Switch>(switchFinder).value;
+        if (lastValue == target) {
+          break;
+        }
+      }
+    }
+    if (lastValue == target) {
+      break;
+    }
   }
   expect(
-    tester.widget<Switch>(switchFinder).value,
-    isFalse,
-    reason: '$title switch did not read OFF',
+    lastValue,
+    target ? isTrue : isFalse,
+    reason: '$title switch did not read ${target ? 'ON' : 'OFF'} '
+        'after $attemptsUsed attempt(s); last read value: $lastValue',
   );
 }
 
