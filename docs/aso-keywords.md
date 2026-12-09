@@ -23,12 +23,19 @@ listing text in `docs/play-listing.md`, not submitted separately.
 **Creator / vlog (full description):**
 - vlog, video diary, story camera, no watermark, free video recorder
 
+**Sports / action (full description + blog):**
+- dual camera sports video, action video selfie, film yourself
+  cycling, record yourself and the trail, facecam action video,
+  POV and selfie one video, sports vlog camera
+
 **Why this set:** people search either for the capability ("record
 front and back camera at once") or for the use case ("reaction video",
 "BeReal style"). The caption terms are the differentiator: no other
 free dual-camera recorder burns on-device multilingual captions, and
 "Russian subtitles" has thin competition. "No watermark" and "free"
-filter the comparison shoppers.
+filter the comparison shoppers. The sports/action terms target the
+rider/runner who wants the trail and their face in one file without an
+action camera; the burned-in map and place name are the hook there.
 
 ## Русский — by search intent
 
@@ -46,6 +53,10 @@ filter the comparison shoppers.
 
 **Creator / vlog:**
 - влог, видеоблог, запись видео, без водяных знаков, бесплатно
+
+**Sports / action:**
+- видео с двух камер спорт, экшн видео селфи, снимать себя и трассу,
+  видео с велопрогулки, лицо и трасса в одном видео
 
 **Why this set:** Russian-language queries for dual-camera recording
 and on-device subtitles have far less competition than the English
