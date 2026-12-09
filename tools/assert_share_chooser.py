@@ -61,6 +61,11 @@ import xml.etree.ElementTree as ET
 
 TITLE = "Share video"
 EMPTY = "No apps can perform this action"
+# OBSERVATION RULE (issue #155 R16, the R9 shape): a successful
+# dump covered by the SYSTEM ANR dialog (exact text) observed the
+# dialog, not the menu/chooser — absence may only be headlined
+# after at least one successful dump that was not ANR-covered.
+SYSTEM_ANR_TEXT = "Process system isn't responding"
 RESOLVER = "intentresolver"
 APP_PACKAGE = "app.storycam"
 ATTEMPTS = 3
@@ -131,6 +136,14 @@ def dump_ui() -> ET.Element:
             time.sleep(DUMP_RETRY_SLEEP_SECS)
 
 
+def anr_covered(root: ET.Element) -> bool:
+    """True when the dump holds the system ANR dialog (exact text):
+    the dump succeeded but observed the dialog, not the app."""
+    return any(SYSTEM_ANR_TEXT in (n.get("text") or "")
+               or SYSTEM_ANR_TEXT in (n.get("content-desc") or "")
+               for n in root.iter("node"))
+
+
 def collect_nodes(root: ET.Element) -> tuple[list[str], list[str], list[tuple[str, str, str]]]:
     texts: list[str] = []
     descs: list[str] = []
@@ -155,6 +168,7 @@ def main_menu() -> int:
     entries: list[tuple[str, str, str]] = []
     missing = list(MENU_ITEMS)
     successful_dumps = 0
+    observed_dumps = 0
     dump_failures = 0
     for attempt in range(1, ATTEMPTS + 1):
         try:
@@ -176,7 +190,12 @@ def main_menu() -> int:
                 print(f"  - {package} | {text!r} | {desc!r}")
             print(f"LAST-VIDEO MENU OPEN: {list(MENU_ITEMS)} all present")
             return 0
-        print(f"attempt {attempt}/{ATTEMPTS}: menu missing {missing}")
+        if anr_covered(root):
+            print(f"attempt {attempt}/{ATTEMPTS}: dump covered by "
+                  f"system ANR dialog — menu state unobserved")
+        else:
+            observed_dumps += 1
+            print(f"attempt {attempt}/{ATTEMPTS}: menu missing {missing}")
         if attempt < ATTEMPTS:
             time.sleep(RETRY_SLEEP_S)
     print("MENU NODES (package | text | content-desc):")
@@ -188,6 +207,13 @@ def main_menu() -> int:
         print(f"MENU DUMP FAILED: uiautomator dump failed on all "
               f"{ATTEMPTS} attempts after dump retries - menu "
               f"presence unknown")
+    elif observed_dumps == 0:
+        # Every successful dump was ANR-covered: the menu was never
+        # observed, so absence may not be headlined (issue #155 R16).
+        print(f"MENU ANR UNKNOWN: system ANR dialog covered the "
+              f"screen on every successful dump - menu presence "
+              f"unknown behind it (emulator failure, not a menu "
+              f"verdict)")
     else:
         print(f"MENU NOT FOUND: missing {missing} after "
               f"{successful_dumps} successful dumps "
@@ -201,6 +227,7 @@ def main() -> int:
     descs: list[str] = []
     entries: list[tuple[str, str, str]] = []
     successful_dumps = 0
+    observed_dumps = 0
     dump_failures = 0
     for attempt in range(1, ATTEMPTS + 1):
         try:
@@ -213,6 +240,8 @@ def main() -> int:
                 time.sleep(RETRY_SLEEP_S)
             continue
         successful_dumps += 1
+        if not anr_covered(root):
+            observed_dumps += 1
         texts = []
         descs = []
         entries = []
@@ -245,7 +274,11 @@ def main() -> int:
         if off_app_empty:
             found = f"chooser open with no targets: {EMPTY!r} present off-app"
             break
-        print(f"attempt {attempt}/{ATTEMPTS}: chooser not visible yet")
+        if anr_covered(root):
+            print(f"attempt {attempt}/{ATTEMPTS}: dump covered by "
+                  f"system ANR dialog — chooser state unobserved")
+        else:
+            print(f"attempt {attempt}/{ATTEMPTS}: chooser not visible yet")
         if attempt < ATTEMPTS:
             time.sleep(RETRY_SLEEP_S)
     print("SHARE CHOOSER NODES (package | text | content-desc):")
@@ -264,6 +297,16 @@ def main() -> int:
         print("DIAGNOSIS: every dump failed (see dump retry lines "
               "above); this is an emulator/dump failure, not proof "
               "the share call failed.")
+    elif observed_dumps == 0:
+        # Every successful dump was ANR-covered: the chooser was
+        # never observed, so absence may not be headlined (#155 R16).
+        print(f"CHOOSER ANR UNKNOWN: system ANR dialog covered "
+              f"the screen on every successful dump - chooser "
+              f"presence unknown behind it (emulator failure, not "
+              f"a share verdict)")
+        print("DIAGNOSIS: every successful dump was covered by "
+              "the system ANR dialog; this is an emulator "
+              "failure, not proof the share call failed.")
     else:
         print(
             f"CHOOSER NOT FOUND: no {RESOLVER!r} window, no off-app "
@@ -271,10 +314,10 @@ def main() -> int:
             f"{successful_dumps} successful dumps "
             f"({dump_failures} dump failures)"
         )
-    if successful_dumps and any("Could not open share sheet" in d for d in descs):
+    if observed_dumps and any("Could not open share sheet" in d for d in descs):
         print("DIAGNOSIS: app status reports the share call FAILED "
               "(native ShareChannel error) — real defect, not timing.")
-    elif successful_dumps:
+    elif observed_dumps:
         print("DIAGNOSIS: no share-failure status visible; the chooser "
               "never appeared — check the Share log lines below.")
     logcat = subprocess.run(

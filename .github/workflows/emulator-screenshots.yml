@@ -371,7 +371,17 @@ jobs:
             # is visible in the log (the am start line), so a death is
             # recorded, not hidden. /tmp/relaunched.txt tells the Back
             # below the sheet is already closed (see there).
-            if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; touch /tmp/relaunched.txt; fi
+            # OBSERVATION RULE (issue #155 R14): the focus line is
+            # captured, not piped into grep -q — a dumpsys transport
+            # failure produces NO mCurrentFocus line at all, which the
+            # old pipeline could not tell apart from a focus line
+            # naming the launcher, so it headlined an app verdict on
+            # an observation that never ran. No focus line after the
+            # relaunch = FOREGROUND STATE UNKNOWN (adb/dumpsys
+            # failure); 'app will not come to foreground' only when a
+            # focus line was actually read and still does not name
+            # app.storycam. Same rule at the two relaunch sites below.
+            focus=$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus); if ! printf '%s' "$focus" | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; focus=$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus); if printf '%s' "$focus" | grep -q app.storycam; then :; elif [ -z "$focus" ]; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: FOREGROUND STATE UNKNOWN - dumpsys window returned no mCurrentFocus line after relaunch (adb/dumpsys failure, not an app verdict)'; exit 1; else adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; touch /tmp/relaunched.txt; fi
             # ANR GUARD (run 43817680362): a "Process system isn't
             # responding" dialog appeared over the sheet during the map
             # work — with it up, the dumps hold only the dialog tree,
@@ -431,7 +441,7 @@ jobs:
             # RELAUNCH RULE (run 43839237141, see the map-work block
             # above): the app can die during the long menu section too —
             # make sure it is foreground before the gated recording.
-            if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; fi
+            focus=$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus); if ! printf '%s' "$focus" | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; focus=$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus); if printf '%s' "$focus" | grep -q app.storycam; then :; elif [ -z "$focus" ]; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: FOREGROUND STATE UNKNOWN - dumpsys window returned no mCurrentFocus line after relaunch (adb/dumpsys failure, not an app verdict)'; exit 1; else adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; fi
             date +%s > /tmp/rec-start.txt
             python3 tools/emulator_tap.py 'Start recording'
             sleep 6
@@ -651,15 +661,15 @@ jobs:
             # above): the app can die during the 6 s recording + share
             # too — make sure it is foreground before the gated 30 s
             # recording.
-            if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; if ! adb shell dumpsys window | grep mCurrentFocus | grep -q app.storycam; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; fi
+            focus=$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus); if ! printf '%s' "$focus" | grep -q app.storycam; then adb shell am start -n app.storycam/.MainActivity; sleep 30; python3 tools/emulator_tap.py 'Open camera' || true; sleep 20; focus=$(adb shell dumpsys window 2>/dev/null | grep mCurrentFocus); if printf '%s' "$focus" | grep -q app.storycam; then :; elif [ -z "$focus" ]; then adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: FOREGROUND STATE UNKNOWN - dumpsys window returned no mCurrentFocus line after relaunch (adb/dumpsys failure, not an app verdict)'; exit 1; else adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; echo 'WALKTHROUGH: app will not come to foreground after relaunch'; exit 1; fi; fi
             python3 tools/emulator_tap.py 'Map' || (echo '30S RECORDING FAILED: Map menu tap missed'; exit 1)
             sleep 3
-            out=$(python3 tools/emulator_tap.py --ensure-switch-on 'Location circle' 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo '30S RECORDING DUMP FAILED: map (Location circle) switch state unknown — uiautomator dump failed (emulator failure)';; *) echo '30S RECORDING FAILED: map (Location circle) is not ON';; esac; exit 1; fi
+            out=$(python3 tools/emulator_tap.py --ensure-switch-on 'Location circle' 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'ANR UNKNOWN'*) echo '30S RECORDING UNKNOWN: map (Location circle) switch state unknown — system ANR dialog covered the screen on every dump (emulator failure)';; *'DUMP FAILED'*) echo '30S RECORDING DUMP FAILED: map (Location circle) switch state unknown — uiautomator dump failed (emulator failure)';; *) echo '30S RECORDING FAILED: map (Location circle) is not ON';; esac; exit 1; fi
             adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
             sleep 2
             python3 tools/emulator_tap.py 'Captions' || (echo '30S RECORDING FAILED: Captions menu tap missed'; exit 1)
             sleep 3
-            out=$(python3 tools/emulator_tap.py --ensure-switch-on 'Auto-captions' 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo '30S RECORDING DUMP FAILED: captions (Auto-captions) switch state unknown — uiautomator dump failed (emulator failure)';; *) echo '30S RECORDING FAILED: captions (Auto-captions) are not ON';; esac; exit 1; fi
+            out=$(python3 tools/emulator_tap.py --ensure-switch-on 'Auto-captions' 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'ANR UNKNOWN'*) echo '30S RECORDING UNKNOWN: captions (Auto-captions) switch state unknown — system ANR dialog covered the screen on every dump (emulator failure)';; *'DUMP FAILED'*) echo '30S RECORDING DUMP FAILED: captions (Auto-captions) switch state unknown — uiautomator dump failed (emulator failure)';; *) echo '30S RECORDING FAILED: captions (Auto-captions) are not ON';; esac; exit 1; fi
             adb shell input keyevent 4 || (sleep 2; adb shell input keyevent 4)
             sleep 2
             date +%s > /tmp/rec-start2.txt

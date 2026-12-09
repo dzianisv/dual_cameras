@@ -131,6 +131,21 @@ def _anr_wait_node(root):
     return find_node(root, "Wait")
 
 
+SYSTEM_ANR_TEXT = "Process system isn't responding"
+
+
+def _system_anr_covered(root):
+    """True when a successful dump holds the SYSTEM ANR dialog
+    (exact text, the R9 rule of assert_camera_screen.py): the dump
+    ran, but it observed the dialog, not the app — so no product
+    verdict (switch state, pill presence) may be read from it
+    (issue #155 R18/S1). An app ANR ('StoryCam isn't responding')
+    is not covered here: that dialog is itself app evidence."""
+    return any(SYSTEM_ANR_TEXT in (n.get("text") or "")
+               or SYSTEM_ANR_TEXT in (n.get("content-desc") or "")
+               for n in root.iter("node"))
+
+
 DUMP_MAX_ATTEMPTS = 5
 DUMP_RETRY_SLEEP_SECS = 4
 
@@ -369,9 +384,21 @@ def drag_slider(prefix, to_frac):
 
 
 def app_alive():
+    """True = pidof found the app; False = pidof empty while adb
+    itself answers (the app is genuinely dead); None = pidof empty
+    AND adb unreachable, so app state is unknown. OBSERVATION RULE
+    (issue #155 R15, the R6 pattern from the smoke pidof lines): a
+    pidof transport failure must never headline as "app died" — it
+    never observed the app."""
     r = subprocess.run(["adb", "shell", "pidof", "app.storycam"],
                        capture_output=True, text=True)
-    return r.returncode == 0 and bool(r.stdout.strip())
+    if r.returncode == 0 and r.stdout.strip():
+        return True
+    probe = subprocess.run(["adb", "shell", "echo", "adb-responsive"],
+                           capture_output=True, text=True)
+    if probe.returncode == 0 and "adb-responsive" in probe.stdout:
+        return False
+    return None
 
 
 def lens_pills():
@@ -391,6 +418,14 @@ def lens_pills():
     except subprocess.CalledProcessError as e:
         print(f'DUMP FAILED: lens pills could not be located — '
               f'uiautomator dump kept failing (exit {e.returncode})')
+        return 1
+    if _system_anr_covered(root):
+        # OBSERVATION RULE (issue #155 S1): the dump held only the
+        # system ANR dialog tree — pill presence was never observed,
+        # so neither ABSENT nor a pill verdict may be read from it.
+        print("WALKTHROUGH lens-pills: FAIL (lens pill state "
+              "unknown — system ANR dialog covered the screen, "
+              "pill presence unobserved)")
         return 1
     pills = []
     seen = set()
@@ -415,6 +450,11 @@ def lens_pills():
                   f'located — uiautomator dump kept failing (exit '
                   f'{e.returncode})')
             return 1
+        if _system_anr_covered(root):
+            print(f"WALKTHROUGH lens-pills: FAIL (lens pill "
+                  f"{label!r} state unknown — system ANR dialog "
+                  f"covered the screen, pill unobserved)")
+            return 1
         node = find_node(root, label)
         if node is None:
             print(f'WALKTHROUGH lens-pills: FAIL ({label!r} vanished)')
@@ -424,7 +464,14 @@ def lens_pills():
         subprocess.run(["adb", "shell", "input", "tap", str(x), str(y)],
                        check=True)
         time.sleep(2)
-        if not app_alive():
+        alive = app_alive()
+        if alive is None:
+            print(f"WALKTHROUGH lens-pills: FAIL (app state unknown "
+                  f"after tapping {label!r} — pidof empty and adb "
+                  f"unreachable, transport failure not an app-death "
+                  f"verdict)")
+            return 1
+        if not alive:
             print(f"WALKTHROUGH lens-pills: FAIL (app died after "
                   f"tapping {label!r})")
             return 1
@@ -434,6 +481,11 @@ def lens_pills():
             print(f'DUMP FAILED: lens pill {label!r} could not be '
                   f'verified after tap — uiautomator dump kept '
                   f'failing (exit {e.returncode})')
+            return 1
+        if _system_anr_covered(root):
+            print(f"WALKTHROUGH lens-pills: FAIL (lens pill "
+                  f"{label!r} state unknown after tap — system ANR "
+                  f"dialog covered the screen, pill unobserved)")
             return 1
         texts = [(n.get("text") or "") for n in root.iter("node")]
         if any("Could not" in t or "failed" in t.lower() for t in texts):
@@ -472,6 +524,7 @@ def ensure_switch_on(label):
     diagnosable from the log alone.
     """
     successful_dumps = 0
+    observed_dumps = 0
     for attempt in range(1, 4):
         try:
             root = dump_ui()
@@ -485,6 +538,15 @@ def ensure_switch_on(label):
             time.sleep(2)
             continue
         successful_dumps += 1
+        if _system_anr_covered(root):
+            # OBSERVATION RULE (issue #155 R18): dump_ui() already
+            # tapped 'Wait' once; the dialog persisted, so this
+            # dump observed the dialog, not the switch.
+            print(f'attempt {attempt}/3: dump covered by system '
+                  f'ANR dialog — switch unobserved, retrying')
+            time.sleep(2)
+            continue
+        observed_dumps += 1
         switch = None
         seen = []
         for node in root.iter("node"):
@@ -525,6 +587,12 @@ def ensure_switch_on(label):
             time.sleep(2)
             continue
         successful_dumps += 1
+        if _system_anr_covered(root):
+            print(f'attempt {attempt}/3: re-read dump covered by '
+                  f'system ANR dialog — switch unobserved, retrying')
+            time.sleep(2)
+            continue
+        observed_dumps += 1
         switch = None
         for node in root.iter("node"):
             text = node.get("text") or ""
@@ -549,6 +617,15 @@ def ensure_switch_on(label):
         print(f'DUMP FAILED: "{label}" switch state UNKNOWN — '
               f'uiautomator dump failed on all attempts after dump '
               f'retries (emulator failure, not a switch verdict)')
+    elif observed_dumps == 0:
+        # Every successful dump was covered by the system ANR
+        # dialog: the switch was never observed, so no switch
+        # verdict may be read (issue #155 R18; ANR UNKNOWN marker
+        # like assert_camera_screen.py, branched on by wrappers).
+        print(f'ANR UNKNOWN: "{label}" switch state UNKNOWN — '
+              f'system ANR dialog covered the screen on every '
+              f'successful dump (emulator failure, not a switch '
+              f'verdict)')
     else:
         print(f'SWITCH FAILED: "{label}" not ON after 3 attempts')
     return 1
