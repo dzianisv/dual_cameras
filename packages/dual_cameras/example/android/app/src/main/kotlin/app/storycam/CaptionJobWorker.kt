@@ -151,6 +151,7 @@ class CaptionJobWorker(
         if (record.state == CaptionJobStore.State.CANCELLING) {
             // Stopped before the worker ever ran: no engine needed.
             CaptionJobStore.update(applicationContext, jobId) {
+                if (isMapBurn(it)) it.mapOnly = true
                 it.state = CaptionJobStore.State.CANCELLED
                 it.stage = stoppedStage(it)
             }
@@ -358,6 +359,12 @@ class CaptionJobWorker(
                 if (isUserStop(jobId)) {
                     CaptionJobStore.update(applicationContext, jobId) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
+                            // No runner ack inside the grace window:
+                            // derive the map decision from the burn
+                            // in flight (stage "Adding map to
+                            // video" / "Stopping map burn"), since
+                            // the runner never reported mapOnly.
+                            if (isMapBurn(it)) it.mapOnly = true
                             it.state = CaptionJobStore.State.CANCELLED
                             it.stage = stoppedStage(it)
                         }
@@ -632,10 +639,29 @@ class CaptionJobWorker(
      */
     private fun isMapBurnFailure(record: CaptionJobStore.Record): Boolean =
         record.mapOnly || !record.captionsOn ||
-            record.stage == "Adding map to video"
+            record.stage == "Adding map to video" ||
+            // A failure settling after stop() overwrote the stage
+            // (watchdog/interrupted while cancelling) was still
+            // burning the map.
+            record.stage == "Stopping map burn"
+
+    /**
+     * True when a stop lands on a map burn (Stage 4 delta
+     * Finding 1): captions off, the runner's persisted mapOnly,
+     * or the burn in flight — the record's stage is "Adding map
+     * to video" while a captions-on no-speech take burns its map
+     * (mapOnly is only reported on settle), and "Stopping map
+     * burn" after stop() overwrote it. Mirrors the failedStage
+     * derivation so stopping/stopped name the burn in flight,
+     * not captionsOn.
+     */
+    private fun isMapBurn(record: CaptionJobStore.Record): Boolean =
+        record.mapOnly || !record.captionsOn ||
+            record.stage == "Adding map to video" ||
+            record.stage == "Stopping map burn"
 
     private fun stoppedStage(record: CaptionJobStore.Record): String =
-        if (record.mapOnly || !record.captionsOn) {
+        if (isMapBurn(record)) {
             "Map burn stopped"
         } else {
             "Captions stopped"

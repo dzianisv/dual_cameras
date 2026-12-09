@@ -197,6 +197,8 @@ EXPECTED_LEGS = {
     "retrymissing": {"state": "failed", "error": "frames"},
     "mapfail": {"state": "failed", "stage": "Map burn failed",
                 "label": "Map burn failed"},
+    "mapstop": {"state": "cancelled", "stage": "Map burn stopped",
+                "label": "Map burn stopped"},
 }
 
 

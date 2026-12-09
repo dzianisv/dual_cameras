@@ -36,7 +36,11 @@ object CaptionJobScheduler {
     // with no words (Stage 4 Finding 4).
     private fun isMapBurnFailure(record: CaptionJobStore.Record): Boolean =
         record.mapOnly || !record.captionsOn ||
-            record.stage == "Adding map to video"
+            record.stage == "Adding map to video" ||
+            // A failure settling after stop() overwrote the stage
+            // (watchdog/interrupted while cancelling) was still
+            // burning the map.
+            record.stage == "Stopping map burn"
 
     private fun failedStage(record: CaptionJobStore.Record): String =
         if (isMapBurnFailure(record)) {
@@ -45,8 +49,23 @@ object CaptionJobScheduler {
             "Captions failed"
         }
 
+    /**
+     * True when a stop lands on a map burn (Stage 4 delta
+     * Finding 1): captions off, the runner's persisted mapOnly,
+     * or the burn in flight — the record's stage is "Adding map
+     * to video" while a captions-on no-speech take burns its map
+     * (mapOnly is only reported on settle), and "Stopping map
+     * burn" after stop() overwrote it. Mirrors the failedStage
+     * derivation so stopping/stopped name the burn in flight,
+     * not captionsOn.
+     */
+    private fun isMapBurn(record: CaptionJobStore.Record): Boolean =
+        record.mapOnly || !record.captionsOn ||
+            record.stage == "Adding map to video" ||
+            record.stage == "Stopping map burn"
+
     private fun stoppedStage(record: CaptionJobStore.Record): String =
-        if (record.mapOnly || !record.captionsOn) {
+        if (isMapBurn(record)) {
             "Map burn stopped"
         } else {
             "Captions stopped"
@@ -100,11 +119,17 @@ object CaptionJobScheduler {
     fun stop(context: Context, jobId: String) {
         CaptionJobStore.update(context, jobId) {
             if (CaptionJobStore.State.isActive(it.state)) {
+                // Name the burn in flight, not captionsOn (Stage 4
+                // delta Finding 1): a captions-on no-speech take
+                // in its map burn reads "Stopping map burn". The
+                // stage check must read the pre-stop stage, so it
+                // is evaluated before the assignment overwrites it.
+                val mapBurn = isMapBurn(it)
                 it.state = CaptionJobStore.State.CANCELLING
-                it.stage = if (it.captionsOn) {
-                    "Stopping captions"
-                } else {
+                it.stage = if (mapBurn) {
                     "Stopping map burn"
+                } else {
+                    "Stopping captions"
                 }
             }
         }
@@ -148,6 +173,7 @@ object CaptionJobScheduler {
                     CaptionJobStore.update(context, record.id) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
                             if (it.state == CaptionJobStore.State.CANCELLING) {
+                                if (isMapBurn(it)) it.mapOnly = true
                                 it.state = CaptionJobStore.State.CANCELLED
                                 it.stage = stoppedStage(it)
                             } else {

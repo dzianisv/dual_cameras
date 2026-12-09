@@ -81,10 +81,16 @@ import 'package:path_provider/path_provider.dart';
 //     throws "no video track" after transcription finds no speech)
 //     captionsOn=true + manifest → FAILED with stage and in-app
 //     label "Map burn failed", review unchanged.
+//   Leg L (stop during map burn, delta Finding 1): enqueue the
+//     silent take captionsOn=true + manifest, wait for the "Adding
+//     map to video" stage, stop → the cancelling stage (when
+//     observed) reads "Stopping map burn" and the job settles
+//     cancelled with stage/label "Map burn stopped", frames
+//     surviving, review unchanged.
 //
 // Evidence: a JSON map {legs: {nospeech, burn, stop, map, maponly,
 // nospeechmap, malformed, defaultseam, retrykeeps, retrymissing,
-// mapfail}, reviewRequests}
+// mapfail, mapstop}, reviewRequests}
 // holding each leg's raw native list() payload (id/state/stage/
 // progress/output/error/noSpeech plus the native-only complete/status
 // keys the Dart CaptionJob drops) is written to
@@ -1239,6 +1245,108 @@ void main() {
           await writeEvidence('mapfail');
         } catch (_) {
           await writeEvidence('mapfail-failed');
+          rethrow;
+        }
+
+        // ---- Leg L: stop during map burn (delta Finding 1) -------
+        try {
+          final int reviewBefore = review.requests;
+          expect(
+            silentMp4,
+            isNotNull,
+            reason: 'map-stop leg: Leg A silent take missing',
+          );
+          final (Directory framesDir, MapBurnManifest manifest) =
+              await _writeManifest('map_frames_legl');
+          final String id = await jobs.enqueue(silentMp4!,
+              captionsOn: true, mapManifest: manifest);
+          // Wait for the map burn itself: captions-on + no speech
+          // reaches "Adding map to video" with the record's
+          // mapOnly still false (the runner reports it only on
+          // settle) — the exact state the delta finding names.
+          await _pollJobUntil(
+            tester,
+            jobs,
+            id,
+            (CaptionJob j) => j.stage == 'Adding map to video',
+            const Duration(minutes: 5),
+            leg: 'mapstop',
+            waitingFor: "stage == 'Adding map to video'",
+          );
+          await jobs.cancel(id);
+          // Poll fast through the cancelling window: whenever the
+          // cancelling state is observed, its stage must name the
+          // map burn ("Stopping map burn"), never captions.
+          String? cancellingStage;
+          CaptionJob? settled;
+          final DateTime deadline = DateTime.now().add(
+            const Duration(minutes: 5),
+          );
+          while (DateTime.now().isBefore(deadline)) {
+            await tester.pump(const Duration(milliseconds: 100));
+            for (final CaptionJob j in await jobs.list()) {
+              if (j.id != id) continue;
+              if (j.state == 'cancelling') cancellingStage = j.stage;
+              if (_terminalStates.contains(j.state)) settled = j;
+            }
+            if (settled != null) break;
+            await Future<void>.delayed(const Duration(milliseconds: 500));
+          }
+          expect(
+            settled,
+            isNotNull,
+            reason: 'map-stop leg: job did not settle within '
+                '5 min of the stop',
+          );
+          final CaptionJob job = settled!;
+          legs()['mapstop'] = <String, Object?>{
+            ...await _payload(jobs, job, review.requests),
+            'cancellingStage': cancellingStage,
+          };
+          final String dump = jsonEncode(legs()['mapstop']);
+          if (cancellingStage != null) {
+            expect(
+              cancellingStage,
+              'Stopping map burn',
+              reason: 'map-stop leg: the cancelling stage must '
+                  'name the burn in flight, not captions '
+                  '(delta Finding 1). Payload: $dump',
+            );
+          }
+          expect(
+            job.state,
+            'cancelled',
+            reason: 'map-stop leg: stopped map burn must settle '
+                'cancelled. Payload: $dump',
+          );
+          expect(
+            job.stage,
+            'Map burn stopped',
+            reason: 'map-stop leg: worker stage must read "Map '
+                'burn stopped", not "Captions stopped" '
+                '(delta Finding 1). Payload: $dump',
+          );
+          expect(
+            job.label,
+            contains('Map burn stopped'),
+            reason: 'map-stop leg: in-app label must read "Map '
+                'burn stopped" (delta Finding 1). Payload: $dump',
+          );
+          expect(
+            framesDir.existsSync(),
+            isTrue,
+            reason: 'map-stop leg: frames must survive the '
+                'stopped burn for a retry. Payload: $dump',
+          );
+          expect(
+            review.requests,
+            reviewBefore,
+            reason: 'map-stop leg: review prompt must not fire '
+                'on a stopped burn. Payload: $dump',
+          );
+          await writeEvidence('mapstop');
+        } catch (_) {
+          await writeEvidence('mapstop-failed');
           rethrow;
         }
       } finally {
