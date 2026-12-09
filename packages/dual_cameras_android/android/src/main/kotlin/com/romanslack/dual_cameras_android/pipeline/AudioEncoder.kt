@@ -9,6 +9,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.os.Build
+import android.util.Log
 import androidx.annotation.RequiresPermission
 
 /**
@@ -29,8 +30,14 @@ class AudioEncoder(
     private val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
     private val readSize = maxOf(minBuffer, 4096)
 
-    private val codec: MediaCodec =
+    // Bounded creation (issue #139): a creation call wedged inside
+    // the HAL has no handle to release, so it runs on a worker
+    // thread with a 30 s join timeout instead of hanging the
+    // RenderThread handler that constructs this encoder.
+    private val codec: MediaCodec = CodecGuards.createCodecBounded(
+        "audio encoder ${MediaFormat.MIMETYPE_AUDIO_AAC}") {
         MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
+    }
     private var record: AudioRecord? = null
 
     @Volatile private var running = false
@@ -55,16 +62,32 @@ class AudioEncoder(
             setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, readSize)
         }
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
+        // Setup watchdog (issue #139): armed before configure so a
+        // HAL wedge inside configure/start is force-released and
+        // surfaces as a setup exception RenderThread can clean up
+        // from, instead of wedging its handler thread forever.
+        // Disarmed in finally once setup completes (or fails) —
+        // mid-recording recovery stays with stop()'s cross-thread
+        // release, by design (see CodecGuards.SetupWatchdog).
+        val setupWatchdog = CodecGuards.SetupWatchdog(
+            codec, "audio encoder configure/start")
+        setupWatchdog.arm()
+        try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            setupWatchdog.markProgress() // configure completed
+            codec.start()
+            setupWatchdog.markProgress() // start completed
 
-        record = AudioRecord(
-            MediaRecorder.AudioSource.CAMCORDER,
-            sampleRate, channelConfig, audioFormat, readSize * 2,
-        )
-        record?.startRecording()
-        running = true
-        thread = Thread(::loop, "dcr-audio").apply { start() }
+            record = AudioRecord(
+                MediaRecorder.AudioSource.CAMCORDER,
+                sampleRate, channelConfig, audioFormat, readSize * 2,
+            )
+            record?.startRecording()
+            running = true
+            thread = Thread(::loop, "dcr-audio").apply { start() }
+        } finally {
+            setupWatchdog.disarm()
+        }
     }
 
     private fun loop() {
@@ -74,12 +97,27 @@ class AudioEncoder(
             val read = rec.read(pcm, 0, pcm.size)
             if (read <= 0) continue
             val ptsUs = computePtsUs(rec, framesInRead = read / 2)
-            queueInput(pcm, read, ptsUs, endOfStream = false)
-            drain()
+            // Contain codec exceptions (issue #139): recovery from
+            // a wedged dequeue is stop()'s cross-thread release,
+            // which makes the blocked codec call throw here — an
+            // uncaught throw on this thread crashes the app. Log
+            // and exit the loop quietly instead; the recording
+            // ends, the app does not.
+            try {
+                queueInput(pcm, read, ptsUs, endOfStream = false)
+                drain()
+            } catch (t: Throwable) {
+                Log.e(TAG, "audio codec failed; ending audio loop", t)
+                return
+            }
         }
         // Flush EOS.
-        queueInput(pcm, 0, computePtsUs(rec, 0), endOfStream = true)
-        drain()
+        try {
+            queueInput(pcm, 0, computePtsUs(rec, 0), endOfStream = true)
+            drain()
+        } catch (t: Throwable) {
+            Log.e(TAG, "audio codec failed on EOS flush; ending audio loop", t)
+        }
     }
 
     private fun computePtsUs(rec: AudioRecord, framesInRead: Int): Long {
@@ -150,6 +188,16 @@ class AudioEncoder(
             codec.stop()
         } catch (_: Throwable) {
         }
-        codec.release()
+        // Guarded: the setup watchdog may have force-released the
+        // codec already (issue #139), and stop() must stay safe on
+        // a partially-started encoder during RenderThread cleanup.
+        try {
+            codec.release()
+        } catch (_: Throwable) {
+        }
+    }
+
+    companion object {
+        private const val TAG = "DualCam"
     }
 }
