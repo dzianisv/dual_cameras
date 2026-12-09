@@ -38,3 +38,4 @@ pubspec.lock
 # loop-extended 600 s files generated in-workflow are ignored here.
 tools/emulator-feeds/front-feed.mp4
 tools/emulator-feeds/rear-feed.mp4
+__pycache__/

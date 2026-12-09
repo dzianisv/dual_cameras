@@ -19,6 +19,13 @@ Subcommands:
       Probe with ffmpeg -i (imageio-ffmpeg's static binary; ffprobe is
       not shipped by that wheel). Fail when no Duration is reported or
       it is zero — a burned file with no duration is not a video.
+  framecount <burned.mp4> <fixture.mp4>
+      Decode both files fully and compare video frame counts. FAIL
+      when they differ by more than 2 — a burn must encode each
+      decoded frame exactly once (Stage 4 finding on PR #160: a
+      retry loop that did not break queued every frame ~36x,
+      341 -> 12,255 frames, while duration/frame-sample gates
+      still passed).
   frames <burned.mp4> <fixture.mp4> <out-prefix>
       Extract the t=2 s frame from both files to <out-prefix>-burned.png
       and <out-prefix>-fixture.png, then compare pixels with Pillow:
@@ -77,6 +84,34 @@ def cmd_probe(mp4):
     if seconds <= 0:
         print(f"BGJOB-CHECK FAILED: {mp4} duration is zero")
         return 1
+    return 0
+
+
+def count_frames(mp4):
+    result = subprocess.run(
+        [ffmpeg_exe(), "-i", mp4, "-map", "0:v:0", "-f", "null", "-"],
+        capture_output=True, text=True)
+    counts = re.findall(r"frame=\s*(\d+)", result.stderr or "")
+    if result.returncode != 0 or not counts:
+        print(f"BGJOB-CHECK FAILED: frame count decode of {mp4} failed")
+        print((result.stderr or "")[-2000:])
+        return None
+    return int(counts[-1])
+
+
+def cmd_framecount(burned_mp4, fixture_mp4):
+    burned = count_frames(burned_mp4)
+    fixture = count_frames(fixture_mp4)
+    if burned is None or fixture is None:
+        return 1
+    print(f"BGJOB-CHECK framecount: burned {burned} frames, "
+          f"fixture {fixture} frames")
+    if abs(burned - fixture) > 2:
+        print("BGJOB-CHECK FAILED: burned frame count differs from "
+              "the fixture by more than 2 — frames were duplicated "
+              "or dropped in the burn")
+        return 1
+    print("BGJOB-CHECK framecount: PASS")
     return 0
 
 
@@ -140,6 +175,8 @@ def main(argv):
         return cmd_output_path(argv[2])
     if cmd == "probe" and len(argv) == 3:
         return cmd_probe(argv[2])
+    if cmd == "framecount" and len(argv) == 4:
+        return cmd_framecount(argv[2], argv[3])
     if cmd == "frames" and len(argv) == 5:
         return cmd_frames(argv[2], argv[3], argv[4])
     print(__doc__)
