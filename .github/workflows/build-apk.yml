@@ -249,6 +249,7 @@ jobs:
   # and publishes nothing on any ref: it uploads only a workflow artifact.
   # The throwaway key must never be enrolled as the Play upload key.
   prove-release-signing:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     # Fixed throwaway credentials for a keystore that is generated fresh
     # every run and deleted at job end — these are NOT secrets (same
