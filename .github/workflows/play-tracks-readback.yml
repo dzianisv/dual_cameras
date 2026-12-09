@@ -1,0 +1,39 @@
+name: Play tracks readback (read-only)
+
+# Read-only readback of StoryCam's Google Play tracks, releases and
+# bundles via the Android Publisher API with the repo service account
+# (PLAY_STORE_SERVICE_ACCOUNT_JSON). Manual dispatch only.
+# Exists to verify draft retention after an internal DRAFT upload
+# (e.g. the 0.5.22+27 draft for the FGS declaration, issue #155)
+# without a Play Console UI session. The script opens an edit, lists
+# tracks and bundles, prints them as JSON, then discards the edit —
+# nothing is committed and nothing on Play is changed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Android package name"
+        required: false
+        default: "app.storycam"
+
+permissions:
+  contents: read
+
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Install Google API client
+        run: python3 -m pip install --quiet google-api-python-client google-auth
+
+      - name: List Play tracks and bundles (read-only)
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          python3 tools/list_play_tracks.py \
+            --package "${{ inputs.package }}"

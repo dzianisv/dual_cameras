@@ -1,3 +1,2 @@
-The review prompt now asks after a successful recording — after captions finish, when captions are on — instead of at save time.
-Google Play decides how often the dialog shows, and the prompt no longer switches itself off after one silent no-show.
-No camera, caption, or UI changes.
+Captions are now on by default.
+Caption jobs run in the background with a progress notification, and a job can be stopped from the notification.
