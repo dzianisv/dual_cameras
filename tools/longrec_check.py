@@ -214,9 +214,35 @@ def main() -> int:
         if int(stop["dur"]) < args.min_duration_secs * 1000:
             return fail(f"take lasted {stop['dur']} ms "
                         f"(< {args.min_duration_secs * 1000} ms — stopped early?)")
-        if int(stop["cap"]) < args.min_captured:
+        # Single-flight snapshots (issue #176): a tick that fires
+        # while the previous snapshot is in flight is skipped and
+        # counted as an overrun, so on a slow device captured <
+        # min_captured is the DESIGNED outcome, not a stall. The
+        # gate's purpose (#81) is "the map tick kept producing
+        # snapshots for the whole take": judge liveness by tick
+        # count (attempted + overruns vs the 500 ms cadence) and
+        # capture health by captured == attempted (zero failures)
+        # above a floor. A stalled tick fails both: few ticks and
+        # few captures.
+        att = int(stop["att"])
+        cap = int(stop["cap"])
+        ovr = int(overruns.group(1)) if overruns else 0
+        expected_ticks = int(stop["dur"]) / 500
+        tick_liveness = (att + ovr) >= expected_ticks * 0.8
+        capture_floor = min(20, args.min_captured)
+        if cap >= args.min_captured:
+            pass
+        elif (tick_liveness and cap == att and int(stop["fail"]) == 0
+                and cap >= capture_floor):
+            note(f"STOP gate (single-flight): {cap} captured "
+                 f"(< {args.min_captured}) but tick alive "
+                 f"({att}+{ovr} ticks vs ~{expected_ticks:.0f} "
+                 f"expected), zero snapshot failures")
+        else:
             return fail(f"only {stop['cap']} snapshots captured "
-                        f"(< {args.min_captured} — map tick stalled?)")
+                        f"(< {args.min_captured}, attempted={att}, "
+                        f"overruns={ovr}, failed={stop['fail']} — "
+                        f"map tick stalled?)")
         note(f"STOP gate: take {int(stop['dur']) / 1000:.1f}s, "
              f"{stop['cap']} snapshots captured")
 
