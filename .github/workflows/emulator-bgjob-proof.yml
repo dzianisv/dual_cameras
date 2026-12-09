@@ -8,9 +8,16 @@
 # the app process cannot dart:io-access the shell-created external
 # dir — proof run 48273199568). This is the gate that must pass on merged main before any
 # backgroundCaptions default flip; the default stays foreground until
-# then. Dispatch-only: the run downloads the ~160 MB speech model on
-# its first job and budgets ~35 min of test polling, so it must never
-# tax the per-PR smoke runs.
+# then. Dispatch-only: the run budgets ~35 min of test polling, so
+# it must never tax the per-PR smoke runs. The ~160 MB speech model
+# is SEEDED by the workflow (host download from the models-v1
+# mirror, SHA-256-verified against the pins parsed from
+# model_manager.dart, staged into app_flutter/sherpa-whisper-base
+# with .size receipts, exactly like the speech fixture): proof run
+# 48286205685 showed the emulator route cannot fetch 163 MB inside
+# the gate budget (12 min at progress 0), and the gate asserts the
+# job lifecycle, not bulk-download throughput. The app's own
+# size+SHA-256 cache gate verifies the seeded bytes on device.
 #
 # Mirrors the camera-flow leg of emulator-smoke-test.yml (same build,
 # same V1 libflutter.so checks, same emulator options). No step of
@@ -75,6 +82,42 @@ jobs:
       - name: Install Pillow + imageio-ffmpeg for the evidence checks
         run: python3 -m pip install --quiet pillow imageio-ffmpeg
 
+      # Seed the speech model on the HOST (fast route): parse the
+      # pinned name/size/SHA-256 triples from model_manager.dart
+      # (single source of truth — a pin change fails this step
+      # loudly instead of seeding stale bytes), download from the
+      # models-v1 mirror, verify, and write the .size receipts the
+      # app's cache gate expects. The emulator script stages these
+      # into app_flutter/sherpa-whisper-base like the fixture.
+      - name: Download + verify speech model seed (host)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, re, sys, urllib.request
+
+          src = pathlib.Path(
+              "packages/dual_cameras/example/lib/captions/model_manager.dart"
+          ).read_text()
+          specs = re.findall(
+              r"name: '([^']+)',\s*\n\s*url:.*?size: (\d+),\s*\n\s*sha256:\s*\n?\s*'([0-9a-f]{64})'",
+              src, re.S)
+          if len(specs) != 4:
+              sys.exit(f"MODEL SEED FAILED: expected 4 pinned files, parsed {len(specs)}")
+          out = pathlib.Path("model-seed")
+          out.mkdir(exist_ok=True)
+          mirror = "https://github.com/dzianisv/dual_cameras/releases/download/models-v1"
+          for name, size, sha in specs:
+              data = urllib.request.urlopen(f"{mirror}/{name}").read()
+              digest = hashlib.sha256(data).hexdigest()
+              if len(data) != int(size) or digest != sha:
+                  sys.exit(
+                      f"MODEL SEED FAILED: {name} size={len(data)} sha256={digest} "
+                      f"!= pin size={size} sha256={sha}")
+              (out / name).write_bytes(data)
+              (out / f"{name}.size").write_text(
+                  json.dumps({"size": len(data), "sha256": digest}))
+              print(f"seeded {name} {len(data)} bytes sha256 ok")
+          PY
+
       - name: 'Emulator background-job proof leg (#139)'
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -110,6 +153,12 @@ jobs:
             adb push tools/emulator-feeds/bgjob-speech.mp4 /data/local/tmp/bgjob-speech.mp4
             adb shell run-as app.storycam cp /data/local/tmp/bgjob-speech.mp4 cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: run-as could not copy the fixture into the app cacheDir'; exit 1)
             adb shell run-as app.storycam ls -l cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: bgjob-speech.mp4 not in the app cacheDir'; exit 1)
+            adb push model-seed/base-encoder.int8.onnx /data/local/tmp/base-encoder.int8.onnx && adb push model-seed/base-decoder.int8.onnx /data/local/tmp/base-decoder.int8.onnx && adb push model-seed/base-tokens.txt /data/local/tmp/base-tokens.txt && adb push model-seed/silero_vad.onnx /data/local/tmp/silero_vad.onnx
+            adb push model-seed/base-encoder.int8.onnx.size /data/local/tmp/base-encoder.int8.onnx.size && adb push model-seed/base-decoder.int8.onnx.size /data/local/tmp/base-decoder.int8.onnx.size && adb push model-seed/base-tokens.txt.size /data/local/tmp/base-tokens.txt.size && adb push model-seed/silero_vad.onnx.size /data/local/tmp/silero_vad.onnx.size
+            adb shell run-as app.storycam mkdir -p app_flutter/sherpa-whisper-base || (echo 'MODEL SEEDING FAILED: run-as could not create app_flutter/sherpa-whisper-base'; exit 1)
+            adb shell run-as app.storycam cp /data/local/tmp/base-encoder.int8.onnx app_flutter/sherpa-whisper-base/base-encoder.int8.onnx && adb shell run-as app.storycam cp /data/local/tmp/base-decoder.int8.onnx app_flutter/sherpa-whisper-base/base-decoder.int8.onnx && adb shell run-as app.storycam cp /data/local/tmp/base-tokens.txt app_flutter/sherpa-whisper-base/base-tokens.txt && adb shell run-as app.storycam cp /data/local/tmp/silero_vad.onnx app_flutter/sherpa-whisper-base/silero_vad.onnx || (echo 'MODEL SEEDING FAILED: run-as could not copy a model file into app_flutter/sherpa-whisper-base'; exit 1)
+            adb shell run-as app.storycam cp /data/local/tmp/base-encoder.int8.onnx.size app_flutter/sherpa-whisper-base/base-encoder.int8.onnx.size && adb shell run-as app.storycam cp /data/local/tmp/base-decoder.int8.onnx.size app_flutter/sherpa-whisper-base/base-decoder.int8.onnx.size && adb shell run-as app.storycam cp /data/local/tmp/base-tokens.txt.size app_flutter/sherpa-whisper-base/base-tokens.txt.size && adb shell run-as app.storycam cp /data/local/tmp/silero_vad.onnx.size app_flutter/sherpa-whisper-base/silero_vad.onnx.size || (echo 'MODEL SEEDING FAILED: run-as could not copy a model receipt into app_flutter/sherpa-whisper-base'; exit 1)
+            adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base || (echo 'MODEL SEEDING FAILED: model dir not listable after seeding'; exit 1)
             # Notification poller: 600 rounds x (dumpsys + 5 s) covers
             # ~50-80 min, past the test's 50 min budget, so the Leg C
             # notification is still being sampled when it posts.
@@ -132,7 +181,10 @@ jobs:
             # keeps stdout binary-clean and stderr off the file.
             adb exec-out run-as app.storycam cat cache/bgjob-proof.json > bgjob-proof.json || echo 'BGJOB: no proof JSON in the app cacheDir to pull (the test writes it even on leg failure)'
             cat bgjob-proof.json || true
-            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|BGJOBPROOF' > bgjob-logcat.txt || true
+            python3 -m json.tool bgjob-proof.json > /dev/null || (echo 'BGJOB PROOF JSON INVALID: pulled cache/bgjob-proof.json is missing or unparseable (exec-out masks the cat exit code, so this parse is the gate); cache + model dir dumps follow'; adb shell run-as app.storycam ls -l cache; adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base; exit 1)
+            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|BGJOBPROOF|CaptionJobsDart|StoryCamModel' > bgjob-logcat.txt || true
+            adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base > bgjob-modeldir.txt || true
+            cat bgjob-modeldir.txt || true
             test "$(cat bgjob-test-exit.txt)" = "0" || (echo 'BGJOB TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
             # The burned output lands in the app cacheDir
             # (/data/data/app.storycam/cache/...), which plain adb
@@ -158,4 +210,6 @@ jobs:
             bgjob-frame-fixture.png
             bgjob-notifications.txt
             bgjob-logcat.txt
+            bgjob-modeldir.txt
+          if-no-files-found: warn
           retention-days: 30

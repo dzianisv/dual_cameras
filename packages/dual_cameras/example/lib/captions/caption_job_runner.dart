@@ -30,15 +30,30 @@ Future<void> runCaptionJob({
   final captionPipeline = pipeline ?? CaptionPipeline();
   var cancelled = false;
   var lastProgress = -1;
+  String? lastStage;
   void checkCancelled() {
     if (cancelled) throw StateError('Caption job stopped');
   }
 
+  // Stage telemetry (issue #139, proof run 48286205685): every stage
+  // transition is logcat-visible so a stuck job's evidence names
+  // where it stopped. The native worker logs the same transitions
+  // under the CaptionJobs tag.
+  void logStage(String message) => debugPrint('CaptionJobsDart: $message');
+
   Future<void> progress(String stage, int value) async {
-    if (cancelled || value == lastProgress) return;
+    // Dedup on (stage, value), not value alone: keying on value
+    // swallowed the "Preparing speech model" -> "Downloading speech
+    // model" transition at progress 0, so a downloading job still
+    // read as preparing (proof run 48286205685).
+    if (cancelled || (value == lastProgress && stage == lastStage)) return;
     lastProgress = value;
-    await channel
-        .invokeMethod<void>('progress', {'stage': stage, 'progress': value});
+    lastStage = stage;
+    logStage('progress stage=$stage progress=$value');
+    await channel.invokeMethod<void>('progress', {
+      'stage': stage,
+      'progress': value,
+    });
   }
 
   channel.setMethodCallHandler((call) async {
@@ -49,8 +64,10 @@ Future<void> runCaptionJob({
     }
   });
   try {
+    logStage('runner started; requesting job input');
     final args = await channel.invokeMapMethod<String, Object?>('ready');
     if (args == null) throw StateError('Missing caption job input');
+    logStage('job input received');
     cancelled = cancelled || args['cancelled'] == true;
     checkCancelled();
     final mp4 = args['mp4'] as String;
@@ -58,30 +75,39 @@ Future<void> runCaptionJob({
     // The native side stores it with the job; a missing key means Auto.
     final language = args['language'] as String? ?? '';
     await progress('Preparing speech model', 0);
-    final model = await modelManager.ensureModel(onProgress: (value) {
-      // Native handler persists and throttles these whole-percentage updates.
-      progress('Downloading speech model', (value * 25).floor());
-    });
+    final prepareWatch = Stopwatch()..start();
+    final model = await modelManager.ensureModel(
+      onProgress: (value) {
+        // Native handler persists and throttles these whole-percentage updates.
+        progress('Downloading speech model', (value * 25).floor());
+      },
+    );
+    logStage('speech model ready in ${prepareWatch.elapsed.inSeconds}s');
     checkCancelled();
     await progress('Extracting audio', 25);
     final wav = await captionPipeline.extractAudio(mp4);
     checkCancelled();
     await progress('Transcribing on device', 35);
     final result = await backgroundTranscriber.transcribe(
-        wavPath: wav,
-        model: model,
-        language: language,
-        onProgress: (value) =>
-            progress('Transcribing on device', 35 + (value * 40).floor()));
+      wavPath: wav,
+      model: model,
+      language: language,
+      onProgress: (value) =>
+          progress('Transcribing on device', 35 + (value * 40).floor()),
+    );
     final words = result.words;
     checkCancelled();
     if (words.isEmpty) {
-      await channel
-          .invokeMethod<void>('complete', {'path': mp4, 'noSpeech': true});
+      await channel.invokeMethod<void>('complete', {
+        'path': mp4,
+        'noSpeech': true,
+      });
     } else {
       await progress('Adding captions to video', 75);
-      final output =
-          await captionPipeline.burnCaptions(mp4Path: mp4, words: words);
+      final output = await captionPipeline.burnCaptions(
+        mp4Path: mp4,
+        words: words,
+      );
       checkCancelled();
       // Analytics is belt-and-braces: its own try/catch, so an event
       // failure can never flip a completed job to 'failed'. No event on
@@ -99,12 +125,16 @@ Future<void> runCaptionJob({
       } catch (e) {
         debugPrint('StoryCam: background captions analytics failed: $e');
       }
-      await channel
-          .invokeMethod<void>('complete', {'path': output, 'noSpeech': false});
+      await channel.invokeMethod<void>('complete', {
+        'path': output,
+        'noSpeech': false,
+      });
     }
   } catch (error) {
-    await channel.invokeMethod<void>(
-        cancelled ? 'cancelled' : 'failed', {'error': '$error'});
+    logStage('runner ${cancelled ? 'cancelled' : 'failed'}: $error');
+    await channel.invokeMethod<void>(cancelled ? 'cancelled' : 'failed', {
+      'error': '$error',
+    });
   } finally {
     channel.setMethodCallHandler(null);
   }

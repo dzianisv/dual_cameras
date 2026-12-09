@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -18,8 +19,10 @@ import 'caption_models.dart';
 enum ModelDownloadFailure { download, server, verification, storage, stopped }
 
 class ModelDownloadException implements Exception {
-  const ModelDownloadException(this.message,
-      {this.failure = ModelDownloadFailure.download});
+  const ModelDownloadException(
+    this.message, {
+    this.failure = ModelDownloadFailure.download,
+  });
   final String message;
   final ModelDownloadFailure failure;
 
@@ -88,6 +91,7 @@ class ModelManager {
     this.vadBaseUrl = _defaultVadBaseUrl,
     this.maxAttempts = 8,
     this.retryDelay = const Duration(seconds: 1),
+    this.prepareDeadline = const Duration(minutes: 20),
     Random? random,
     List<ModelFileSpec>? files,
   })  : _clientFactory = clientFactory ?? http.Client.new,
@@ -107,6 +111,15 @@ class ModelManager {
   final String vadBaseUrl;
   final int maxAttempts;
   final Duration retryDelay;
+
+  /// Wall-clock bound on one [ensureModel] preparation (issue #139,
+  /// proof run 48286205685: preparation sat at progress 0 for
+  /// 12 min with no error — per-attempt timeouts and retry budgets
+  /// bound hard failures, but a trickling or stall-looping transfer
+  /// could outlive every one of them). Past the deadline the
+  /// preparation fails with a named timeout error; banked partial
+  /// bytes are kept, so a retry resumes instead of restarting.
+  final Duration prepareDeadline;
   final List<ModelFileSpec> _files;
   Future<WhisperModelFiles>? _inFlight;
   final Set<void Function(double)> _listeners = {};
@@ -230,8 +243,27 @@ class ModelManager {
 
   void _checkCancelled() {
     if (_cancelled) {
-      throw const ModelDownloadException('Caption job stopped',
-          failure: ModelDownloadFailure.stopped);
+      throw const ModelDownloadException(
+        'Caption job stopped',
+        failure: ModelDownloadFailure.stopped,
+      );
+    }
+  }
+
+  /// Stage telemetry (issue #139): logcat-visible preparation
+  /// milestones — file key, attempt, banked bytes; never URLs
+  /// (signed CDN URLs must not reach logs).
+  void _log(String message) => debugPrint('StoryCamModel: $message');
+
+  Stopwatch? _prepareWatch;
+
+  void _checkDeadline() {
+    final watch = _prepareWatch;
+    if (watch != null && watch.elapsed > prepareDeadline) {
+      throw const ModelDownloadException(
+        'Speech model download timed out. Check your connection and retry. '
+        'Saved download progress is kept.',
+      );
     }
   }
 
@@ -295,6 +327,7 @@ class ModelManager {
   }
 
   Future<WhisperModelFiles> _prepare() async {
+    _prepareWatch = Stopwatch()..start();
     try {
       final docs = await _documentsDirectory();
       final dir = Directory('${docs.path}/$_dirName');
@@ -306,15 +339,22 @@ class ModelManager {
         paths[spec.key] = file.path;
         if (!await _isComplete(file, spec)) missing.add(spec);
       }
+      _log('prepare start; missing=[${missing.map((s) => s.key).join(',')}]');
       for (var i = 0; i < missing.length; i++) {
         _checkCancelled();
+        _checkDeadline();
         final spec = missing[i];
-        await _downloadWithRetry(spec, File('${dir.path}/${spec.name}'),
-            (p) => _report((i + p) / missing.length));
+        await _downloadWithRetry(
+          spec,
+          File('${dir.path}/${spec.name}'),
+          (p) => _report((i + p) / missing.length),
+        );
+        _log('file ${spec.key} complete');
         _report((i + 1) / missing.length);
       }
       _checkCancelled();
       _report(1.0);
+      _log('prepare complete in ${_prepareWatch!.elapsed.inSeconds}s');
       return WhisperModelFiles(
         encoder: paths['encoder']!,
         decoder: paths['decoder']!,
@@ -325,18 +365,25 @@ class ModelManager {
       rethrow;
     } on FileSystemException {
       throw const ModelDownloadException(
-          'Could not store the speech model. Check free storage and retry.',
-          failure: ModelDownloadFailure.storage);
+        'Could not store the speech model. Check free storage and retry.',
+        failure: ModelDownloadFailure.storage,
+      );
     } catch (_) {
       throw const ModelDownloadException(
-          'Speech model unavailable. Check your connection and retry.');
+        'Speech model unavailable. Check your connection and retry.',
+      );
     }
   }
 
   Future<void> _downloadWithRetry(
-      ModelFileSpec spec, File dest, void Function(double) onProgress) async {
+    ModelFileSpec spec,
+    File dest,
+    void Function(double) onProgress,
+  ) async {
     for (var attempt = 0; attempt < maxAttempts; attempt++) {
       _checkCancelled();
+      _checkDeadline();
+      _log('file ${spec.key} attempt ${attempt + 1}/$maxAttempts');
       final client = _clientFactory();
       _activeClient = client;
       try {
@@ -346,13 +393,17 @@ class ModelManager {
         rethrow;
       } catch (error) {
         _checkCancelled();
+        // Surface a deadline failure now instead of spending a
+        // backoff + another attempt log line on a dead budget.
+        _checkDeadline();
         if (attempt + 1 >= maxAttempts) {
           // Preserve a specific failure cause (e.g. a hash mismatch) instead
           // of replacing it with the generic retry message.
           if (error is ModelDownloadException) rethrow;
           throw const ModelDownloadException(
-              'Speech model download interrupted after automatic retries. '
-              'Check your connection and tap Retry. Saved download progress is kept.');
+            'Speech model download interrupted after automatic retries. '
+            'Check your connection and tap Retry. Saved download progress is kept.',
+          );
         }
       } finally {
         client.close();
@@ -367,7 +418,8 @@ class ModelManager {
       _checkCancelled();
     }
     throw const ModelDownloadException(
-        'Speech model download could not start.');
+      'Speech model download could not start.',
+    );
   }
 
   /// Download one file, banking progress in `<dest>.part` as it goes.
@@ -385,9 +437,13 @@ class ModelManager {
   ///   the next source — none of them consume retry budget.
   /// - Sources rotate: attempt N starts at source N, and each in-attempt
   ///   restart moves to the next source.
-  Future<void> _download(http.Client client, ModelFileSpec spec, File dest,
-      void Function(double) onProgress,
-      {required int attempt}) async {
+  Future<void> _download(
+    http.Client client,
+    ModelFileSpec spec,
+    File dest,
+    void Function(double) onProgress, {
+    required int attempt,
+  }) async {
     final partial = File('${dest.path}.part');
     final resumeFile = File('${dest.path}.part.json');
     final receipt = File('${dest.path}.size');
@@ -403,8 +459,9 @@ class ModelManager {
 
     Future<void> bankState(String? validator, int? total) =>
         resumeFile.writeAsString(
-            jsonEncode({'validator': validator, 'total': total}),
-            flush: true);
+          jsonEncode({'validator': validator, 'total': total}),
+          flush: true,
+        );
 
     /// Verify the banked bytes against the pins and promote them to a
     /// cache hit. Returns false when verification fails (bytes kept);
@@ -416,8 +473,9 @@ class ModelManager {
       if (spec.sha256 != null && digest != spec.sha256) return false;
       await partial.rename(dest.path);
       await receiptPartial.writeAsString(
-          jsonEncode({'size': bytes, 'sha256': digest}),
-          flush: true);
+        jsonEncode({'size': bytes, 'sha256': digest}),
+        flush: true,
+      );
       await receiptPartial.rename(receipt.path);
       if (await resumeFile.exists()) await resumeFile.delete();
       return true;
@@ -493,9 +551,11 @@ class ModelManager {
 
       while (true) {
         _checkCancelled();
+        _checkDeadline();
         if (++rounds > _maxRounds) {
           throw const ModelDownloadException(
-              'Speech model download was incomplete.');
+            'Speech model download was incomplete.',
+          );
         }
         if (received > 0 && validator == null && spec.sha256 == null) {
           // Optimistic (validator-less) resume is only safe when the
@@ -504,7 +564,8 @@ class ModelManager {
           // (Stage 4 review, #157). Production specs all pin the hash.
           if (!await restart()) {
             throw const ModelDownloadException(
-                'Speech model download was incomplete.');
+              'Speech model download was incomplete.',
+            );
           }
           continue;
         }
@@ -526,8 +587,9 @@ class ModelManager {
           // this never discards a complete file.
           if (!await restart()) {
             throw const ModelDownloadException(
-                'Speech model server unavailable.',
-                failure: ModelDownloadFailure.server);
+              'Speech model server unavailable.',
+              failure: ModelDownloadFailure.server,
+            );
           }
           continue;
         }
@@ -553,23 +615,31 @@ class ModelManager {
               totalMismatch) {
             if (!await restart()) {
               throw const ModelDownloadException(
-                  'Speech model server unavailable.',
-                  failure: ModelDownloadFailure.server);
+                'Speech model server unavailable.',
+                failure: ModelDownloadFailure.server,
+              );
             }
             continue;
           }
           if (total != null) expectedTotal = total;
           await bankState(validator, expectedTotal);
-          received = await _streamRound(response, partial, received,
-              expectedTotal, onProgress, streamStart);
+          received = await _streamRound(
+            response,
+            partial,
+            received,
+            expectedTotal,
+            onProgress,
+            streamStart,
+          );
         } else if (response.statusCode == 200) {
           // Full body: banked bytes are replaced, never appended to.
           final total = response.contentLength ?? spec.size;
           if (spec.size != null && total != null && total != spec.size) {
             if (!await restart()) {
               throw const ModelDownloadException(
-                  'Speech model changed on the server. Check for an app update.',
-                  failure: ModelDownloadFailure.server);
+                'Speech model changed on the server. Check for an app update.',
+                failure: ModelDownloadFailure.server,
+              );
             }
             continue;
           }
@@ -578,7 +648,8 @@ class ModelManager {
             // replace discards banked bytes, so it spends restart
             // budget like any other restart.
             throw const ModelDownloadException(
-                'Speech model download was incomplete.');
+              'Speech model download was incomplete.',
+            );
           }
           received = 0;
           streamStart = 0;
@@ -588,11 +659,19 @@ class ModelManager {
               ? etag
               : response.headers['last-modified'];
           await bankState(validator, expectedTotal);
-          received = await _streamRound(response, partial, received,
-              expectedTotal, onProgress, streamStart);
+          received = await _streamRound(
+            response,
+            partial,
+            received,
+            expectedTotal,
+            onProgress,
+            streamStart,
+          );
         } else {
-          throw const ModelDownloadException('Speech model server unavailable.',
-              failure: ModelDownloadFailure.server);
+          throw const ModelDownloadException(
+            'Speech model server unavailable.',
+            failure: ModelDownloadFailure.server,
+          );
         }
 
         if (expectedTotal != null && received >= expectedTotal!) {
@@ -603,8 +682,9 @@ class ModelManager {
           // Overshoot or hash mismatch: the bytes are wrong.
           if (!await restart()) {
             throw const ModelDownloadException(
-                'Speech model failed verification. Check your connection and retry.',
-                failure: ModelDownloadFailure.verification);
+              'Speech model failed verification. Check your connection and retry.',
+              failure: ModelDownloadFailure.verification,
+            );
           }
           continue;
         }
@@ -616,15 +696,21 @@ class ModelManager {
           }
           if (!await restart()) {
             throw const ModelDownloadException(
-                'Speech model failed verification. Check your connection and retry.',
-                failure: ModelDownloadFailure.verification);
+              'Speech model failed verification. Check your connection and retry.',
+              failure: ModelDownloadFailure.verification,
+            );
           }
           continue;
         }
         if (received <= streamStart) {
           throw const ModelDownloadException(
-              'Speech model download was incomplete.');
+            'Speech model download was incomplete.',
+          );
         }
+        _log(
+          'file ${spec.key} banked $received/${expectedTotal ?? -1} '
+          'bytes (round $rounds)',
+        );
         // Progress was made: loop for the next range within this attempt.
       }
     } catch (_) {
@@ -659,17 +745,25 @@ class ModelManager {
     int streamStart,
   ) async {
     final sink = partial.openWrite(
-        mode: received > 0 ? FileMode.append : FileMode.write);
+      mode: received > 0 ? FileMode.append : FileMode.write,
+    );
     var count = received;
     try {
-      await sink.addStream(response.stream.timeout(_timeout).map((chunk) {
-        _checkCancelled();
-        count += chunk.length;
-        if (expectedTotal != null && expectedTotal > 0) {
-          onProgress((count / expectedTotal).clamp(0.0, 1.0).toDouble());
-        }
-        return chunk;
-      }));
+      await sink.addStream(
+        response.stream.timeout(_timeout).map((chunk) {
+          _checkCancelled();
+          // A trickling stream (a chunk inside every inter-chunk
+          // timeout) must still hit the preparation deadline: the
+          // round-boundary checks alone would never fire while one
+          // round streams forever.
+          _checkDeadline();
+          count += chunk.length;
+          if (expectedTotal != null && expectedTotal > 0) {
+            onProgress((count / expectedTotal).clamp(0.0, 1.0).toDouble());
+          }
+          return chunk;
+        }),
+      );
       await sink.close();
     } on FileSystemException {
       // Storage failure from the stream/write path (including a failed

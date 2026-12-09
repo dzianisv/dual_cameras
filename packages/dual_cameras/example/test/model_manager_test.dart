@@ -14,7 +14,8 @@ const _testSha256 =
 
 /// Test specs with the production file names and cache layout, served by the
 /// mocks with [size] bytes hashing to [sha256].
-List<ModelFileSpec> _testFiles({int size = 3, String? sha256 = _testSha256}) => [
+List<ModelFileSpec> _testFiles({int size = 3, String? sha256 = _testSha256}) =>
+    [
       ModelFileSpec(
           key: 'encoder',
           name: 'base-encoder.int8.onnx',
@@ -395,16 +396,17 @@ void main() {
       clientFactory: () => MockClient.streaming((_, __) async => ok()),
     );
     final files = await manager.ensureModel(onProgress: (_) {});
-    expect(files.encoder, contains('sherpa-whisper-base/base-encoder.int8.onnx'));
-    expect(files.decoder, contains('sherpa-whisper-base/base-decoder.int8.onnx'));
+    expect(
+        files.encoder, contains('sherpa-whisper-base/base-encoder.int8.onnx'));
+    expect(
+        files.decoder, contains('sherpa-whisper-base/base-decoder.int8.onnx'));
     expect(files.tokens, contains('sherpa-whisper-base/base-tokens.txt'));
     expect(files.vad, contains('sherpa-whisper-base/silero_vad.onnx'));
     expect(await Directory('${temp.path}/sherpa-whisper-base.en').exists(),
         isFalse);
   });
 
-  test('hash mismatch on download is rejected and leaves no receipt',
-      () async {
+  test('hash mismatch on download is rejected and leaves no receipt', () async {
     final manager = ModelManager(
       maxAttempts: 1,
       retryDelay: Duration.zero,
@@ -477,8 +479,8 @@ void main() {
     gate.complete();
     await expectLater(
         first,
-        throwsA(isA<ModelDownloadException>().having(
-            (e) => e.message, 'message', 'Caption job stopped')));
+        throwsA(isA<ModelDownloadException>()
+            .having((e) => e.message, 'message', 'Caption job stopped')));
     expect(requests, 1);
     // Retry: the stop must not poison the fresh attempt.
     final files = await manager.ensureModel(onProgress: (_) {});
@@ -490,8 +492,7 @@ void main() {
   test('legacy plain-number receipt is re-downloaded', () async {
     final dir = await Directory('${temp.path}/sherpa-whisper-base').create();
     await File('${dir.path}/base-encoder.int8.onnx').writeAsBytes([1, 2, 3]);
-    await File('${dir.path}/base-encoder.int8.onnx.size')
-        .writeAsString('3');
+    await File('${dir.path}/base-encoder.int8.onnx.size').writeAsString('3');
     var requests = 0;
     final manager = ModelManager(
       maxAttempts: 1,
@@ -850,8 +851,7 @@ void main() {
             (e) => e.failure, 'failure', ModelDownloadFailure.storage)));
   });
 
-  test('without a hash pin, validator-less partials are not resumed',
-      () async {
+  test('without a hash pin, validator-less partials are not resumed', () async {
     await seedPartial('base-encoder.int8.onnx', [1], total: 3);
     var requests = 0;
     final manager = ModelManager(
@@ -869,5 +869,39 @@ void main() {
     final model = await manager.ensureModel(onProgress: (_) {});
     expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
     expect(requests, 4);
+  });
+
+  test('preparation past the deadline fails with the named timeout (#139)',
+      () async {
+    // Proof run 48286205685: preparation sat at progress 0 for 12 min
+    // with no error. The 20 min prepareDeadline bounds the whole
+    // preparation; here a 100 ms deadline against a 300 ms-slow
+    // response must settle with the named timeout error, spend no
+    // retry attempts on a dead budget, and leave no cache hit.
+    var requests = 0;
+    final manager = ModelManager(
+      retryDelay: Duration.zero,
+      prepareDeadline: const Duration(milliseconds: 100),
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        requests++;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return ok();
+      }),
+    );
+    final stopwatch = Stopwatch()..start();
+    await expectLater(
+        manager.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>().having((e) => e.message,
+            'message', contains('Speech model download timed out'))));
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+    expect(requests, 1, reason: 'no retry attempts past the deadline');
+    expect(
+        await temp
+            .list(recursive: true)
+            .where((f) => f.path.endsWith('.size'))
+            .toList(),
+        isEmpty);
   });
 }
