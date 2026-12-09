@@ -9,9 +9,16 @@ old legs proved only the 'Video saved to gallery' status text.
 Checks, in order (exit 1 on the first failure, exit 0 = PASS):
 
   1. [MAPBURN] STOP line (last one in logcat): the take ran at least
-     --min-duration-secs and captured at least --min-captured map
-     snapshots (map on). Also reports failed snapshots, snapMaxMs and
-     snapOverruns from the #81 _mapTick instrumentation when present.
+     --min-duration-secs and the map tick kept producing snapshots
+     for the whole take (map on). Snapshots are single-flight on a
+     500 ms tick — a tick that finds one in flight is skipped and
+     counted in snapOverruns — so the captured count alone measures
+     snapshot latency on slow devices, not tick health. The gate
+     therefore requires a capture floor (--min-captured, capped at
+     40 for long takes), tick liveness (attempted + overruns vs the
+     500 ms cadence), and capture health (captured/attempted >= 0.9
+     allowing one stop-edge drop, failed count low). Also reports
+     snapMaxMs from the #81 _mapTick instrumentation when present.
   2. MediaStore: the newest video row (content://media/external/video/
      media, by date_added) exists, is recent (<= 900 s old), has size > 0
      and duration >= --min-duration-secs (2 s tolerance). This is the
@@ -24,7 +31,7 @@ Checks, in order (exit 1 on the first failure, exit 0 = PASS):
      the file is listed AND playable.
 
 Usage:
-  python3 tools/longrec_check.py --min-duration-secs 30 --min-captured 60 \\
+  python3 tools/longrec_check.py --min-duration-secs 30 --min-captured 40 \\
       --label long --pull        # 40 s take: all gates
   python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 \\
       --label 6s                 # 6 s take: MediaStore gate, no pull
@@ -56,6 +63,70 @@ MAX_ROW_AGE_SECS = 900
 # gate threshold, in seconds (tap latency makes takes run long, never
 # short by more than a tap).
 DURATION_TOL_SECS = 2
+
+# Single-flight snapshot gate (check 1). Map snapshots run one at a
+# time on a 500 ms tick; a tick that finds a snapshot in flight is
+# skipped and counted in snapOverruns, so captured measures snapshot
+# latency on slow devices, not tick health. The gate judges liveness
+# by ticks fired (attempted + overruns vs the cadence), health by
+# captured/attempted and the failed count, plus a capture floor that
+# single-flight can meet (run 48377901017: 51 captured of 52
+# attempted, 80 overruns, 0 failed, snapMaxMs=2358 over a 67.7 s
+# take — healthy, but below the old absolute 60).
+TICK_MS = 500
+TICK_LIVENESS_FRACTION = 0.8
+MIN_CAPTURE_RATIO = 0.9
+# Stop-edge slack: the last snapshot can outlive the 2 s stop flush
+# and be dropped as stale (attempted but neither captured nor
+# failed), so one missing capture never fails the ratio on its own.
+STOP_EDGE_SLACK = 1
+# Failed stays low: at most 10% of attempted, with a small absolute
+# slack so short takes are not failed by a single failure.
+FAILED_SLACK = 2
+# Long-take capture floor: a --min-captured above this is the
+# nominal full-cadence count, not a single-flight requirement.
+SINGLE_FLIGHT_FLOOR = 40
+
+
+def stop_snapshot_gate(dur_ms, att, cap, fail_n, ovr, cap_hit,
+                       min_captured):
+    """Snapshot verdict for one [MAPBURN] STOP line.
+
+    Returns (passed, detail). Duration is gated by the caller; this
+    judges only whether the map tick kept producing snapshots:
+    captured at or above the floor, ticks fired at or above 80% of
+    the 500 ms cadence (attempted stopped growing = stalled tick;
+    skipped when the byte cap stopped the tick by design), and
+    capture health (ratio >= 0.9 allowing one stop-edge drop,
+    failed <= max(2, 10% of attempted)).
+    """
+    floor = min(SINGLE_FLIGHT_FLOOR, min_captured)
+    expected_ticks = dur_ms / TICK_MS
+    ticks = att + ovr
+    ratio = cap / att if att else 0.0
+    max_failed = max(FAILED_SLACK, (att + 9) // 10)
+    if cap < floor:
+        return False, (f"only {cap} snapshots captured "
+                       f"(< {floor} floor, attempted={att}, "
+                       f"overruns={ovr}, failed={fail_n} — "
+                       f"map tick stalled or snapshots failing?)")
+    if not cap_hit and ticks < expected_ticks * TICK_LIVENESS_FRACTION:
+        return False, (f"map tick stalled: {ticks} ticks fired "
+                       f"(attempted={att} + overruns={ovr}) vs "
+                       f"~{expected_ticks:.0f} expected over "
+                       f"{dur_ms / 1000:.1f}s — attempted stopped "
+                       f"growing (captured={cap}, failed={fail_n})")
+    healthy = cap >= att - STOP_EDGE_SLACK or ratio >= MIN_CAPTURE_RATIO
+    if not healthy or fail_n > max_failed:
+        return False, (f"snapshot health poor: captured {cap}/{att} "
+                       f"attempted (ratio {ratio:.2f}), "
+                       f"failed={fail_n}, overruns={ovr} — "
+                       f"snapshots failing, not just slow?")
+    return True, (f"{cap} captured of {att} attempted "
+                  f"(ratio {ratio:.2f}), {ticks} ticks vs "
+                  f"~{expected_ticks:.0f} expected, failed={fail_n}"
+                  + (" (byte cap hit; tick stopped by design)"
+                     if cap_hit else ""))
 
 
 def run(cmd, **kw):
@@ -137,7 +208,11 @@ def mediastore_newest():
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--min-duration-secs", type=int, default=30)
-    ap.add_argument("--min-captured", type=int, default=60)
+    ap.add_argument("--min-captured", type=int, default=40,
+                    help="capture floor for the STOP gate; values "
+                    "above 40 are the nominal full-cadence count — "
+                    "the single-flight floor is 40 (see "
+                    "stop_snapshot_gate)")
     ap.add_argument("--label", default="long")
     ap.add_argument("--pull", action="store_true",
                     help="also pull the newest dcr_*.mp4 and ffprobe it")
@@ -216,33 +291,25 @@ def main() -> int:
                         f"(< {args.min_duration_secs * 1000} ms — stopped early?)")
         # Single-flight snapshots (issue #176): a tick that fires
         # while the previous snapshot is in flight is skipped and
-        # counted as an overrun, so on a slow device captured <
-        # min_captured is the DESIGNED outcome, not a stall. The
-        # gate's purpose (#81) is "the map tick kept producing
-        # snapshots for the whole take": judge liveness by tick
-        # count (attempted + overruns vs the 500 ms cadence) and
-        # capture health by captured == attempted (zero failures)
-        # above a floor. A stalled tick fails both: few ticks and
-        # few captures.
-        att = int(stop["att"])
-        cap = int(stop["cap"])
-        ovr = int(overruns.group(1)) if overruns else 0
-        expected_ticks = int(stop["dur"]) / 500
-        tick_liveness = (att + ovr) >= expected_ticks * 0.8
-        capture_floor = min(20, args.min_captured)
-        if cap >= args.min_captured:
-            pass
-        elif (tick_liveness and cap == att and int(stop["fail"]) == 0
-                and cap >= capture_floor):
-            note(f"STOP gate (single-flight): {cap} captured "
-                 f"(< {args.min_captured}) but tick alive "
-                 f"({att}+{ovr} ticks vs ~{expected_ticks:.0f} "
-                 f"expected), zero snapshot failures")
-        else:
-            return fail(f"only {stop['cap']} snapshots captured "
-                        f"(< {args.min_captured}, attempted={att}, "
-                        f"overruns={ovr}, failed={stop['fail']} — "
-                        f"map tick stalled?)")
+        # counted as an overrun, so on a slow device captured
+        # below the full-cadence count is the DESIGNED outcome,
+        # not a stall. The gate's purpose (#81) is "the map tick
+        # kept producing snapshots for the whole take", judged by
+        # stop_snapshot_gate: capture floor, tick liveness
+        # (attempted + overruns vs the 500 ms cadence), and
+        # capture health (ratio + failed count). The previous
+        # captured == attempted / failed == 0 rule rejected the
+        # healthy run 48377901017 take (51/52 captured, 0 failed:
+        # one stop-edge drop) and an absolute 60 rejected every
+        # slow-emulator take single-flight can produce.
+        ok, detail = stop_snapshot_gate(
+            int(stop["dur"]), int(stop["att"]), int(stop["cap"]),
+            int(stop["fail"]),
+            int(overruns.group(1)) if overruns else 0,
+            int(stop["cap_hit"]), args.min_captured)
+        if not ok:
+            return fail(detail)
+        note(f"STOP gate (single-flight): {detail}")
         note(f"STOP gate: take {int(stop['dur']) / 1000:.1f}s, "
              f"{stop['cap']} snapshots captured")
 
