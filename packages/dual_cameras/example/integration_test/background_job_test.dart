@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
+import 'package:dual_cameras_example/captions/caption_pipeline.dart';
 import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:flutter/material.dart';
@@ -35,8 +37,14 @@ import 'package:path_provider/path_provider.dart';
 //   Leg C (stop): enqueue the fixture again, wait for running, assert
 //     notifications are enabled, cancel → the job must settle
 //     cancelled and the review count must stay 1.
+//   Leg D (map): enqueue the fixture WITH a map manifest (test-written
+//     PNG snapshots) → the job must settle succeeded + noSpeech=false
+//     with a burned output whose bytes differ from Leg B's
+//     captions-only burn (the map circle is in the frame), the
+//     manifest frames dir must be deleted after completion, and the
+//     review count reaches 2.
 //
-// Evidence: a JSON map {legs: {nospeech, burn, stop}, reviewRequests}
+// Evidence: a JSON map {legs: {nospeech, burn, stop, map}, reviewRequests}
 // holding each leg's raw native list() payload (id/state/stage/
 // progress/output/error/noSpeech plus the native-only complete/status
 // keys the Dart CaptionJob drops) is written to
@@ -100,7 +108,7 @@ void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'background caption job: no-speech, burn, stop (issue #139)',
+    'background caption job: no-speech, burn, stop, map (issue #139)',
     (WidgetTester tester) async {
       final CaptionJobs jobs = CaptionJobs();
       final _CountingReviewPrompt review = _CountingReviewPrompt();
@@ -297,6 +305,7 @@ void main() {
         }
 
         // ---- Leg B: burn ------------------------------------------
+        List<int>? burnOutputBytes;
         try {
           final File fixture = File(_fixturePath);
           expect(
@@ -350,6 +359,9 @@ void main() {
             greaterThan(0),
             reason: 'burn leg: burned output is empty. Payload: $dump',
           );
+          // Kept for Leg D: the captions+map burn of the same fixture
+          // must differ byte-for-byte from this captions-only burn.
+          burnOutputBytes = output.readAsBytesSync();
           // The review prompt fires from the app's 1 s _jobPoll diff;
           // give it up to 10 s after terminal, pumping frames.
           final DateTime reviewDeadline = DateTime.now().add(
@@ -419,14 +431,151 @@ void main() {
           await writeEvidence('stop-failed');
           rethrow;
         }
+
+        // ---- Leg D: map -------------------------------------------
+        try {
+          final File fixture = File(_fixturePath);
+          expect(
+            fixture.existsSync(),
+            isTrue,
+            reason: 'map leg: speech fixture missing at $_fixturePath',
+          );
+          // Test-written manifest: three solid-color snapshots across
+          // the take. The native burner draws the snapshot into the
+          // top-left circle, so any valid PNG proves the manifest
+          // reached the burn; the byte difference vs Leg B is the
+          // observable.
+          final Directory framesDir =
+              Directory('$_tempDir/map_frames_legd');
+          if (framesDir.existsSync()) {
+            await framesDir.delete(recursive: true);
+          }
+          await framesDir.create(recursive: true);
+          final List<MapBurnFrame> frames = <MapBurnFrame>[];
+          for (int i = 0; i < 3; i++) {
+            final String name = 'map_legd_$i.png';
+            await File('${framesDir.path}/$name')
+                .writeAsBytes(await _solidPngBytes(), flush: true);
+            frames.add(MapBurnFrame(
+                file: name, tMs: i * 1000, mapVisible: true));
+          }
+          final MapBurnManifest manifest =
+              MapBurnManifest(framesDir: framesDir.path, frames: frames);
+          final String id = await jobs.enqueue(_fixturePath,
+              captionsOn: true, mapManifest: manifest);
+          final CaptionJob job = await _pollJobToTerminal(
+            tester,
+            jobs,
+            id,
+            const Duration(minutes: 15),
+            leg: 'map',
+          );
+          legs()['map'] = await _payload(jobs, job, review.requests);
+          final String dump = jsonEncode(legs()['map']);
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'map leg: job did not succeed. Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'map leg: speech fixture + manifest must settle '
+                'noSpeech=false. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNotNull,
+            reason: 'map leg: output is null. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(_fixturePath),
+            reason: 'map leg: output must be the burned file, not '
+                'the fixture. Payload: $dump',
+          );
+          final File output = File(job.output!);
+          expect(
+            output.existsSync(),
+            isTrue,
+            reason: 'map leg: burned output missing at '
+                '${job.output}. Payload: $dump',
+          );
+          expect(
+            output.lengthSync(),
+            greaterThan(0),
+            reason: 'map leg: burned output is empty. Payload: $dump',
+          );
+          // The map circle is in the frame: the captions+map burn
+          // differs from Leg B's captions-only burn of the same
+          // fixture.
+          expect(
+            burnOutputBytes,
+            isNotNull,
+            reason: 'map leg: Leg B output bytes were not captured',
+          );
+          expect(
+            output.readAsBytesSync(),
+            isNot(equals(burnOutputBytes)),
+            reason: 'map leg: captions+map output is byte-identical '
+                'to the captions-only burn — the manifest did not '
+                'reach the burn. Payload: $dump',
+          );
+          // The runner deletes the frames dir after a successful
+          // burn (foreground parity).
+          expect(
+            framesDir.existsSync(),
+            isFalse,
+            reason: 'map leg: frames dir must be deleted after the '
+                'burn completes. Payload: $dump',
+          );
+          // A burn success prompts once more (Leg B was the first).
+          final DateTime reviewDeadline = DateTime.now().add(
+            const Duration(seconds: 10),
+          );
+          while (
+              review.requests < 2 && DateTime.now().isBefore(reviewDeadline)) {
+            await tester.pump(const Duration(milliseconds: 100));
+            await Future<void>.delayed(const Duration(seconds: 1));
+          }
+          legs()['map'] = await _payload(jobs, job, review.requests);
+          expect(
+            review.requests,
+            2,
+            reason: 'map leg: review prompt must fire on the '
+                'captions+map burn success. Payload: '
+                '${jsonEncode(legs()['map'])}',
+          );
+          await writeEvidence('map');
+        } catch (_) {
+          await writeEvidence('map-failed');
+          rethrow;
+        }
       } finally {
         await writeEvidence('final');
       }
     },
-    // Legs budget: 12 + 15 + 3 + 3 min of polling + camera init and
-    // recording; the workflow job allows 90 min.
-    timeout: const Timeout(Duration(minutes: 50)),
+    // Legs budget: 12 + 15 + 3 + 3 + 15 min of polling + camera init
+    // and recording; the workflow job allows 90 min.
+    timeout: const Timeout(Duration(minutes: 65)),
   );
+}
+
+/// A small solid-red PNG for Leg D's manifest snapshots: the native
+/// burner scales it into the top-left map circle, so the content
+/// only needs to be a valid, opaque image.
+Future<List<int>> _solidPngBytes() async {
+  final ui.PictureRecorder recorder = ui.PictureRecorder();
+  final ui.Canvas canvas = ui.Canvas(recorder);
+  canvas.drawRect(
+    const ui.Rect.fromLTWH(0, 0, 96, 96),
+    ui.Paint()..color = const ui.Color(0xFFFF0000),
+  );
+  final ui.Image image = await recorder.endRecording().toImage(96, 96);
+  final ui.ByteData? data =
+      await image.toByteData(format: ui.ImageByteFormat.png);
+  if (data == null) fail('map leg: could not encode the snapshot PNG');
+  return data.buffer.asUint8List();
 }
 
 /// Evidence payload for one job: the typed CaptionJob fields plus the

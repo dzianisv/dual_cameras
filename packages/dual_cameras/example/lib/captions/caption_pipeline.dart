@@ -68,6 +68,12 @@ class MapBurnFrame {
 
   Map<String, Object?> toJson() =>
       {'file': file, 'tMs': tMs, 'mapVisible': mapVisible};
+
+  factory MapBurnFrame.fromJson(Map<String, Object?> json) => MapBurnFrame(
+        file: json['file'] as String?,
+        tMs: (json['tMs'] as num?)?.toInt() ?? 0,
+        mapVisible: json['mapVisible'] == true,
+      );
 }
 
 /// The map manifest for one take (issue #49): the snapshot dir + the
@@ -83,4 +89,18 @@ class MapBurnManifest {
         'dir': framesDir,
         'frames': frames.map((f) => f.toJson()).toList(),
       };
+
+  /// Inverse of [toJson] (issue #139 background jobs: the manifest
+  /// crosses to the headless runner as JSON through the native job
+  /// store). Throws on a malformed payload — callers that must not
+  /// fail the job on a bad manifest catch and degrade to no map.
+  factory MapBurnManifest.fromJson(Map<String, Object?> json) =>
+      MapBurnManifest(
+        framesDir: json['dir'] as String? ?? '',
+        frames: [
+          for (final frame in (json['frames'] as List<Object?>? ?? const []))
+            MapBurnFrame.fromJson(
+                Map<String, Object?>.from(frame as Map)),
+        ],
+      );
 }

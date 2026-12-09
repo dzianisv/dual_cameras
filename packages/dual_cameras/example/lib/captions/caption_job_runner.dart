@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
@@ -6,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../analytics.dart';
 import 'background_transcriber.dart';
 import 'caption_jobs.dart';
+import 'caption_models.dart';
 import 'caption_pipeline.dart';
 import 'model_manager.dart';
 
@@ -106,60 +108,112 @@ Future<void> runCaptionJob({
     // The caption language chosen when the job was enqueued ('' = Auto).
     // The native side stores it with the job; a missing key means Auto.
     final language = args['language'] as String? ?? '';
-    await progress('Preparing speech model', 0);
-    final prepareWatch = Stopwatch()..start();
-    final model = await modelManager.ensureModel(
-      onProgress: (value) {
-        // Native handler persists and throttles these whole-percentage updates.
-        progress('Downloading speech model', (value * 25).floor());
-      },
-    );
-    logStage('speech model ready in ${prepareWatch.elapsed.inSeconds}s');
-    checkCancelled();
-    await progress('Extracting audio', 25);
-    final wav = await captionPipeline.extractAudio(mp4);
-    checkCancelled();
-    await progress('Transcribing on device', 35);
-    final result = await backgroundTranscriber.transcribe(
-      wavPath: wav,
-      model: model,
-      language: language,
-      onProgress: (value) =>
-          progress('Transcribing on device', 35 + (value * 40).floor()),
-    );
-    final words = result.words;
-    checkCancelled();
-    if (words.isEmpty) {
+    // Issue #139 flip: a job carries whether captions were on and the
+    // take's map manifest, mirroring the foreground burn exactly.
+    // Missing keys (jobs enqueued before the flip) mean captions on,
+    // no map — the pre-flip behavior.
+    final captionsOn = args['captionsOn'] != false;
+    MapBurnManifest? manifest;
+    final manifestJson = args['mapManifest'] as String?;
+    if (manifestJson != null && manifestJson.isNotEmpty) {
+      try {
+        manifest = MapBurnManifest.fromJson(
+            Map<String, Object?>.from(jsonDecode(manifestJson) as Map));
+      } catch (e) {
+        // A malformed manifest degrades to a captions-only burn,
+        // never a failed job (foreground parity: a manifest failure
+        // is "no map burn", not "no recording").
+        logStage('map manifest unreadable, burning without map: $e');
+        manifest = null;
+      }
+    }
+    logStage('job input captionsOn=$captionsOn '
+        'mapFrames=${manifest?.frames.length}');
+    List<CaptionWord> words = const [];
+    var detectedLanguage = '';
+    if (captionsOn) {
+      await progress('Preparing speech model', 0);
+      final prepareWatch = Stopwatch()..start();
+      final model = await modelManager.ensureModel(
+        onProgress: (value) {
+          // Native handler persists and throttles these whole-percentage updates.
+          progress('Downloading speech model', (value * 25).floor());
+        },
+      );
+      logStage('speech model ready in ${prepareWatch.elapsed.inSeconds}s');
+      checkCancelled();
+      await progress('Extracting audio', 25);
+      final wav = await captionPipeline.extractAudio(mp4);
+      checkCancelled();
+      await progress('Transcribing on device', 35);
+      final result = await backgroundTranscriber.transcribe(
+        wavPath: wav,
+        model: model,
+        language: language,
+        onProgress: (value) =>
+            progress('Transcribing on device', 35 + (value * 40).floor()),
+      );
+      words = result.words;
+      detectedLanguage = result.detectedLanguage;
+      checkCancelled();
+    }
+    if (words.isEmpty && manifest == null) {
+      // No speech and no map: nothing to burn (foreground parity).
       await channel.invokeMethod<void>('complete', {
         'path': mp4,
         'noSpeech': true,
       });
     } else {
-      await progress('Adding captions to video', 75);
+      // Words to burn, a map to burn, or both — one burn pass. A
+      // no-speech take with a manifest burns map-only and completes
+      // as a burn success (noSpeech=false), exactly like foreground.
+      final mapOnly = words.isEmpty;
+      await progress(
+          mapOnly ? 'Adding map to video' : 'Adding captions to video', 75);
       final output = await captionPipeline.burnCaptions(
         mp4Path: mp4,
         words: words,
+        mapManifest: manifest,
       );
       checkCancelled();
-      // Analytics is belt-and-braces: its own try/catch, so an event
-      // failure can never flip a completed job to 'failed'. No event on
-      // the noSpeech path above (foreground parity).
-      try {
-        Analytics.captionsDone(
-          wordCount: words.length,
-          language: result.detectedLanguage,
-          captionLanguage: language,
-          job: 'background',
-        );
-        // Best effort: flush the queued event before `complete`, the
-        // terminal signal after which the engine may tear down.
-        await Analytics.flush();
-      } catch (e) {
-        debugPrint('StoryCam: background captions analytics failed: $e');
+      if (manifest != null) {
+        debugPrint('[MAPBURN] DONE original=$mp4 burned=$output '
+            'mapFrames=${manifest.frames.length} words=${words.length}');
+        // The burn consumed the manifest: delete the frames dir
+        // (foreground parity). Best-effort — a leftover dir is
+        // cleaned by the next take's stale sweep. On failure or
+        // cancel the throw above skips this, leaving the dir for
+        // that sweep (and for a retry of this job).
+        try {
+          await Directory(manifest.framesDir).delete(recursive: true);
+        } catch (_) {}
+      }
+      if (words.isNotEmpty) {
+        // Analytics is belt-and-braces: its own try/catch, so an event
+        // failure can never flip a completed job to 'failed'. No event
+        // on a map-only burn (foreground parity).
+        try {
+          Analytics.captionsDone(
+            wordCount: words.length,
+            language: detectedLanguage,
+            captionLanguage: language,
+            job: 'background',
+          );
+          // Best effort: flush the queued event before `complete`, the
+          // terminal signal after which the engine may tear down.
+          await Analytics.flush();
+        } catch (e) {
+          debugPrint('StoryCam: background captions analytics failed: $e');
+        }
       }
       await channel.invokeMethod<void>('complete', {
         'path': output,
         'noSpeech': false,
+        // The runner decides map-only (no words burned); native
+        // forwards it into the record so the stage/notification
+        // never take the caption label for a map-only output
+        // (foreground parity, N-G).
+        'mapOnly': mapOnly,
       });
     }
   } catch (error) {

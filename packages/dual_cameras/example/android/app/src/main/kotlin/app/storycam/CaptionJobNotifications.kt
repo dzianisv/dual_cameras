@@ -72,10 +72,11 @@ object CaptionJobNotifications {
 
     fun notifyComplete(context: Context, record: CaptionJobStore.Record) {
         ensureChannel(context)
-        val (title, text) = if (record.noSpeech) {
-            "No speech detected" to "Original video kept."
-        } else {
-            "Captions ready" to "Open StoryCam to watch or share."
+        val (title, text) = when {
+            record.noSpeech -> "No speech detected" to "Original video kept."
+            // Map-only burn: no caption label (foreground parity, N-G).
+            record.mapOnly -> "Map ready" to "Open StoryCam to watch or share."
+            else -> "Captions ready" to "Open StoryCam to watch or share."
         }
         postTerminal(context, record, title, text,
             android.R.drawable.stat_sys_download_done)
@@ -86,7 +87,7 @@ object CaptionJobNotifications {
         postTerminal(
             context,
             record,
-            "Captioning failed",
+            if (record.captionsOn) "Captioning failed" else "Map burn failed",
             "Original video kept.${record.error?.let { " $it" } ?: ""}",
             android.R.drawable.stat_notify_error,
         )

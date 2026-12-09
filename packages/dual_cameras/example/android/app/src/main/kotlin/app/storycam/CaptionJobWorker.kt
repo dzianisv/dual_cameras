@@ -31,10 +31,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * the UI bridge; the messengers are different, so the two handlers
  * never collide):
  *
- * - Dart calls `ready` -> native replies `{mp4, language, cancelled}`.
+ * - Dart calls `ready` -> native replies `{mp4, language, cancelled,
+ *   captionsOn, mapManifest}`.
  * - Dart calls `progress {stage, progress}` -> record + foreground
  *   notification update.
- * - Dart calls `complete {path, noSpeech}` -> the record is written
+ * - Dart calls `complete {path, noSpeech, mapOnly}` -> the record is written
  *   succeeded with the runner's noSpeech flag (this write is the
  *   `complete` noSpeech forwarding the UI `list` payload carries),
  *   terminal notification posted.
@@ -403,6 +404,8 @@ class CaptionJobWorker(
                     mapOf(
                         "mp4" to record.mp4,
                         "language" to record.language,
+                        "captionsOn" to record.captionsOn,
+                        "mapManifest" to record.mapManifest,
                         "cancelled" to (
                             record.state == CaptionJobStore.State.CANCELLING ||
                                 record.state == CaptionJobStore.State.CANCELLED
@@ -440,14 +443,24 @@ class CaptionJobWorker(
             "complete" -> {
                 val path = args?.get("path") as? String
                 val noSpeech = args?.get("noSpeech") == true
-                Log.i(TAG, "caption job $jobId complete noSpeech=$noSpeech")
+                val mapOnly = args?.get("mapOnly") == true
+                Log.i(TAG, "caption job $jobId complete noSpeech=$noSpeech mapOnly=$mapOnly")
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     it.state = CaptionJobStore.State.SUCCEEDED
                     it.output = path
                     it.noSpeech = noSpeech
+                    it.mapOnly = mapOnly
                     it.progress = 100
                     it.error = null
-                    it.stage = if (noSpeech) "No speech detected" else "Captions ready"
+                    // A map-only burn (captions off, or on with no
+                    // speech) never takes the caption label
+                    // (foreground parity, N-G); the runner decided
+                    // noSpeech/mapOnly/output, native labels.
+                    it.stage = when {
+                        noSpeech -> "No speech detected"
+                        mapOnly -> "Map ready"
+                        else -> "Captions ready"
+                    }
                 }
                 if (updated != null) {
                     CaptionJobNotifications.notifyComplete(applicationContext, updated)

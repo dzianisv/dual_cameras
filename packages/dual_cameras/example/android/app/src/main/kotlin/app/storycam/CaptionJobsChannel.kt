@@ -156,7 +156,7 @@ object CaptionJobScheduler {
  * speaks the runner protocol on its own engine under the same
  * channel name (see CaptionJobWorker).
  *
- * - `enqueue {mp4, language}` -> job id (String)
+ * - `enqueue {mp4, language, captionsOn, mapManifest}` -> job id (String)
  * - `list` -> [{id, state, status, stage, progress, complete,
  *   noSpeech, output, error}]
  * - `cancel {id}` / `stop {id}` -> stop the job
@@ -205,6 +205,11 @@ object CaptionJobsChannel {
                 "enqueue_failed", "video file no longer exists", null)
         }
         val language = call.argument<String>("language") ?: ""
+        // Issue #139 flip: captions-off takes queue map-only jobs,
+        // and the map manifest travels with the job so the runner
+        // burns the map circle in the same pass as the captions.
+        val captionsOn = call.argument<Boolean>("captionsOn") ?: true
+        val mapManifest = call.argument<String>("mapManifest")
         val now = System.currentTimeMillis()
         val record = CaptionJobStore.Record(
             id = UUID.randomUUID().toString(),
@@ -216,13 +221,16 @@ object CaptionJobsChannel {
             output = null,
             error = null,
             noSpeech = false,
+            captionsOn = captionsOn,
+            mapManifest = mapManifest,
             createdAt = now,
             updatedAt = now,
         )
         try {
             CaptionJobStore.put(activity, record)
             CaptionJobScheduler.enqueueWork(activity, record.id)
-            Log.i(TAG, "queued caption job ${record.id} for ${File(mp4).name}")
+            Log.i(TAG, "queued caption job ${record.id} for ${File(mp4).name} " +
+                "captionsOn=$captionsOn map=${mapManifest != null}")
             result.success(record.id)
         } catch (t: Throwable) {
             Log.e(TAG, "enqueue failed", t)
@@ -273,6 +281,7 @@ object CaptionJobsChannel {
             it.output = null
             it.error = null
             it.noSpeech = false
+            it.mapOnly = false
         }
         CaptionJobScheduler.enqueueWork(activity, id)
         result.success(id)

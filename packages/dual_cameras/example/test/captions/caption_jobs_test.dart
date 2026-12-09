@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
+import 'package:dual_cameras_example/captions/caption_pipeline.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -35,14 +38,24 @@ void main() {
         calls
             .firstWhere((call) => call.method == 'enqueue')
             .arguments,
-        {'mp4': '/source.mp4', 'language': ''});
+        {
+          'mp4': '/source.mp4',
+          'language': '',
+          'captionsOn': true,
+          'mapManifest': null,
+        });
     expect(await jobs.enqueue('/source.mp4', language: 'ru'), 'new');
     expect(
         calls
             .where((call) => call.method == 'enqueue')
             .last
             .arguments,
-        {'mp4': '/source.mp4', 'language': 'ru'});
+        {
+          'mp4': '/source.mp4',
+          'language': 'ru',
+          'captionsOn': true,
+          'mapManifest': null,
+        });
     await jobs.cancel('persisted');
     await jobs.open('persisted');
     await jobs.share('persisted');
@@ -123,5 +136,57 @@ void main() {
     expect(job.canStop, isFalse);
     expect(job.ready, isFalse);
     expect(job.progress, 100);
+  });
+
+  test('enqueue carries captionsOn and the map manifest JSON', () async {
+    // Issue #139 flip: a map-only take queues with captionsOn=false
+    // and its manifest, so the native store can hand both to the
+    // runner through `ready`.
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(CaptionJobs.channel, (call) async {
+      calls.add(call);
+      if (call.method == 'enqueue') return 'map-job';
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(CaptionJobs.channel, null));
+    const manifest = MapBurnManifest(
+      framesDir: '/tmp/map_frames_7',
+      frames: [MapBurnFrame(file: 'map_0.png', tMs: 0, mapVisible: true)],
+    );
+    expect(
+        await CaptionJobs().enqueue('/source.mp4',
+            captionsOn: false, mapManifest: manifest),
+        'map-job');
+    final args = calls.single.arguments as Map;
+    expect(args['captionsOn'], isFalse);
+    expect(args['mapManifest'], jsonEncode(manifest.toJson()));
+  });
+
+  test('fromMap parses mapFramesDir and captionsOn null-safely', () {
+    CaptionJob parse(Map<Object?, Object?> extra) => CaptionJob.fromMap(
+        {'id': 'one', 'state': 'running', 'progress': 10, ...extra});
+    final withManifest = parse({
+      'captionsOn': false,
+      'mapManifest': jsonEncode({
+        'dir': '/tmp/map_frames_7',
+        'frames': [
+          {'file': 'map_0.png', 'tMs': 0, 'mapVisible': true}
+        ],
+      }),
+    });
+    expect(withManifest.captionsOn, isFalse);
+    expect(withManifest.mapFramesDir, '/tmp/map_frames_7');
+    // Map-only labels name the map burn, never captions (N-G).
+    expect(parse({'captionsOn': false, 'state': 'failed'}).label,
+        'Map burn failed · original kept');
+    // Pre-flip payloads: captions on, no dir to guard.
+    expect(parse({}).captionsOn, isTrue);
+    expect(parse({}).mapFramesDir, isNull);
+    // Malformed manifest JSON must not throw.
+    expect(parse({'mapManifest': '{bad'}).mapFramesDir, isNull);
+    expect(parse({'mapManifest': ''}).mapFramesDir, isNull);
   });
 }

@@ -58,6 +58,15 @@ object CaptionJobStore {
         var output: String?,
         var error: String?,
         var noSpeech: Boolean,
+        // Issue #139 flip: whether captions were on at enqueue, and
+        // the take's map manifest JSON (null = no map burn). Defaults
+        // keep pre-flip records parseable: captions on, no map.
+        val captionsOn: Boolean = true,
+        val mapManifest: String? = null,
+        // Set by the runner's `complete` when the burn burned no
+        // words (map-only output): stage/notification labels name
+        // the map, never captions (foreground parity, N-G).
+        var mapOnly: Boolean = false,
         val createdAt: Long,
         var updatedAt: Long,
     ) {
@@ -74,6 +83,9 @@ object CaptionJobStore {
             put("output", output ?: JSONObject.NULL)
             put("error", error ?: JSONObject.NULL)
             put("noSpeech", noSpeech)
+            put("captionsOn", captionsOn)
+            put("mapManifest", mapManifest ?: JSONObject.NULL)
+            put("mapOnly", mapOnly)
             put("createdAt", createdAt)
             put("updatedAt", updatedAt)
         }
@@ -93,6 +105,8 @@ object CaptionJobStore {
             "progress" to progress,
             "complete" to complete,
             "noSpeech" to noSpeech,
+            "captionsOn" to captionsOn,
+            "mapManifest" to mapManifest,
             "output" to output,
             "error" to error,
         )
@@ -108,6 +122,9 @@ object CaptionJobStore {
                 output = json.optStringOrNull("output"),
                 error = json.optStringOrNull("error"),
                 noSpeech = json.optBoolean("noSpeech", false),
+                captionsOn = json.optBoolean("captionsOn", true),
+                mapManifest = json.optStringOrNull("mapManifest"),
+                mapOnly = json.optBoolean("mapOnly", false),
                 createdAt = json.optLong("createdAt", 0L),
                 updatedAt = json.optLong("updatedAt", 0L),
             )

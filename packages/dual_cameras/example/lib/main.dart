@@ -239,14 +239,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   static const _cameraCommandTimeout = Duration(seconds: 20);
   Duration get _cameraTimeout =>
       widget.cameraCommandTimeout ?? _cameraCommandTimeout;
-  // Background caption jobs: the native side now exists (WorkManager
-  // worker + `caption_jobs` channel handler, issue #139), but the
-  // production default stays foreground until the release lane's
-  // emulator proof passes on a real build — flipping the default is
-  // that lane's call, not this change's. The background-job code is
-  // exercised via the injected `backgroundCaptions` flag. See
-  // NOTES.md, "Diagnosis — v0.5.0 phone defect".
-  late final bool _usesBackgroundJobs = widget.backgroundCaptions ?? false;
+  // Background caption jobs (issue #139): the emulator proof gate
+  // PASSED (run 48316093213), so background jobs are now the Android
+  // default — a take's captions (and map burn) run in the native
+  // WorkManager worker and survive the app closing. iOS has no
+  // native worker, so it stays on the foreground burn. The injected
+  // `backgroundCaptions` flag still overrides (tests, proof harness).
+  late final bool _usesBackgroundJobs =
+      widget.backgroundCaptions ?? Platform.isAndroid;
   late final CaptionJobs _jobs = widget.captionJobs ?? CaptionJobs();
   List<CaptionJob> _backgroundJobs = [];
   Timer? _jobPoll;
@@ -767,6 +767,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             _reviewPromptedJobIds.add(job.id)) {
           unawaited(_maybeRequestReview());
         }
+        // Issue #139 flip: a terminal job no longer guards its map
+        // frames dir. On success the runner already deleted it; on
+        // failure/cancel dropping the guard lets the next take's
+        // stale sweep clean it up (foreground parity).
+        if (!job.active && job.mapFramesDir != null) {
+          _pendingMapDirs.remove(job.mapFramesDir);
+        }
       }
     } catch (_) {
       _update(() => _jobLoadError =
@@ -1286,10 +1293,19 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       final cache = await getTemporaryDirectory();
       // Drop stale snapshot dirs from earlier takes (design: deleted on
       // the next _start) — but never one with a burn still queued.
+      // Two guards (issue #139 flip): this session's _pendingMapDirs,
+      // and any non-terminal background job's manifest dir — the job
+      // list covers a dir enqueued before an app restart, when the
+      // in-memory set is empty but the native job still needs it.
+      final activeJobMapDirs = {
+        for (final job in _backgroundJobs)
+          if (job.active && job.mapFramesDir != null) job.mapFramesDir!,
+      };
       for (final e in cache.listSync()) {
         if (e is Directory &&
             e.path.contains('map_frames_') &&
-            !_pendingMapDirs.contains(e.path)) {
+            !_pendingMapDirs.contains(e.path) &&
+            !activeJobMapDirs.contains(e.path)) {
           try {
             await e.delete(recursive: true);
           } catch (_) {}
@@ -1723,41 +1739,51 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     });
     // Issue #49 (C2): the gate widens from `if (captions)` to
     // captions-or-map-on, so the burn path is entered when the map was on
-    // even with captions off. N-F: foreground-conditioned — in a
-    // background-jobs build a map-only take is never enqueued
-    // (CaptionJobs.enqueue carries mp4+language only, and the worker is
-    // transcription-only with no manifest); the map burn is foreground
-    // only in v1, and the original is already in the gallery.
+    // even with captions off. Issue #139 flip: the background variant
+    // now consumes the manifest too — the job carries captionsOn +
+    // the manifest JSON and the runner burns captions+map in one
+    // pass, so a map-only take enqueues a job exactly like a
+    // captions take (foreground parity; the old N-F foreground-only
+    // map burn is gone).
     // Issue #49: the guard is added here, not at finalization — nothing
     // can delete the frames dir while _stop holds the guard lock, so it
-    // only needs guarding once the burn is queued below. Foreground only:
-    // a background build never consumes the manifest (N-F), so its dir
-    // stays stale and the next take cleans it up.
-    if (!_usesBackgroundJobs && mapManifest != null) {
+    // only needs guarding once the burn is queued below. Both
+    // variants guard it: foreground until _captionVideo consumes it,
+    // background until the job reaches a terminal state (the runner
+    // deletes it after a successful burn; _refreshJobs drops the
+    // guard for terminal jobs).
+    if (mapManifest != null) {
       _pendingMapDirs.add(mapManifest.framesDir);
     }
-    // Issue #139: in the background variant a captions-on take hands
-    // its review-prompt moment to the caption job — the save only
-    // queued it, so _refreshJobs requests when the burn finishes.
-    // Set before the enqueue attempt: a failed enqueue suppresses
-    // the save-time request too (foreground parity: a failed burn
-    // never prompts).
+    // Issue #139: in the background variant a take with a burn
+    // pending hands its review-prompt moment to the caption job —
+    // the save only queued it, so _refreshJobs requests when the
+    // burn finishes. Set before the enqueue attempt: a failed
+    // enqueue suppresses the save-time request too (foreground
+    // parity: a failed burn never prompts).
     var backgroundJobOwnsReview = false;
     if (captions || mapManifest != null) {
       if (_usesBackgroundJobs) {
-        if (captions) {
-          backgroundJobOwnsReview = true;
-          try {
-            // Issue #50: retain the enqueued id so Delete can cancel the
-            // job for this video through _jobAction (it was discarded).
-            _lastBackgroundJobId =
-                await _jobs.enqueue(file, language: _captionLanguage.code);
-            _update(() => _jobError = null);
-            await _refreshJobs();
-          } catch (_) {
-            _update(() => _jobError =
-                'Could not queue captions. Your original video is saved in the gallery.');
+        backgroundJobOwnsReview = true;
+        try {
+          // Issue #50: retain the enqueued id so Delete can cancel the
+          // job for this video through _jobAction (it was discarded).
+          _lastBackgroundJobId = await _jobs.enqueue(file,
+              language: _captionLanguage.code,
+              captionsOn: captions,
+              mapManifest: mapManifest);
+          _update(() => _jobError = null);
+          await _refreshJobs();
+        } catch (_) {
+          // No job will consume the manifest: drop the guard so the
+          // next take's stale sweep cleans the frames dir up
+          // (foreground's failure behavior).
+          if (mapManifest != null) {
+            _pendingMapDirs.remove(mapManifest.framesDir);
           }
+          _update(() => _jobError = captions
+              ? 'Could not queue captions. Your original video is saved in the gallery.'
+              : 'Could not queue map burn. Your original video is saved in the gallery.');
         }
       } else if (mounted) {
         _queueCaptions(file, mapManifest, captionsOn: captions);
@@ -1768,12 +1794,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     // run (captions on, or a map manifest to burn), the save is not
     // that moment — the burn outcome is not known yet, so _captionVideo
     // requests after the burn succeeds instead. The background-jobs
-    // variant follows the same rule: a captions-on take queued a job
-    // above, so _refreshJobs requests when that burn finishes (and a
-    // failed enqueue never prompts). With no burn pending (captions
-    // off, no map manifest — in the background variant also a
-    // map-only take, which has no burn there, N-F) the save itself
-    // completes the core loop, so request here. Fire-and-forget:
+    // variant follows the same rule: a take with a burn pending
+    // (captions on, or a map manifest — map-only takes queue a job
+    // too since the #139 flip) queued a job above, so _refreshJobs
+    // requests when that burn finishes (and a failed enqueue never
+    // prompts). With no burn pending (captions off, no map manifest)
+    // the save itself completes the core loop, so request here.
+    // Fire-and-forget:
     // never awaited, never holds _busy, never changes status text.
     // A failed save returned early above, so it can never prompt.
     final reviewAtSave = _usesBackgroundJobs
