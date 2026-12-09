@@ -93,8 +93,12 @@ def pull(device_path, local_name):
 
 
 def mediastore_newest():
-    """Newest video row in MediaStore, or None. Returns a dict with
-    display_name, duration_ms, size, date_added (epoch secs)."""
+    """Newest video row in MediaStore, or None. Returns (row, raw,
+    adb_exit): row is a dict with display_name, duration_ms, size,
+    date_added (epoch secs) or None; raw is the combined adb output;
+    adb_exit is the adb return code, so the caller can tell an adb
+    transport failure (no rows because the query never ran) from a
+    successful query that found no rows (issue #155 R7)."""
     # No --sort: adb shell re-splits args on the device, so a
     # "date_added DESC" value arrives as two words and the content
     # command rejects the stray DESC ("[ERROR] Unsupported argument:
@@ -125,9 +129,9 @@ def mediastore_newest():
             "date_added": int(added.group(1)),
         })
     if not rows:
-        return None, out
+        return None, out, r.returncode
     rows.sort(key=lambda row: row["date_added"], reverse=True)
-    return rows[0], out
+    return rows[0], out, r.returncode
 
 
 def main() -> int:
@@ -167,7 +171,25 @@ def main() -> int:
     # skips check 1) still leaves check 3 with its input — fetching it
     # inside check 1 crashed check 3 with UnboundLocalError when
     # skipped (run 43882036897).
-    text = run(["adb", "logcat", "-d"]).stdout
+    lc = run(["adb", "logcat", "-d"])
+    text = lc.stdout or ""
+    # A failed logcat read (adb transport death) leaves `text`
+    # empty, which would otherwise headline as "no STOP line"
+    # (check 1) and pass the ANR gate by emptiness (check 3) —
+    # absence in a logcat that was never read is not a product
+    # verdict (issue #155 R8). The check is broken, the take is
+    # unproven; genuine wording below requires a successful read.
+    lc_err = ((lc.stderr or "") + " " + text).lower()
+    if (lc.returncode != 0
+            or "no devices/emulators" in lc_err
+            or "device offline" in lc_err
+            or "device not found" in lc_err
+            or "cannot connect to daemon" in lc_err
+            or "error: no devices" in lc_err):
+        return fail("logcat read ERRORED \u2014 adb transport "
+                    f"failure (adb exit {lc.returncode}), the check "
+                    "itself is broken, the take is unproven, "
+                    "not disproven")
 
     # 1. [MAPBURN] STOP line: the take ran long enough, map tick ran.
     # Skipped with --skip-stop-line (camflow leg only): see the flag's
@@ -199,7 +221,7 @@ def main() -> int:
              f"{stop['cap']} snapshots captured")
 
     # 2. MediaStore: the video file EXISTS in the gallery with duration.
-    row, raw = mediastore_newest()
+    row, raw, query_rc = mediastore_newest()
     if row is None:
         note("MediaStore query returned no video rows. Raw output:\n"
              + (raw.strip()[-2000:] or "(empty)"))
@@ -208,6 +230,21 @@ def main() -> int:
             return fail("MediaStore query ERRORED — the check itself "
                         "is broken (projection/columns), the save is "
                         "unproven, not disproven")
+        # An adb transport failure also yields no rows, but the
+        # query never ran — that is check-broken/unproven, not a
+        # not-saved verdict (issue #155 R7). "No video" below is
+        # reserved for a successful query with no rows.
+        raw_lower = raw.lower()
+        if (query_rc != 0
+                or "no devices/emulators" in raw_lower
+                or "device offline" in raw_lower
+                or "device not found" in raw_lower
+                or "cannot connect to daemon" in raw_lower
+                or "error: no devices" in raw_lower):
+            return fail("MediaStore query ERRORED — adb transport "
+                        f"failure (adb exit {query_rc}), the check "
+                        "itself is broken, the save is unproven, "
+                        "not disproven")
         return fail("no video in MediaStore — the take was not saved "
                     "(issue #87: status text is not proof)")
     now = int(time.time())

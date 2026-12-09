@@ -305,7 +305,7 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            out=$(python3 tools/assert_camera_screen.py /tmp/ui-resume.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'CAMERA SCREEN DUMP FAILED AFTER RESUME: camera screen state unknown — uiautomator dump failed (emulator failure)';; *) echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming';; esac; exit 1; fi
+            out=$(python3 tools/assert_camera_screen.py /tmp/ui-resume.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'CAMERA SCREEN DUMP FAILED AFTER RESUME: camera screen state unknown — uiautomator dump failed (emulator failure)';; *'ANR UNKNOWN'*) echo 'CAMERA SCREEN UNKNOWN AFTER RESUME: system ANR dialog covered the screen on every dump — app state unknown behind it (emulator failure)';; *) echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming';; esac; exit 1; fi
             # Resume live-motion retry (issue #146): the emulated
             # feed stalls transiently under load (gate run
             # 48252220201 attempt 2), so a single frozen triple is
@@ -314,8 +314,13 @@ jobs:
             # in both rounds and still fails — the retry only
             # forgives a stall that recovers. One physical line
             # (per-line sh -c, header rule), same shape as the
-            # pre-check above.
-            resume_ok=0; for attempt in 1 2; do adb exec-out screencap -p > resume-after-1.png; sleep 4; adb exec-out screencap -p > resume-after-2.png; sleep 4; adb exec-out screencap -p > resume-after-3.png; if python3 tools/preview_diff.py --live resume-after-1.png resume-after-2.png resume-after-3.png --min-diff 0.1; then resume_ok=1; break; fi; echo "resume (idle) attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; [ "$resume_ok" -eq 1 ] || (echo 'RESUME FAILED (idle): no motion in the preview region after background/foreground - camera frozen (issue #13)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            # pre-check above. Screencap/PIL failures are branched
+            # apart from a frozen verdict (issue #155 R4): each PNG
+            # must be non-empty (test -s) and preview_diff's TOOL
+            # FAILED marker marks an unreadable frame; "camera
+            # frozen" prints only when every round was a valid
+            # static triple.
+            resume_ok=0; resume_static=0; resume_tool=0; for attempt in 1 2; do adb exec-out screencap -p > resume-after-1.png; sleep 4; adb exec-out screencap -p > resume-after-2.png; sleep 4; adb exec-out screencap -p > resume-after-3.png; if test -s resume-after-1.png && test -s resume-after-2.png && test -s resume-after-3.png; then out=$(python3 tools/preview_diff.py --live resume-after-1.png resume-after-2.png resume-after-3.png --min-diff 0.1 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -eq 0 ]; then resume_ok=1; break; fi; case "$out" in *'TOOL FAILED'*) echo "resume (idle) attempt $attempt: screencap/PIL tool failure - preview state unknown"; resume_tool=1;; *) echo "resume (idle) attempt $attempt: no motion in the preview region"; resume_static=1;; esac; else echo "resume (idle) attempt $attempt: screencap produced an empty or missing PNG - preview state unknown (tool failure)"; resume_tool=1; fi; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; if [ "$resume_ok" -ne 1 ]; then if [ "$resume_static" -eq 1 ] && [ "$resume_tool" -eq 0 ]; then echo 'RESUME FAILED (idle): no motion in the preview region after background/foreground - camera frozen (issue #13)'; elif [ "$resume_static" -eq 1 ]; then echo 'RESUME TOOL FAILED (idle): preview state unknown - one triple showed no motion but a retry triple could not be observed (screencap/PIL failure), not a confirmed frozen verdict'; else echo 'RESUME TOOL FAILED (idle): preview state unknown - screencap/PIL failure on every attempt, not a frozen verdict'; fi; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             echo 'resume (idle): preview region shows motion after background/foreground (live preview restored)'
             date +%s > /tmp/smoke-rec-start.txt
             python3 tools/emulator_tap.py 'Start recording'
@@ -326,7 +331,11 @@ jobs:
             sleep 8
             # Issue #87: the 6 s take must ALSO leave a file in MediaStore —
             # the status text alone shipped 0.5.15 with no files at all.
-            python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label 6s || (echo 'MEDIASTORE CHECK FAILED (6s take, issue #87): no video file in MediaStore — see longrec-check-6s.log'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
+            # The wrapper branches on longrec_check's verdict (issue
+            # #155 R7): a check-broken (adb/provider) failure says the
+            # save is unproven; "no video file in MediaStore" prints
+            # only on the tool's successful-query no-video verdict.
+            out=$(python3 tools/longrec_check.py --min-duration-secs 5 --min-captured 5 --label 6s 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'logcat read ERRORED'*) echo 'LONGREC CHECK BROKEN (6s take, issue #87): logcat read failed (adb transport error) — take unproven, not disproven — see longrec-check-6s.log';; *'the check itself is broken'*) echo 'MEDIASTORE CHECK BROKEN (6s take, issue #87): MediaStore query failed (adb/provider error) — save unproven, not disproven — see longrec-check-6s.log';; *'no video in MediaStore'*) echo 'MEDIASTORE CHECK FAILED (6s take, issue #87): no video file in MediaStore — see longrec-check-6s.log';; *) echo 'MEDIASTORE CHECK FAILED (6s take, issue #87): longrec check failed — see longrec-check-6s.log';; esac; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1; fi
             # GALLERY PROOF (issues #79 + #87): the recording must EXIST
             # in MediaStore/the gallery with duration > 0 — the newest
             # gallery row must postdate this recording's start. The
@@ -343,12 +352,14 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            out=$(python3 tools/assert_camera_screen.py /tmp/ui-resume2.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; case "$out" in *'DUMP FAILED'*) echo 'CAMERA SCREEN DUMP FAILED AFTER RESUME (after recording): camera screen state unknown — uiautomator dump failed (emulator failure)';; *) echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming';; esac; exit 1; fi
+            out=$(python3 tools/assert_camera_screen.py /tmp/ui-resume2.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; case "$out" in *'DUMP FAILED'*) echo 'CAMERA SCREEN DUMP FAILED AFTER RESUME (after recording): camera screen state unknown — uiautomator dump failed (emulator failure)';; *'ANR UNKNOWN'*) echo 'CAMERA SCREEN UNKNOWN AFTER RESUME (after recording): system ANR dialog covered the screen on every dump — app state unknown behind it (emulator failure)';; *) echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming';; esac; exit 1; fi
             # Resume live-motion retry (issue #146): same one-retry
             # treatment as the idle resume check above — fresh
             # frames after a 15 s wait, two frozen rounds still
-            # fail. One physical line (per-line sh -c).
-            resume_rec_ok=0; for attempt in 1 2; do adb exec-out screencap -p > resume-after-rec-1.png; sleep 4; adb exec-out screencap -p > resume-after-rec-2.png; sleep 4; adb exec-out screencap -p > resume-after-rec-3.png; if python3 tools/preview_diff.py --live resume-after-rec-1.png resume-after-rec-2.png resume-after-rec-3.png --min-diff 0.1; then resume_rec_ok=1; break; fi; echo "resume (after recording) attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; [ "$resume_rec_ok" -eq 1 ] || (echo 'RESUME FAILED (after recording): no motion in the preview region after background/foreground - camera frozen (issue #13)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            # fail. One physical line (per-line sh -c). Same
+            # screencap/PIL tool-failure branching as above
+            # (issue #155 R4).
+            resume_rec_ok=0; resume_rec_static=0; resume_rec_tool=0; for attempt in 1 2; do adb exec-out screencap -p > resume-after-rec-1.png; sleep 4; adb exec-out screencap -p > resume-after-rec-2.png; sleep 4; adb exec-out screencap -p > resume-after-rec-3.png; if test -s resume-after-rec-1.png && test -s resume-after-rec-2.png && test -s resume-after-rec-3.png; then out=$(python3 tools/preview_diff.py --live resume-after-rec-1.png resume-after-rec-2.png resume-after-rec-3.png --min-diff 0.1 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -eq 0 ]; then resume_rec_ok=1; break; fi; case "$out" in *'TOOL FAILED'*) echo "resume (after recording) attempt $attempt: screencap/PIL tool failure - preview state unknown"; resume_rec_tool=1;; *) echo "resume (after recording) attempt $attempt: no motion in the preview region"; resume_rec_static=1;; esac; else echo "resume (after recording) attempt $attempt: screencap produced an empty or missing PNG - preview state unknown (tool failure)"; resume_rec_tool=1; fi; if [ "$attempt" -lt 2 ]; then sleep 15; fi; done; if [ "$resume_rec_ok" -ne 1 ]; then if [ "$resume_rec_static" -eq 1 ] && [ "$resume_rec_tool" -eq 0 ]; then echo 'RESUME FAILED (after recording): no motion in the preview region after background/foreground - camera frozen (issue #13)'; elif [ "$resume_rec_static" -eq 1 ]; then echo 'RESUME TOOL FAILED (after recording): preview state unknown - one triple showed no motion but a retry triple could not be observed (screencap/PIL failure), not a confirmed frozen verdict'; else echo 'RESUME TOOL FAILED (after recording): preview state unknown - screencap/PIL failure on every attempt, not a frozen verdict'; fi; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             echo 'resume (after recording): preview region shows motion after background/foreground (live preview restored)'
             # Issue #86: the Settings sheet must not rebuild on camera
             # stats ticks (~2/s before the fix) — uiautomator cannot
@@ -472,16 +483,20 @@ jobs:
             python3 tools/emulator_tap.py 'Start recording'
             sleep 10
             date -u '+LONGREC CHECKPOINT T+10s %Y-%m-%dT%H:%M:%SZ'
-            adb shell pidof app.storycam && echo 'T+10: APP ALIVE' || (echo 'T+10: APP DEAD (pidof empty) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            # pidof headlines (issue #155 R6, also T+20/T+30/T+35/
+            # AFTER-STOP): an empty pidof is APP DEAD only when adb
+            # itself answers; if adb is unreachable the headline
+            # says so (app state unknown). Exit 1 either way.
+            pid=$(adb shell pidof app.storycam 2>/dev/null); if [ -n "$pid" ]; then echo 'T+10: APP ALIVE'; elif adb shell echo adb-responsive >/dev/null 2>&1; then echo 'T+10: APP DEAD (pidof empty, adb responsive) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; else echo 'T+10: PIDOF EMPTY — app dead or adb unreachable (adb transport failure, app state unknown)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             adb exec-out screencap -p > longrec-t10.png
             python3 tools/emulator_tap.py 'Wait' || true
             sleep 10
             date -u '+LONGREC CHECKPOINT T+20s %Y-%m-%dT%H:%M:%SZ'
-            adb shell pidof app.storycam && echo 'T+20: APP ALIVE' || (echo 'T+20: APP DEAD (pidof empty) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            pid=$(adb shell pidof app.storycam 2>/dev/null); if [ -n "$pid" ]; then echo 'T+20: APP ALIVE'; elif adb shell echo adb-responsive >/dev/null 2>&1; then echo 'T+20: APP DEAD (pidof empty, adb responsive) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; else echo 'T+20: PIDOF EMPTY — app dead or adb unreachable (adb transport failure, app state unknown)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             adb exec-out screencap -p > longrec-t20.png
             sleep 10
             date -u '+LONGREC CHECKPOINT T+30s %Y-%m-%dT%H:%M:%SZ'
-            adb shell pidof app.storycam && echo 'T+30: APP ALIVE' || (echo 'T+30: APP DEAD (pidof empty) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            pid=$(adb shell pidof app.storycam 2>/dev/null); if [ -n "$pid" ]; then echo 'T+30: APP ALIVE'; elif adb shell echo adb-responsive >/dev/null 2>&1; then echo 'T+30: APP DEAD (pidof empty, adb responsive) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; else echo 'T+30: PIDOF EMPTY — app dead or adb unreachable (adb transport failure, app state unknown)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             adb exec-out screencap -p > longrec-t30.png
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-30s.xml
             # Dump-failure retry (issue #146 fix round 2): a 137 kill of
@@ -495,10 +510,15 @@ jobs:
             cp /tmp/ui-30s.xml ui-30s.xml || true
             grep -q 'Stop recording' /tmp/ui-30s.xml || (sleep 5; dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-30s.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-30s.xml && test -s /tmp/ui-30s.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "T+30 re-dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "T+30 re-dump attempt $dump_attempt/4 failed - no retries left"; fi; done; cp /tmp/ui-30s.xml ui-30s.xml || true; [ "$dump_ok" -eq 1 ] || { echo 'T+30 DUMP FAILED: uiautomator dump failed after 4 attempts (Stop-button re-dump, issue #81 check could not run)'; exit 1; }; grep -q 'Stop recording' /tmp/ui-30s.xml || (echo 'T+30: NOT RECORDING (no Stop button — take stopped early or UI frozen, issue #81)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1))
             echo 'T+30: STILL RECORDING (Stop button present)'
-            if grep -q -i 'responding' /tmp/ui-30s.xml; then echo 'T+30: ANR DIALOG PRESENT — app locked (issue #81)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; fi
+            # ANR attribution (issue #155 R5): the exact system ANR
+            # dialog text is checked first — a system ANR means the
+            # app state behind the dialog is unknown (emulator
+            # failure), not an app lock. Any other 'responding'
+            # match is the app ANR (#81). Both still exit 1.
+            if grep -q -F "Process system isn't responding" /tmp/ui-30s.xml; then echo 'T+30: SYSTEM ANR DIALOG PRESENT — app state unknown behind system ANR dialog (emulator failure, not an app lock)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; elif grep -q -i 'responding' /tmp/ui-30s.xml; then echo 'T+30: ANR DIALOG PRESENT — app locked (issue #81)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; fi
             sleep 5
             date -u '+LONGREC CHECKPOINT T+35s %Y-%m-%dT%H:%M:%SZ'
-            adb shell pidof app.storycam && echo 'T+35: APP ALIVE' || (echo 'T+35: APP DEAD (pidof empty) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            pid=$(adb shell pidof app.storycam 2>/dev/null); if [ -n "$pid" ]; then echo 'T+35: APP ALIVE'; elif adb shell echo adb-responsive >/dev/null 2>&1; then echo 'T+35: APP DEAD (pidof empty, adb responsive) — issue #81 lock?'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; else echo 'T+35: PIDOF EMPTY — app dead or adb unreachable (adb transport failure, app state unknown)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             adb exec-out screencap -p > longrec-t35.png
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-35s.xml
             # Dump-failure retry (issue #146 fix round 2): same
@@ -509,15 +529,15 @@ jobs:
             cp /tmp/ui-35s.xml ui-35s.xml || true
             grep -q 'Stop recording' /tmp/ui-35s.xml || (sleep 5; dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-35s.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-35s.xml && test -s /tmp/ui-35s.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "T+35 re-dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "T+35 re-dump attempt $dump_attempt/4 failed - no retries left"; fi; done; cp /tmp/ui-35s.xml ui-35s.xml || true; [ "$dump_ok" -eq 1 ] || { echo 'T+35 DUMP FAILED: uiautomator dump failed after 4 attempts (Stop-button re-dump, issue #81 check could not run)'; exit 1; }; grep -q 'Stop recording' /tmp/ui-35s.xml || (echo 'T+35: NOT RECORDING (no Stop button — take stopped early or UI frozen, issue #81)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1))
             echo 'T+35: STILL RECORDING (Stop button present)'
-            if grep -q -i 'responding' /tmp/ui-35s.xml; then echo 'T+35: ANR DIALOG PRESENT — app locked (issue #81)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; fi
+            if grep -q -F "Process system isn't responding" /tmp/ui-35s.xml; then echo 'T+35: SYSTEM ANR DIALOG PRESENT — app state unknown behind system ANR dialog (emulator failure, not an app lock)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; elif grep -q -i 'responding' /tmp/ui-35s.xml; then echo 'T+35: ANR DIALOG PRESENT — app locked (issue #81)'; adb logcat -d | grep -i -E "ANR|not responding" | tail -20; exit 1; fi
             sleep 5
             date -u '+LONGREC STOP TAP ~T+40s %Y-%m-%dT%H:%M:%SZ'
             timeout 120 python3 tools/emulator_tap.py 'Stop recording' || (echo 'STOP TAP FAILED (issue #81): Stop button absent or tap failed — UI may be frozen'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             echo 'STOP TAP: tapped'
             sleep 15
-            adb shell pidof app.storycam && echo 'AFTER-STOP: APP ALIVE' || (echo 'AFTER-STOP: APP DEAD (pidof empty)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
+            pid=$(adb shell pidof app.storycam 2>/dev/null); if [ -n "$pid" ]; then echo 'AFTER-STOP: APP ALIVE'; elif adb shell echo adb-responsive >/dev/null 2>&1; then echo 'AFTER-STOP: APP DEAD (pidof empty, adb responsive)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; else echo 'AFTER-STOP: PIDOF EMPTY — app dead or adb unreachable (adb transport failure, app state unknown)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1; fi
             adb exec-out screencap -p > longrec-after-stop.png
-            out=$(python3 tools/assert_camera_screen.py /tmp/ui-after-stop.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'AFTER-STOP: CAMERA SCREEN DUMP FAILED (camera screen state unknown — uiautomator dump failed, emulator failure)';; *) echo 'AFTER-STOP: NOT ON CAMERA SCREEN (no Start recording — UI may be stuck on the stop/burn path)';; esac; exit 1; fi
+            out=$(python3 tools/assert_camera_screen.py /tmp/ui-after-stop.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'AFTER-STOP: CAMERA SCREEN DUMP FAILED (camera screen state unknown — uiautomator dump failed, emulator failure)';; *'ANR UNKNOWN'*) echo 'AFTER-STOP: CAMERA SCREEN UNKNOWN (system ANR dialog covered the screen on every dump — app state unknown behind it, emulator failure)';; *) echo 'AFTER-STOP: NOT ON CAMERA SCREEN (no Start recording — UI may be stuck on the stop/burn path)';; esac; exit 1; fi
             echo 'AFTER-STOP: CAMERA SCREEN BACK (Start recording present — UI responsive after stop)'
             python3 tools/preview_diff.py longrec-t10.png longrec-t20.png --min-diff 0.1 || echo 'MOTION T10-T20: 0.00% or below threshold (diagnostic only — 10 s windows score 0.00% on live previews, see header)'
             python3 tools/preview_diff.py longrec-t20.png longrec-t30.png --min-diff 0.1 || echo 'MOTION T20-T30: 0.00% or below threshold (diagnostic only — 10 s windows score 0.00% on live previews, see header)'
