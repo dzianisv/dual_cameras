@@ -263,12 +263,16 @@ jobs:
             python3 tools/emulator_tap.py 'Open camera' || true
             sleep 20
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            adb exec-out screencap -p > resume-pre-1.png
-            sleep 4
-            adb exec-out screencap -p > resume-pre-2.png
-            sleep 4
-            adb exec-out screencap -p > resume-pre-3.png
-            python3 tools/preview_diff.py --live resume-pre-1.png resume-pre-2.png resume-pre-3.png --min-diff 0.1 || (echo 'PRE-CHECK FAILED: no motion in the preview region before backgrounding - the live-preview assertion cannot see motion on this emulator'; exit 1)
+            # Pre-check retry (issue #139): one shot-triple can land
+            # on a pixel-static synthetic scene while the preview is
+            # live (gate run 2). Retry up to 3 triples 8 s apart,
+            # re-shooting resume-pre-1/2/3 each attempt; fail only
+            # if every triple is static. The whole retry is ONE
+            # physical line: android-emulator-runner runs each
+            # script line as a separate sh -c (header rule), so a
+            # multi-line loop or a variable set on an earlier line
+            # would not survive (same failure as PR #147 Stage 4).
+            precheck_ok=0; for attempt in 1 2 3; do adb exec-out screencap -p > resume-pre-1.png; sleep 4; adb exec-out screencap -p > resume-pre-2.png; sleep 4; adb exec-out screencap -p > resume-pre-3.png; if python3 tools/preview_diff.py --live resume-pre-1.png resume-pre-2.png resume-pre-3.png --min-diff 0.1; then precheck_ok=1; break; fi; echo "pre-check attempt $attempt: no motion in the preview region"; if [ "$attempt" -lt 3 ]; then sleep 8; fi; done; [ "$precheck_ok" -eq 1 ] || (echo 'PRE-CHECK FAILED: no motion in the preview region before backgrounding - the live-preview assertion cannot see motion on this emulator'; exit 1)
             echo 'pre-check: preview region shows motion (live preview before background)'
             # TRACK A: black-guard only — the preview must not be black
             # (the camera opened). NO distinctness check here: front

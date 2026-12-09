@@ -10,6 +10,9 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.util.Log
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Burns karaoke word-highlight captions and/or the map circle (issue #49)
@@ -94,7 +97,26 @@ object CaptionBurner {
         val argb = IntArray(w * h)
         val yuv = ByteArray(w * h * 3 / 2)
         val info = MediaCodec.BufferInfo()
-        var framesBurned = 0
+        // Atomic: the watchdog thread reads the count for its stall
+        // message while the burn loop increments it.
+        val framesBurned = AtomicInteger(0)
+        // Independent watchdog state (issue #139): the cooperative
+        // stall checks below only run between MediaCodec calls, so a
+        // dequeue wedged inside the codec HAL hangs the burn forever
+        // (gate run 48248152121: one heartbeat, then 480 s of
+        // silence). A separate thread watches this progress
+        // timestamp — updated on decoder input-buffer grant, frame
+        // burned, and encoder output progress — and force-releases
+        // both codecs after 30 s without progress, which unblocks
+        // the wedged dequeue with an exception so burn() can abort
+        // with a legible error instead of hanging unboundedly.
+        val lastProgressMs = AtomicLong(
+            android.os.SystemClock.elapsedRealtime())
+        val stalled = AtomicBoolean(false)
+        val watchdogRunning = AtomicBoolean(true)
+        fun markProgress() {
+            lastProgressMs.set(android.os.SystemClock.elapsedRealtime())
+        }
 
         extractor.selectTrack(videoTrack)
         var decoderInputDone = false
@@ -128,6 +150,7 @@ object CaptionBurner {
                         audioSamples.samples.clear()
                     }
                     outIndex >= 0 -> {
+                        markProgress() // encoder output progress
                         if (!muxerStarted) throw IllegalStateException("no muxer track")
                         if (info.size > 0) {
                             val buf = encoder.getOutputBuffer(outIndex)!!
@@ -143,8 +166,45 @@ object CaptionBurner {
             }
         }
 
+        // Watchdog thread: daemon, stopped and joined in the finally
+        // below on every exit path. On a 30 s progress stall it
+        // force-releases decoder+encoder from its own thread —
+        // release unblocks a wedged dequeue with an exception — and
+        // the burn loop converts that into the stall abort. Release
+        // races with the finally cleanup are guarded (double-release
+        // caught on both sides).
+        val watchdog = Thread {
+            while (watchdogRunning.get()) {
+                try {
+                    Thread.sleep(1_000)
+                } catch (_: InterruptedException) {
+                    break
+                }
+                if (!watchdogRunning.get()) break
+                if (android.os.SystemClock.elapsedRealtime() -
+                        lastProgressMs.get() >= 30_000) {
+                    stalled.set(true)
+                    Log.e(TAG, "watchdog: no progress in 30 s " +
+                        "(mime=$mime frames=${framesBurned.get()}); " +
+                        "force-releasing decoder+encoder")
+                    try { decoder.release() } catch (_: Throwable) {}
+                    try { encoder.release() } catch (_: Throwable) {}
+                    break
+                }
+            }
+        }
+        watchdog.isDaemon = true
+        watchdog.name = "CaptionBurner-watchdog"
+        markProgress()
+        watchdog.start()
+
         try {
             while (!encoderOutputDone) {
+                if (stalled.get()) {
+                    throw IllegalStateException(
+                        "decoder stalled: no progress in 30 s " +
+                        "(mime=$mime frames=${framesBurned.get()})")
+                }
                 // Heartbeat: the loop is silent until the first frame, so
                 // a stall before frame 1 is indistinguishable from slow
                 // progress without it. Log at most every 10 s.
@@ -170,6 +230,7 @@ object CaptionBurner {
                         }
                     } else {
                         noInputBufferSinceMs = -1L
+                        markProgress() // decoder input-buffer grant
                     }
                     if (inIndex >= 0) {
                         val buf = decoder.getInputBuffer(inIndex)!!
@@ -194,14 +255,15 @@ object CaptionBurner {
                 if (frame != null) {
                     try {
                         val tSec = frame.timestamp / 1_000_000_000.0
-                        framesBurned++
+                        val burned = framesBurned.incrementAndGet()
+                        markProgress() // frame burned
                         // Progress heartbeat: the burn is two full-frame
                         // per-pixel Kotlin loops + software encode per
                         // frame, so a 15 s clip takes minutes on an
                         // emulator — log every 10th frame so a stall is
                         // distinguishable from slow progress.
-                        if (framesBurned % 10 == 1) {
-                            Log.i(TAG, "frame $framesBurned t=${"%.2f".format(tSec)}")
+                        if (burned % 10 == 1) {
+                            Log.i(TAG, "frame $burned t=${"%.2f".format(tSec)}")
                         }
                         YuvConverter.toBitmap(frame, bitmap, argb)
                         // Issue #49: map first (top-left), then karaoke
@@ -252,13 +314,27 @@ object CaptionBurner {
                     }
                 }
             }
+        } catch (e: Throwable) {
+            // A codec exception after the watchdog fired is the
+            // force-release unblocking a wedged dequeue: report the
+            // stall, not the raw codec error. Any other failure
+            // propagates unchanged.
+            if (stalled.get()) {
+                throw IllegalStateException(
+                    "decoder stalled: no progress in 30 s " +
+                    "(mime=$mime frames=${framesBurned.get()})", e)
+            }
+            throw e
         } finally {
+            watchdogRunning.set(false)
+            watchdog.interrupt()
+            try { watchdog.join(2_000) } catch (_: Throwable) {}
             try { muxer.stop() } catch (_: Throwable) {}
             muxer.release()
             try { decoder.stop() } catch (_: Throwable) {}
-            decoder.release()
+            try { decoder.release() } catch (_: Throwable) {}
             try { encoder.stop() } catch (_: Throwable) {}
-            encoder.release()
+            try { encoder.release() } catch (_: Throwable) {}
             reader.close()
             extractor.release()
             bitmap.recycle()
