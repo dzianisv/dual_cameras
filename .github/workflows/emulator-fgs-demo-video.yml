@@ -185,7 +185,7 @@ jobs:
             adb exec-out run-as app.storycam cat "$(python3 tools/bgjob_proof_check.py output-path fgs-demo-proof.json)" > fgs-burned.mp4 && test -s fgs-burned.mp4 || (echo 'FGS BURN PULL FAILED: exec-out cat produced no burned output from the app cacheDir'; exit 1)
             python3 tools/bgjob_proof_check.py probe fgs-burned.mp4 || (echo 'FGS PROBE FAILED: burned output has no positive duration'; exit 1)
             python3 tools/bgjob_proof_check.py frames fgs-burned.mp4 tools/emulator-feeds/bgjob-speech.mp4 fgs-frame || (echo 'FGS FRAME CHECK FAILED: caption band does not differ from the fixture'; exit 1)
-          python3 tools/bgjob_proof_check.py framecount fgs-burned.mp4 tools/emulator-feeds/bgjob-speech.mp4 || (echo 'FGS FRAMECOUNT CHECK FAILED: burned frame count does not match the fixture (frames duplicated or dropped)'; exit 1)
+            python3 tools/bgjob_proof_check.py framecount fgs-burned.mp4 tools/emulator-feeds/bgjob-speech.mp4 || (echo 'FGS FRAMECOUNT CHECK FAILED: burned frame count does not match the fixture (frames duplicated or dropped)'; exit 1)
 
       - name: Upload FGS demo video evidence
         uses: actions/upload-artifact@v4
