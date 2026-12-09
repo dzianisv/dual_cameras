@@ -408,10 +408,17 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   /// 4K offer: true only when the device probe passes (see _start).
   bool _supports4k = false;
 
-  // Auto-captions (v0.2.0): on-device STT + karaoke burn-in, OFF by default.
-  // Caption processing state lives in a system notification (v0.5.3), never
-  // as in-app text: there is no _captionStatus anymore.
-  bool _captions = false;
+  // Auto-captions (v0.2.0): on-device STT + karaoke burn-in. ON by
+  // default and persisted in CameraSettings (issue #139): the model
+  // download already runs at startup and the original is always saved
+  // before captions burn, so the first session shows the feature at
+  // zero extra cost. The field starts at the first-run value (true);
+  // the settings load in initState applies a stored value, and the
+  // camera auto-init awaits that load, so a stored off lands before
+  // any recording can start. Caption processing state lives in a
+  // system notification (v0.5.3), never as in-app text: there is no
+  // _captionStatus anymore.
+  bool _captions = true;
   String? _captionedFile;
   // Issue #49 (N-G): the map-only burn's output. The map-only pass must
   // not take the caption label, so it gets its own twin fields: Delete
@@ -579,11 +586,17 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         // it — a stale stored snapshot must not overwrite that back to
         // false, or the next camera open would re-prompt. The flag is
         // monotonic (nothing ever clears it), so OR-merge it.
-        _update(() => _settings = stored.copyWith(
-              locationPermissionRequested: _settings
-                      .locationPermissionRequested ||
-                  stored.locationPermissionRequested,
-            ));
+        _update(() {
+          _settings = stored.copyWith(
+            locationPermissionRequested: _settings
+                    .locationPermissionRequested ||
+                stored.locationPermissionRequested,
+          );
+          // Issue #139: captions follow the stored setting (the
+          // merged settings carry stored.captionsEnabled — the
+          // OR-merge above touches only the location flag).
+          _captions = _settings.captionsEnabled;
+        });
       }
     });
     if (_usesBackgroundJobs) {
@@ -734,6 +747,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
 
   Future<void> _toggleCaptions(bool value) async {
     _update(() => _captions = value);
+    // Issue #139: persist the choice so it survives restarts.
+    _updateSettings(_settings.copyWith(captionsEnabled: value));
     if (value && _usesBackgroundJobs) {
       try {
         await Permission.notification.request();

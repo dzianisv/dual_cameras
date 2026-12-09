@@ -1,7 +1,11 @@
 import 'dart:async';
 
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
 import 'package:dual_cameras_example/main.dart';
+import 'package:dual_cameras_example/map/camera_settings.dart';
 import 'package:dual_cameras_platform_interface/dual_cameras_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -109,9 +113,24 @@ void main() {
     await camera.eventController.close();
   });
 
-  Future<void> launch(WidgetTester tester) async {
+  /// A settings store seeded with captions OFF (issue #139), for the
+  /// test that exercises the toggle-on flow itself.
+  CameraSettingsStore captionsOffStore() {
+    final dir =
+        Directory.systemTemp.createTempSync('storycam-bg-captions-off-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/camera_settings.json').writeAsStringSync(
+        jsonEncode(const CameraSettings(captionsEnabled: false).toJson()));
+    return CameraSettingsStore(documentsDirectory: () async => dir);
+  }
+
+  Future<void> launch(WidgetTester tester,
+      {CameraSettingsStore? cameraSettingsStore}) async {
     await tester.pumpWidget(DemoApp(
-        modelManager: model, captionJobs: jobs, backgroundCaptions: true));
+        modelManager: model,
+        captionJobs: jobs,
+        backgroundCaptions: true,
+        cameraSettingsStore: cameraSettingsStore));
     await tester.pumpAndSettle();
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox());
@@ -311,7 +330,9 @@ void main() {
   testWidgets('list and notification permission failures remain handled',
       (tester) async {
     jobs.failList = true;
-    await launch(tester);
+    // Seeded off (#139): the tap below is the toggle-on flow, which
+    // requests the notification permission.
+    await launch(tester, cameraSettingsStore: captionsOffStore());
     await sheet(tester);
     expect(find.textContaining('Could not load caption jobs'), findsWidgets);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -332,8 +353,13 @@ void main() {
       (tester) async {
     await launch(tester);
     await sheet(tester);
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
-    await tester.pumpAndSettle();
+    // Issue #139: captions are on by default — no tap needed.
+    expect(
+        tester
+            .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, 'Auto-captions'))
+            .value,
+        isTrue);
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     // Issue #46: the camera auto-initialized on open; no 'Open camera' tap.
