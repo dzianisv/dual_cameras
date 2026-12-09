@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
+import 'package:dual_cameras_example/captions/caption_pipeline.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -31,16 +34,12 @@ void main() {
     expect(await jobs.enqueue('/source.mp4'), 'new');
     // The enqueue call carries the caption language ('' = Auto); a picked
     // language travels with the job so the runner can force it.
-    expect(
-        calls.firstWhere((call) => call.method == 'enqueue').arguments,
-        // captionsOn/mapManifest ride along since the #139 flip;
-        // their map-leg coverage lives in the integration proof.
-        {
-          'mp4': '/source.mp4',
-          'language': '',
-          'captionsOn': true,
-          'mapManifest': null,
-        });
+    expect(calls.firstWhere((call) => call.method == 'enqueue').arguments, {
+      'mp4': '/source.mp4',
+      'language': '',
+      'captionsOn': true,
+      'mapManifest': null,
+    });
     expect(await jobs.enqueue('/source.mp4', language: 'ru'), 'new');
     expect(calls.where((call) => call.method == 'enqueue').last.arguments, {
       'mp4': '/source.mp4',
@@ -128,5 +127,129 @@ void main() {
     expect(job.canStop, isFalse);
     expect(job.ready, isFalse);
     expect(job.progress, 100);
+  });
+
+  test('enqueue carries captionsOn and the map manifest JSON', () async {
+    // Issue #139 flip: a map-only take queues with captionsOn=false
+    // and its manifest, so the native store can hand both to the
+    // runner through `ready`.
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(CaptionJobs.channel, (call) async {
+      calls.add(call);
+      if (call.method == 'enqueue') return 'map-job';
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(CaptionJobs.channel, null));
+    const manifest = MapBurnManifest(
+      framesDir: '/tmp/map_frames_7',
+      frames: [MapBurnFrame(file: 'map_0.png', tMs: 0, mapVisible: true)],
+    );
+    expect(
+        await CaptionJobs()
+            .enqueue('/source.mp4', captionsOn: false, mapManifest: manifest),
+        'map-job');
+    final args = calls.single.arguments as Map;
+    expect(args['captionsOn'], isFalse);
+    expect(args['mapManifest'], jsonEncode(manifest.toJson()));
+  });
+
+  test('fromMap parses mapFramesDir and captionsOn null-safely', () {
+    CaptionJob parse(Map<Object?, Object?> extra) => CaptionJob.fromMap(
+        {'id': 'one', 'state': 'running', 'progress': 10, ...extra});
+    final withManifest = parse({
+      'captionsOn': false,
+      'mapManifest': jsonEncode({
+        'dir': '/tmp/map_frames_7',
+        'frames': [
+          {'file': 'map_0.png', 'tMs': 0, 'mapVisible': true}
+        ],
+      }),
+    });
+    expect(withManifest.captionsOn, isFalse);
+    expect(withManifest.mapFramesDir, '/tmp/map_frames_7');
+    // Map-only labels name the map burn, never captions (N-G).
+    expect(parse({'captionsOn': false, 'state': 'failed'}).label,
+        'Map burn failed · original kept');
+    // Pre-flip payloads: captions on, no dir to guard.
+    expect(parse({}).captionsOn, isTrue);
+    expect(parse({}).mapFramesDir, isNull);
+    // Malformed manifest JSON must not throw.
+    expect(parse({'mapManifest': '{bad'}).mapFramesDir, isNull);
+    expect(parse({'mapManifest': ''}).mapFramesDir, isNull);
+  });
+
+  test('terminal labels key on the native stage decision (Finding 4)', () {
+    // Native decides caption-vs-map failure from the work actually
+    // in flight and writes it into the stage; the card must not
+    // re-decide from captionsOn — a captions-on no-speech burn
+    // failure reads "Map burn failed" in-app too.
+    CaptionJob parse(Map<Object?, Object?> extra) =>
+        CaptionJob.fromMap({'id': 'one', 'progress': 10, ...extra});
+    expect(
+        parse({
+          'state': 'failed',
+          'stage': 'Map burn failed',
+          'captionsOn': true
+        }).label,
+        'Map burn failed · original kept');
+    expect(
+        parse({
+          'state': 'failed',
+          'stage': 'Captions failed',
+          'captionsOn': true
+        }).label,
+        'Captions failed · original kept');
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Map burn stopped',
+          'captionsOn': true
+        }).label,
+        'Map burn stopped · original kept');
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Captions stopped',
+          'captionsOn': false
+        }).label,
+        'Captions stopped · original kept');
+    expect(
+        parse({
+          'state': 'cancelling',
+          'stage': 'Stopping map burn',
+          'captionsOn': true
+        }).label,
+        'Stopping map burn…');
+    // No decided stage: the runner's persisted mapOnly decision
+    // decides (captions-on no-speech burn failure).
+    expect(
+        parse({
+          'state': 'failed',
+          'stage': 'Failed',
+          'captionsOn': true,
+          'mapOnly': true
+        }).label,
+        'Map burn failed · original kept');
+    expect(
+        parse({
+          'state': 'cancelled',
+          'stage': 'Stopped',
+          'captionsOn': true,
+          'mapOnly': true
+        }).label,
+        'Map burn stopped · original kept');
+    // Pre-fix payloads (no decided stage, no mapOnly) keep the
+    // captionsOn rule.
+    expect(parse({'state': 'failed', 'stage': 'Failed'}).label,
+        'Captions failed · original kept');
+    expect(
+        parse({'state': 'failed', 'stage': 'Failed', 'captionsOn': false})
+            .label,
+        'Map burn failed · original kept');
+    expect(parse({'state': 'cancelled', 'stage': 'Stopped'}).label,
+        'Captions stopped · original kept');
   });
 }

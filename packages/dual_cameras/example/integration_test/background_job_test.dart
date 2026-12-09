@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
@@ -8,6 +7,7 @@ import 'package:dual_cameras_example/captions/caption_pipeline.dart';
 import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
@@ -39,15 +39,21 @@ import 'package:path_provider/path_provider.dart';
 //     notifications are enabled, cancel → the job must settle
 //     cancelled and the review count must stay 1.
 //   Leg D (map): enqueue the fixture WITH a map manifest (test-written
-//     PNG snapshots) → the job must settle succeeded + noSpeech=false
-//     with a burned output whose bytes differ from Leg B's
-//     captions-only burn (the map circle is in the frame), the
-//     manifest frames dir must be deleted after completion, and the
-//     review count reaches 2.
+//     solid-red PNG snapshots) → the job must settle succeeded
+//     + noSpeech=false, and a decoded frame of the burned output
+//     must show the snapshot red inside the map-circle region
+//     (Stage 4 Finding 3: byte-difference cannot prove compositing
+//     — re-encodes differ anyway and the fallback disc also changes
+//     bytes; the pale fallback disc cannot satisfy red dominance).
+//     Leg B's captions-only output is the negative control (its
+//     circle region must NOT be red-dominant). The manifest frames
+//     dir must be deleted after completion, and the review count
+//     reaches 2.
 //   Leg E (map-only): enqueue the fixture captionsOn=false + manifest
-//     → succeeded + noSpeech=false, output differs from Leg B (map
-//     circle, no captions), frames dir deleted, review +1. (Fix-round
-//     Finding 3: this coverage moved here from mock unit cases.)
+//     → succeeded + noSpeech=false with the "Map ready" stage,
+//     snapshot-red pixels in the circle region, frames dir deleted,
+//     review +1. (Fix-round Finding 3: this coverage moved here
+//     from mock unit cases.)
 //   Leg F (no-speech + manifest): enqueue Leg A's silent take
 //     captionsOn=true + manifest → the runner burns map-only:
 //     succeeded + noSpeech=false, output != the silent take, frames
@@ -345,6 +351,7 @@ void main() {
 
         // ---- Leg B: burn ------------------------------------------
         List<int>? burnOutputBytes;
+        String? burnOutputPath;
         try {
           final File fixture = File(_fixturePath);
           expect(
@@ -401,6 +408,28 @@ void main() {
           // Kept for Leg D: the captions+map burn of the same fixture
           // must differ byte-for-byte from this captions-only burn.
           burnOutputBytes = output.readAsBytesSync();
+          // Negative control for the pixel proof (Stage 4 Finding
+          // 3): this captions-only burn's map-circle region must
+          // NOT be red-dominant, so Leg D/E/I's red assertions
+          // discriminate compositing from the fixture's own pixels.
+          burnOutputPath = job.output;
+          final ({double r, double g, double b}) control =
+              await _mapCircleMeanRgb(burnOutputPath!);
+          (legs()['burn']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': control.r,
+            'g': control.g,
+            'b': control.b,
+          };
+          expect(
+            control.r - control.g,
+            lessThan(110),
+            reason: 'burn leg: captions-only output is already '
+                'red-dominant in the map-circle region '
+                '(r=${control.r} g=${control.g} b=${control.b}) — '
+                'the pixel proof could not discriminate. '
+                'Payload: $dump',
+          );
           // The review prompt fires from the app's 1 s _jobPoll diff;
           // give it up to 10 s after terminal, pumping frames.
           final DateTime reviewDeadline = DateTime.now().add(
@@ -412,6 +441,12 @@ void main() {
             await Future<void>.delayed(const Duration(seconds: 1));
           }
           legs()['burn'] = await _payload(jobs, job, review.requests);
+          (legs()['burn']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': control.r,
+            'g': control.g,
+            'b': control.b,
+          };
           expect(
             review.requests,
             1,
@@ -479,11 +514,13 @@ void main() {
             isTrue,
             reason: 'map leg: speech fixture missing at $_fixturePath',
           );
-          // Test-written manifest: three solid-color snapshots across
+          // Test-written manifest: three solid-red snapshots across
           // the take. The native burner draws the snapshot into the
-          // top-left circle, so any valid PNG proves the manifest
-          // reached the burn; the byte difference vs Leg B is the
-          // observable.
+          // top-left circle; the proof decodes a frame of the
+          // burned output and asserts the snapshot red inside the
+          // circle region (Stage 4 Finding 3) — the pale fallback
+          // disc (#E8F0E4) and a captions-only re-encode both fail
+          // that assertion.
           final Directory framesDir = Directory('$_tempDir/map_frames_legd');
           if (framesDir.existsSync()) {
             await framesDir.delete(recursive: true);
@@ -559,8 +596,25 @@ void main() {
                 'to the captions-only burn — the manifest did not '
                 'reach the burn. Payload: $dump',
           );
-          // The runner deletes the frames dir after a successful
-          // burn (foreground parity).
+          // The snapshot pixels are in the frame (Stage 4 Finding
+          // 3): byte-difference alone cannot prove compositing, so
+          // decode the output and assert red dominance in the
+          // map-circle region. Leg B's output is the negative
+          // control (asserted not red-dominant there).
+          expect(
+            burnOutputPath,
+            isNotNull,
+            reason: 'map leg: Leg B output path was not captured',
+          );
+          final ({double r, double g, double b}) mapCircle =
+              await _expectMapCircleRed(
+            job.output!,
+            leg: 'map',
+            evidence: legs()['map']! as Map<String, Object?>,
+            dump: dump,
+          );
+          // The worker deletes the frames dir after the complete
+          // write persists (Stage 4 Finding 1).
           expect(
             framesDir.existsSync(),
             isFalse,
@@ -577,6 +631,12 @@ void main() {
             await Future<void>.delayed(const Duration(seconds: 1));
           }
           legs()['map'] = await _payload(jobs, job, review.requests);
+          (legs()['map']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': mapCircle.r,
+            'g': mapCircle.g,
+            'b': mapCircle.b,
+          };
           expect(
             review.requests,
             2,
@@ -618,6 +678,18 @@ void main() {
                 'not noSpeech. Payload: $dump',
           );
           expect(
+            job.stage,
+            'Map ready',
+            reason: 'map-only leg: terminal stage must name the '
+                'map, never captions. Payload: $dump',
+          );
+          expect(
+            job.captionsOn,
+            isFalse,
+            reason: 'map-only leg: payload must carry '
+                'captionsOn=false. Payload: $dump',
+          );
+          expect(
             job.output,
             isNot(_fixturePath),
             reason: 'map-only leg: output must be the burned file. '
@@ -637,6 +709,17 @@ void main() {
                 'captions-only burn — the map did not reach the '
                 'burn (or captions leaked in). Payload: $dump',
           );
+          // Pixel proof (Stage 4 Finding 3): the snapshot red must
+          // be inside the map-circle region of the decoded output
+          // — the native map-only path composited the snapshots,
+          // not a fallback disc or a captions-only re-encode.
+          final ({double r, double g, double b}) mapCircle =
+              await _expectMapCircleRed(
+            job.output!,
+            leg: 'maponly',
+            evidence: legs()['maponly']! as Map<String, Object?>,
+            dump: dump,
+          );
           expect(
             framesDir.existsSync(),
             isFalse,
@@ -645,6 +728,12 @@ void main() {
           );
           await _expectReview(tester, review, reviewBefore + 1, 'maponly');
           legs()['maponly'] = await _payload(jobs, job, review.requests);
+          (legs()['maponly']! as Map<String, Object?>)['mapCircle'] =
+              <String, Object?>{
+            'r': mapCircle.r,
+            'g': mapCircle.g,
+            'b': mapCircle.b,
+          };
           await writeEvidence('maponly');
         } catch (_) {
           await writeEvidence('maponly-failed');
@@ -975,6 +1064,16 @@ void main() {
                 'captions-only burn — the real map did not burn. '
                 'Payload: $dump',
           );
+          // Pixel proof (Stage 4 Finding 3): the retry burned the
+          // real snapshots — red dominance in the circle region,
+          // which a fallback-disc burn cannot satisfy.
+          final ({double r, double g, double b}) mapCircle =
+              await _expectMapCircleRed(
+            job.output!,
+            leg: 'retrykeeps',
+            evidence: legs()['retrykeeps']! as Map<String, Object?>,
+            dump: dump,
+          );
           expect(
             framesDir.existsSync(),
             isFalse,
@@ -986,6 +1085,11 @@ void main() {
           legs()['retrykeeps'] = <String, Object?>{
             ...await _payload(jobs, job, review.requests),
             'sweepSurvived': true,
+            'mapCircle': <String, Object?>{
+              'r': mapCircle.r,
+              'g': mapCircle.g,
+              'b': mapCircle.b,
+            },
           };
           await writeEvidence('retrykeeps');
         } catch (_) {
@@ -1148,6 +1252,112 @@ void main() {
     // 1–3 min.
     timeout: const Timeout(Duration(minutes: 85)),
   );
+}
+
+/// Decode one frame of [videoPath] through the app's thumbnail
+/// channel (native MediaMetadataRetriever, frame at 1500 ms — the
+/// tMs=1000 snapshot is in effect) and return the mean RGB inside
+/// the map-circle region. Geometry mirrors MapRenderer (design
+/// §4): diameter = w*120/412, padding = w*16/412 on both axes,
+/// circle at (padding, padding). The sampled square is the
+/// circle's inner ±20%-of-diameter box around its center — safely
+/// inside the circle, away from edge anti-aliasing and from the
+/// fallback disc's N badge at the top. The frame is decoded at
+/// maxWidth 640 (the fixture's native width), so the region math
+/// runs on real pixels.
+Future<({double r, double g, double b})> _mapCircleMeanRgb(
+    String videoPath) async {
+  const MethodChannel thumbnailChannel =
+      MethodChannel('dual_cameras_example/thumbnail');
+  final Uint8List? jpeg = await thumbnailChannel.invokeMethod<Uint8List>(
+    'videoThumbnail',
+    <String, Object?>{
+      'path': videoPath,
+      'maxWidth': 640,
+      'quality': 100,
+      'timeMs': 1500,
+    },
+  );
+  if (jpeg == null) {
+    fail('map pixel proof: thumbnail channel returned no frame for '
+        '$videoPath');
+  }
+  final ui.Codec codec = await ui.instantiateImageCodec(jpeg);
+  final ui.FrameInfo frame = await codec.getNextFrame();
+  final ui.Image image = frame.image;
+  final ByteData? data =
+      await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  if (data == null) {
+    fail('map pixel proof: could not read decoded frame pixels for '
+        '$videoPath');
+  }
+  final int w = image.width;
+  final int h = image.height;
+  final double d = w * 120 / 412;
+  final double padding = w * 16 / 412;
+  final double cx = padding + d / 2;
+  final double cy = padding + d / 2;
+  final int x0 = (cx - d * 0.2).floor().clamp(0, w - 1);
+  final int x1 = (cx + d * 0.2).ceil().clamp(0, w - 1);
+  final int y0 = (cy - d * 0.2).floor().clamp(0, h - 1);
+  final int y1 = (cy + d * 0.2).ceil().clamp(0, h - 1);
+  double sumR = 0, sumG = 0, sumB = 0;
+  int count = 0;
+  for (int y = y0; y <= y1; y += 2) {
+    for (int x = x0; x <= x1; x += 2) {
+      final int offset = (y * w + x) * 4;
+      sumR += data.getUint8(offset);
+      sumG += data.getUint8(offset + 1);
+      sumB += data.getUint8(offset + 2);
+      count++;
+    }
+  }
+  image.dispose();
+  codec.dispose();
+  return (r: sumR / count, g: sumG / count, b: sumB / count);
+}
+
+/// Assert the solid-red snapshot composited into [videoPath]'s
+/// map-circle region (Stage 4 Finding 3): red dominance the pale
+/// fallback disc (#E8F0E4: r-g = -8) and a captions-only re-encode
+/// cannot satisfy. Records the sampled means into [evidence] and
+/// returns them so the caller can re-record after a payload
+/// refresh.
+Future<({double r, double g, double b})> _expectMapCircleRed(
+  String videoPath, {
+  required String leg,
+  required Map<String, Object?> evidence,
+  required String dump,
+}) async {
+  final ({double r, double g, double b}) mean =
+      await _mapCircleMeanRgb(videoPath);
+  evidence['mapCircle'] = <String, Object?>{
+    'r': mean.r,
+    'g': mean.g,
+    'b': mean.b,
+  };
+  expect(
+    mean.r,
+    greaterThan(190),
+    reason: '$leg leg: map-circle region is not snapshot-red '
+        '(r=${mean.r} g=${mean.g} b=${mean.b}) — the snapshots did '
+        'not composite into the output. Payload: $dump',
+  );
+  expect(
+    mean.r - mean.g,
+    greaterThan(110),
+    reason: '$leg leg: map-circle region lacks red dominance '
+        '(r-g=${mean.r - mean.g}) — fallback disc or missing map. '
+        'Payload: $dump',
+  );
+  expect(
+    mean.r - mean.b,
+    greaterThan(110),
+    reason: '$leg leg: map-circle region lacks red dominance '
+        '(r-b=${mean.r - mean.b}) — fallback disc or missing map. '
+        'Payload: $dump',
+  );
+  return mean;
 }
 
 /// A small solid-red PNG for Leg D's manifest snapshots: the native

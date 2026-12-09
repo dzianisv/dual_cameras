@@ -175,17 +175,25 @@ def cmd_frames(burned_mp4, fixture_mp4, out_prefix):
 # Expected evidence per leg (integration_test/background_job_test.dart).
 # state is exact; noSpeech exact when present; stage/label/error are
 # case-insensitive substrings; sweepSurvived must be true when named.
+# mapCircleRed checks the leg's decoded-frame map-circle mean RGB
+# (Stage 4 Finding 3): True requires snapshot-red dominance
+# (r > 190, r-g > 110, r-b > 110 — the pale fallback disc and a
+# captions-only re-encode cannot satisfy it); False is the negative
+# control (the captions-only burn must NOT be red-dominant).
 EXPECTED_LEGS = {
     "nospeech": {"state": "succeeded", "noSpeech": True},
-    "burn": {"state": "succeeded", "noSpeech": False},
+    "burn": {"state": "succeeded", "noSpeech": False,
+             "mapCircleRed": False},
     "stop": {"state": "cancelled"},
-    "map": {"state": "succeeded", "noSpeech": False},
-    "maponly": {"state": "succeeded", "noSpeech": False},
+    "map": {"state": "succeeded", "noSpeech": False,
+            "mapCircleRed": True},
+    "maponly": {"state": "succeeded", "noSpeech": False,
+                "mapCircleRed": True},
     "nospeechmap": {"state": "succeeded", "noSpeech": False},
     "malformed": {"state": "succeeded", "noSpeech": False},
     "defaultseam": {"state": "succeeded", "noSpeech": True},
     "retrykeeps": {"state": "succeeded", "noSpeech": False,
-                   "sweepSurvived": True},
+                   "sweepSurvived": True, "mapCircleRed": True},
     "retrymissing": {"state": "failed", "error": "frames"},
     "mapfail": {"state": "failed", "stage": "Map burn failed",
                 "label": "Map burn failed"},
@@ -209,7 +217,28 @@ def cmd_legs(proof_path):
             continue
         for key, want in expected.items():
             got = leg.get(key)
-            if key in ("stage", "label", "error"):
+            if key == "mapCircleRed":
+                circle = leg.get("mapCircle") or {}
+                r = circle.get("r")
+                g = circle.get("g")
+                b = circle.get("b")
+                if not all(isinstance(v, (int, float))
+                           for v in (r, g, b)):
+                    failures.append(
+                        f"leg {name}: mapCircle={circle!r} missing "
+                        f"numeric r/g/b — pixel proof not recorded")
+                elif want and not (r > 190 and r - g > 110
+                                   and r - b > 110):
+                    failures.append(
+                        f"leg {name}: mapCircle r={r} g={g} b={b} "
+                        f"is not snapshot-red — snapshots did not "
+                        f"composite (fallback disc or missing map)")
+                elif not want and r - g >= 110:
+                    failures.append(
+                        f"leg {name}: mapCircle r={r} g={g} b={b} "
+                        f"is red-dominant in the captions-only "
+                        f"control — pixel proof cannot discriminate")
+            elif key in ("stage", "label", "error"):
                 if want.lower() not in str(got or "").lower():
                     failures.append(
                         f"leg {name}: {key}={got!r} does not contain "

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:dual_cameras_example/analytics.dart';
 import 'package:dual_cameras_example/captions/background_transcriber.dart';
 import 'package:dual_cameras_example/captions/caption_job_runner.dart';
@@ -15,10 +18,13 @@ import 'package:flutter_test/flutter_test.dart';
 // still exercises the real `runCaptionJob` orchestration and the real
 // `Analytics.capture` path with an injected sink.
 class FakeModelManager extends ModelManager {
+  int ensureCalls = 0;
+
   @override
   Future<WhisperModelFiles> ensureModel({
     required void Function(double progress) onProgress,
   }) async {
+    ensureCalls++;
     onProgress(1);
     return const WhisperModelFiles(
       encoder: 'encoder',
@@ -39,10 +45,13 @@ class FakeTranscriber extends BackgroundTranscriber {
       CaptionWord(text: 'world', start: 0.5, end: 1),
     ],
     this.detectedLanguage = 'en',
+    this.failTranscribe = false,
   });
 
   final List<CaptionWord> words;
   final String detectedLanguage;
+  final bool failTranscribe;
+  int transcribeCalls = 0;
 
   @override
   Future<TranscriptionResult> transcribe({
@@ -51,6 +60,8 @@ class FakeTranscriber extends BackgroundTranscriber {
     required void Function(double) onProgress,
     String language = '',
   }) async {
+    transcribeCalls++;
+    if (failTranscribe) throw StateError('transcribe exploded');
     onProgress(1);
     return TranscriptionResult(
       words: words,
@@ -64,16 +75,35 @@ class FakeTranscriber extends BackgroundTranscriber {
 }
 
 class FakePipeline extends CaptionPipeline {
+  FakePipeline({this.failBurn = false});
+
+  final bool failBurn;
+  int extractCalls = 0;
+  final List<(List<CaptionWord>, MapBurnManifest?)> burns = [];
+
+  /// Whether the manifest's snapshot file existed at burn time —
+  /// the retry proof (Finding 1): a retry must burn real frames,
+  /// not a swept dir's fallback disc.
+  final List<bool> burnFramesPresent = [];
+
   @override
-  Future<String> extractAudio(String mp4Path) async => '/tmp/fake.wav';
+  Future<String> extractAudio(String mp4Path) async {
+    extractCalls++;
+    return '/tmp/fake.wav';
+  }
 
   @override
   Future<String> burnCaptions({
     required String mp4Path,
     required List<CaptionWord> words,
     MapBurnManifest? mapManifest,
-  }) async =>
-      '/tmp/fake-captioned.mp4';
+  }) async {
+    burns.add((words, mapManifest));
+    burnFramesPresent.add(mapManifest != null &&
+        File('${mapManifest.framesDir}/map_0.png').existsSync());
+    if (failBurn) throw StateError('burn exploded');
+    return '/tmp/fake-captioned.mp4';
+  }
 }
 
 void main() {
@@ -110,14 +140,21 @@ void main() {
   }
 
   /// Mock `caption_jobs` channel answering `ready` with a Russian job,
-  /// recording every call. Returns the recorded calls.
-  List<MethodCall> installChannelMock() {
+  /// recording every call. Returns the recorded calls. [readyArgs]
+  /// merge over the defaults (captionsOn / mapManifest legs).
+  List<MethodCall> installChannelMock(
+      {Map<String, Object?> readyArgs = const {}}) {
     final calls = <MethodCall>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(CaptionJobs.channel, (call) async {
       calls.add(call);
       if (call.method == 'ready') {
-        return {'mp4': '/tmp/story.mp4', 'language': 'ru', 'cancelled': false};
+        return {
+          'mp4': '/tmp/story.mp4',
+          'language': 'ru',
+          'cancelled': false,
+          ...readyArgs,
+        };
       }
       return null;
     });
@@ -129,15 +166,39 @@ void main() {
 
   Future<List<MethodCall>> runFakeJob({
     BackgroundTranscriber? transcriber,
+    FakeModelManager? models,
+    FakePipeline? pipeline,
+    Map<String, Object?> readyArgs = const {},
   }) async {
-    final calls = installChannelMock();
+    final calls = installChannelMock(readyArgs: readyArgs);
     await runCaptionJob(
-      models: FakeModelManager(),
+      models: models ?? FakeModelManager(),
       transcriber: transcriber ?? FakeTranscriber(),
-      pipeline: FakePipeline(),
+      pipeline: pipeline ?? FakePipeline(),
     );
     return calls;
   }
+
+  /// A real temp frames dir + manifest JSON for the map legs (the
+  /// runner must NOT delete the dir — native deletes it after the
+  /// complete write persists — so the test needs a real directory
+  /// to observe that it survives the runner).
+  (Directory, String) mapManifestFixture() {
+    final dir = Directory.systemTemp.createTempSync('storycam-mapframes-');
+    addTearDown(() {
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    File('${dir.path}/map_0.png').writeAsBytesSync([1, 2, 3]);
+    final manifest = MapBurnManifest(framesDir: dir.path, frames: const [
+      MapBurnFrame(file: 'map_0.png', tMs: 0, mapVisible: true),
+    ]);
+    return (dir, jsonEncode(manifest.toJson()));
+  }
+
+  List<String> progressStages(List<MethodCall> calls) => [
+        for (final call in calls.where((c) => c.method == 'progress'))
+          (call.arguments as Map)['stage'] as String,
+      ];
 
   test('Stop before ready acknowledges cancellation without preparing a model',
       () async {
@@ -161,8 +222,7 @@ void main() {
     await initAnalyticsForTest();
     final calls = await runFakeJob();
 
-    final done =
-        seen.where((event) => event.$1 == 'captions_done').toList();
+    final done = seen.where((event) => event.$1 == 'captions_done').toList();
     expect(done, hasLength(1));
     expect(done.single.$2['word_count'], 2);
     expect(done.single.$2['language'], 'en');
@@ -228,5 +288,188 @@ void main() {
     calls = await runFakeJob();
     expect(calls.last.method, 'complete');
     expect(calls.last.arguments['noSpeech'], isFalse);
+  });
+
+  test('map-only job burns the map without touching the speech pipeline',
+      () async {
+    // Issue #139 flip: captions off + a map manifest queues a
+    // map-only job. The runner must skip model/extract/transcribe,
+    // burn the map, complete as a burn success, and emit no
+    // captions_done. The frames dir survives the runner (Finding 1:
+    // native deletes it after the complete write persists).
+    await initAnalyticsForTest();
+    final (dir, manifestJson) = mapManifestFixture();
+    final models = FakeModelManager();
+    final transcriber = FakeTranscriber();
+    final pipeline = FakePipeline();
+    final calls = await runFakeJob(
+      models: models,
+      transcriber: transcriber,
+      pipeline: pipeline,
+      readyArgs: {'captionsOn': false, 'mapManifest': manifestJson},
+    );
+    expect(models.ensureCalls, 0);
+    expect(transcriber.transcribeCalls, 0);
+    expect(pipeline.extractCalls, 0);
+    expect(pipeline.burns, hasLength(1));
+    expect(pipeline.burns.single.$1, isEmpty);
+    expect(pipeline.burns.single.$2?.framesDir, dir.path);
+    expect(pipeline.burns.single.$2?.frames.single.file, 'map_0.png');
+    expect(progressStages(calls), contains('Adding map to video'));
+    expect(progressStages(calls), isNot(contains('Adding captions to video')));
+    expect(calls.last.method, 'complete');
+    expect(calls.last.arguments['path'], '/tmp/fake-captioned.mp4');
+    expect(calls.last.arguments['noSpeech'], isFalse);
+    expect(calls.last.arguments['mapOnly'], isTrue);
+    expect(seen.where((event) => event.$1 == 'captions_done'), isEmpty);
+    expect(dir.existsSync(), isTrue,
+        reason: 'runner leaves the frames dir for native deletion '
+            'after the complete write persists (Finding 1)');
+  });
+
+  test('no-speech take with a manifest burns map-only, not noSpeech', () async {
+    // Foreground parity: words empty + manifest present burns the
+    // map and completes noSpeech=false (the review prompt fires);
+    // only words-empty WITHOUT a manifest stays noSpeech=true.
+    await initAnalyticsForTest();
+    final (dir, manifestJson) = mapManifestFixture();
+    final pipeline = FakePipeline();
+    final calls = await runFakeJob(
+      transcriber: FakeTranscriber(words: const [], detectedLanguage: ''),
+      pipeline: pipeline,
+      readyArgs: {'captionsOn': true, 'mapManifest': manifestJson},
+    );
+    expect(pipeline.burns, hasLength(1));
+    expect(pipeline.burns.single.$1, isEmpty);
+    expect(pipeline.burns.single.$2?.framesDir, dir.path);
+    expect(progressStages(calls), contains('Adding map to video'));
+    expect(calls.last.method, 'complete');
+    expect(calls.last.arguments['path'], '/tmp/fake-captioned.mp4');
+    expect(calls.last.arguments['noSpeech'], isFalse);
+    expect(calls.last.arguments['mapOnly'], isTrue);
+    expect(seen.where((event) => event.$1 == 'captions_done'), isEmpty);
+    expect(dir.existsSync(), isTrue,
+        reason: 'runner leaves the frames dir for native (Finding 1)');
+  });
+
+  test('captions and map burn in one pass with analytics', () async {
+    await initAnalyticsForTest();
+    final (dir, manifestJson) = mapManifestFixture();
+    final pipeline = FakePipeline();
+    final calls = await runFakeJob(
+      pipeline: pipeline,
+      readyArgs: {'captionsOn': true, 'mapManifest': manifestJson},
+    );
+    expect(pipeline.burns, hasLength(1));
+    expect(pipeline.burns.single.$1, hasLength(2));
+    expect(pipeline.burns.single.$2?.framesDir, dir.path);
+    expect(progressStages(calls), contains('Adding captions to video'));
+    expect(calls.last.method, 'complete');
+    expect(calls.last.arguments['noSpeech'], isFalse);
+    expect(calls.last.arguments['mapOnly'], isFalse);
+    expect(seen.where((event) => event.$1 == 'captions_done'), hasLength(1));
+    expect(dir.existsSync(), isTrue,
+        reason: 'runner leaves the frames dir for native (Finding 1)');
+  });
+
+  test('malformed manifest degrades to a captions-only burn', () async {
+    final pipeline = FakePipeline();
+    final calls = await runFakeJob(
+      pipeline: pipeline,
+      readyArgs: {'captionsOn': true, 'mapManifest': '{not json'},
+    );
+    expect(pipeline.burns, hasLength(1));
+    expect(pipeline.burns.single.$2, isNull);
+    expect(calls.last.method, 'complete');
+    expect(calls.last.arguments['noSpeech'], isFalse);
+  });
+
+  test('failed burn keeps the frames dir and a retry burns real frames',
+      () async {
+    // Finding 1: a failed job's frames dir must survive for Retry —
+    // the runner never deletes it, and the retry's burn finds the
+    // snapshots (not a swept dir that would burn the fallback disc).
+    final (dir, manifestJson) = mapManifestFixture();
+    final failing = FakePipeline(failBurn: true);
+    var calls = await runFakeJob(
+      pipeline: failing,
+      readyArgs: {'captionsOn': true, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'failed');
+    // Finding 4: words were being burned -> not a map-only
+    // failure; native labels it a caption failure.
+    expect(calls.last.arguments['mapOnly'], isFalse);
+    expect(dir.existsSync(), isTrue,
+        reason: 'failed job keeps its frames dir for Retry');
+    expect(File('${dir.path}/map_0.png').existsSync(), isTrue);
+    // Retry: the same manifest burns again, snapshots present.
+    final retrying = FakePipeline();
+    calls = await runFakeJob(
+      pipeline: retrying,
+      readyArgs: {'captionsOn': true, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'complete');
+    expect(retrying.burns.single.$2?.framesDir, dir.path);
+    expect(retrying.burnFramesPresent, [isTrue],
+        reason: 'retry burns the real snapshots');
+  });
+
+  test('no-speech burn failure reports the map-only outcome', () async {
+    // Finding 4 headline case: captions ON + no speech + manifest,
+    // burn fails -> native must read "Map burn failed" (foreground
+    // parity), which keys on the runner's mapOnly decision.
+    final (dir, manifestJson) = mapManifestFixture();
+    final calls = await runFakeJob(
+      transcriber: FakeTranscriber(words: const [], detectedLanguage: ''),
+      pipeline: FakePipeline(failBurn: true),
+      readyArgs: {'captionsOn': true, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'failed');
+    expect(calls.last.arguments['mapOnly'], isTrue);
+    expect(dir.existsSync(), isTrue,
+        reason: 'failed map burn keeps its frames for Retry');
+  });
+
+  test('map-only burn failure reports mapOnly=true', () async {
+    final (dir, manifestJson) = mapManifestFixture();
+    final calls = await runFakeJob(
+      pipeline: FakePipeline(failBurn: true),
+      readyArgs: {'captionsOn': false, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'failed');
+    expect(calls.last.arguments['mapOnly'], isTrue);
+    expect(dir.existsSync(), isTrue);
+  });
+
+  test('pre-burn failure reports mapOnly=false', () async {
+    // A transcription failure is a caption failure even with a
+    // manifest present: the burn never started.
+    final (dir, manifestJson) = mapManifestFixture();
+    final calls = await runFakeJob(
+      transcriber: FakeTranscriber(failTranscribe: true),
+      readyArgs: {'captionsOn': true, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'failed');
+    expect(calls.last.arguments['mapOnly'], isFalse);
+    expect(dir.existsSync(), isTrue);
+  });
+
+  test('missing frames fail honestly instead of burning fallback discs',
+      () async {
+    // Finding 1 honest-failure guard: a retry whose frames are
+    // gone must fail, never burn fallback discs and report
+    // success. The burn is not even attempted.
+    final (dir, manifestJson) = mapManifestFixture();
+    File('${dir.path}/map_0.png').deleteSync();
+    final pipeline = FakePipeline();
+    final calls = await runFakeJob(
+      pipeline: pipeline,
+      readyArgs: {'captionsOn': false, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'failed');
+    expect(calls.last.arguments['error'], contains('Map frames missing'));
+    expect(calls.last.arguments['mapOnly'], isTrue);
+    expect(pipeline.burns, isEmpty,
+        reason: 'no burn attempted without its snapshots');
   });
 }

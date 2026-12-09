@@ -189,6 +189,10 @@ Future<void> runCaptionJob({
         // report success with blank discs. Fail the job instead.
         await _validateMapFrames(manifest);
       }
+      // Foreground checks aborted right before the burn; mirror it
+      // so a cancel landing after the last stage boundary does not
+      // run the full burn first.
+      checkCancelled();
       final output = await captionPipeline.burnCaptions(
         mp4Path: mp4,
         words: words,
@@ -226,20 +230,14 @@ Future<void> runCaptionJob({
         // (foreground parity, N-G).
         'mapOnly': mapOnly,
       });
-      if (manifest != null) {
-        // Delete the frames dir only now that `complete` has
-        // returned — the worker persists the succeeded record
-        // before replying, so the outcome is durable (Stage 4
-        // Finding 1b). Deleting before `complete` (the old order)
-        // left a window where the job settled failed with its
-        // frames already gone, and a retry burned fallback discs.
-        // A throw anywhere above leaves the dir for the retry;
-        // the worker also deletes it after persisting success, so
-        // a runner death here cannot leak it past the next sweep.
-        try {
-          await Directory(manifest.framesDir).delete(recursive: true);
-        } catch (_) {}
-      }
+      // The frames dir is NOT deleted here (Stage 4 Findings 1+6):
+      // the worker deletes it after the `complete` write persists,
+      // validating that it is a map_frames_* dir under the cache
+      // dir before the recursive delete. The runner deleting the
+      // persisted manifest's dir unvalidated — or before the
+      // outcome is durable — is what let a retry burn fallback
+      // discs and report success. A throw anywhere above leaves
+      // the dir guarded for the retry.
     }
   } catch (error) {
     await _breadcrumb('runner-failed: $error');

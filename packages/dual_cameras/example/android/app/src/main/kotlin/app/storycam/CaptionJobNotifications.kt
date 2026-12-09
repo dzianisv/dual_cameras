@@ -59,7 +59,20 @@ object CaptionJobNotifications {
         val progress = record.progress.coerceIn(0, 100)
         return NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Adding captions")
+            // Stage 4 Finding 4: a map-only job's progress
+            // notification names the map burn (foreground titles it
+            // "Adding map to video"), never captions — including a
+            // captions-on job whose burn is map-only (stage
+            // "Adding map to video").
+            .setContentTitle(
+                if (!record.captionsOn ||
+                    record.stage == "Adding map to video"
+                ) {
+                    "Adding map to video"
+                } else {
+                    "Adding captions"
+                }
+            )
             .setContentText("${record.stage} · $progress%")
             .setProgress(100, progress, false)
             .setOngoing(true)

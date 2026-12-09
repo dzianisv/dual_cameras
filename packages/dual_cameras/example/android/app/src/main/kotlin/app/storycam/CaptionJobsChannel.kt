@@ -30,9 +30,16 @@ object CaptionJobScheduler {
 
     // Terminal stage wording from the record's burn decision
     // (Stage 4 Finding 2): a map-only burn never takes the
-    // caption label. Mirrors CaptionJobWorker's helpers.
+    // caption label. Mirrors CaptionJobWorker's helpers,
+    // including the native-settled derivation: a last stage of
+    // "Adding map to video" means the map burn was in flight
+    // with no words (Stage 4 Finding 4).
+    private fun isMapBurnFailure(record: CaptionJobStore.Record): Boolean =
+        record.mapOnly || !record.captionsOn ||
+            record.stage == "Adding map to video"
+
     private fun failedStage(record: CaptionJobStore.Record): String =
-        if (record.mapOnly || !record.captionsOn) {
+        if (isMapBurnFailure(record)) {
             "Map burn failed"
         } else {
             "Captions failed"
@@ -144,6 +151,7 @@ object CaptionJobScheduler {
                                 it.state = CaptionJobStore.State.CANCELLED
                                 it.stage = stoppedStage(it)
                             } else {
+                                if (isMapBurnFailure(it)) it.mapOnly = true
                                 it.state = CaptionJobStore.State.FAILED
                                 it.stage = failedStage(it)
                                 it.error = "Caption job was interrupted. " +
@@ -156,6 +164,7 @@ object CaptionJobScheduler {
                     state == WorkInfo.State.SUCCEEDED -> {
                     CaptionJobStore.update(context, record.id) {
                         if (!CaptionJobStore.State.isTerminal(it.state)) {
+                            if (isMapBurnFailure(it)) it.mapOnly = true
                             it.state = CaptionJobStore.State.FAILED
                             it.stage = failedStage(it)
                             it.error = "Caption job was interrupted. " +

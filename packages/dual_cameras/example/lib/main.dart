@@ -260,7 +260,15 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   // down a healthy session and kill a live recording. Only a real
   // backgrounding (`paused`/`hidden`) arms the resume re-init.
   bool _wasBackgrounded = false;
-  bool _refreshingJobs = false;
+  // In-flight job-list load, shared by the 1 s poll and callers that
+  // need a FRESH list (the map stale-dir sweep, Stage 4 Finding 2):
+  // awaiting this future returns the load already running instead of
+  // the possibly-empty cache an early-return would leave behind.
+  Future<List<CaptionJob>?>? _jobsRefresh;
+  // POST_NOTIFICATIONS is requested once per session on the
+  // background path (Stage 4 Finding 5): at the first background
+  // enqueue, or when captions are toggled on — never on every take.
+  bool _notificationPermissionRequested = false;
   bool _notificationsEnabled = true;
   final Set<String> _pendingJobActions = {};
   String? _jobError;
@@ -732,9 +740,18 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         Timer.periodic(const Duration(seconds: 1), (_) => _refreshJobs());
   }
 
-  Future<void> _refreshJobs() async {
-    if (_refreshingJobs || !mounted) return;
-    _refreshingJobs = true;
+  /// Load the job list, sharing one in-flight load between the poll
+  /// and fresh-list callers. Returns the loaded jobs, or null when
+  /// the load failed (or the screen is gone) — callers that must not
+  /// act on a stale list (the stale-dir sweep) skip on null.
+  Future<List<CaptionJob>?> _refreshJobs() {
+    if (!mounted) return Future<List<CaptionJob>?>.value(null);
+    return _jobsRefresh ??= _loadJobs().whenComplete(() {
+      _jobsRefresh = null;
+    });
+  }
+
+  Future<List<CaptionJob>?> _loadJobs() async {
     try {
       final jobs = await _jobs.list();
       final enabled = await _jobs.notificationsEnabled();
@@ -753,7 +770,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         _notificationsEnabled = enabled;
         _jobLoadError = null;
       });
-      if (!mounted) return;
+      if (!mounted) return jobs;
       for (final job in jobs) {
         final wasActive = previous[job.id]?.active ?? false;
         if (wasActive &&
@@ -782,12 +799,35 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           }
         }
       }
+      return jobs;
     } catch (_) {
       _update(() => _jobLoadError =
           'Could not load caption jobs. Reopen Captions to retry.');
-    } finally {
-      _refreshingJobs = false;
+      return null;
     }
+  }
+
+  /// Request POST_NOTIFICATIONS once per session on the background
+  /// path (Stage 4 Finding 5). Captions default ON, so the toggle-on
+  /// request alone never fires for a fresh install — the pre-flip
+  /// foreground notifier requested at first use, and the background
+  /// path mirrors that at the first enqueue. A denial (or a request
+  /// failure) never blocks a job: jobs still run and the in-app
+  /// cards still show progress; only the toggle-on path surfaces
+  /// the error.
+  Future<void> _ensureBackgroundNotificationPermission(
+      {bool surfaceError = false}) async {
+    if (!_usesBackgroundJobs || _notificationPermissionRequested) return;
+    _notificationPermissionRequested = true;
+    try {
+      await Permission.notification.request();
+    } catch (_) {
+      if (surfaceError) {
+        _update(() => _jobError =
+            'Could not request notifications. Enable them in Android settings.');
+      }
+    }
+    await _refreshJobs();
   }
 
   Future<void> _toggleCaptions(bool value) async {
@@ -795,13 +835,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     // Issue #139: persist the choice so it survives restarts.
     _updateSettings(_settings.copyWith(captionsEnabled: value));
     if (value && _usesBackgroundJobs) {
-      try {
-        await Permission.notification.request();
-      } catch (_) {
-        _update(() => _jobError =
-            'Could not request notifications. Enable them in Android settings.');
-      }
-      await _refreshJobs();
+      await _ensureBackgroundNotificationPermission(surfaceError: true);
     }
   }
 
@@ -1306,19 +1340,34 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       // when the in-memory set is empty. A succeeded job's dir was
       // deleted when its success was recorded; a leftover is stale
       // and swept here.
-      final guardedJobMapDirs = {
-        for (final job in _backgroundJobs)
-          if (job.state != 'succeeded' && job.mapFramesDir != null)
-            job.mapFramesDir!,
-      };
-      for (final e in cache.listSync()) {
-        if (e is Directory &&
-            e.path.contains('map_frames_') &&
-            !_pendingMapDirs.contains(e.path) &&
-            !guardedJobMapDirs.contains(e.path)) {
-          try {
-            await e.delete(recursive: true);
-          } catch (_) {}
+      // The job list is loaded FRESH here (awaited, sharing any
+      // in-flight poll load), never read from the _backgroundJobs
+      // cache (Stage 4 Finding 2): after a restart the cache is
+      // empty until the first poll lands, and sweeping on it would
+      // delete a queued job's frames. When the fresh load fails the
+      // sweep is skipped entirely — a stale dir waits for the next
+      // take.
+      List<CaptionJob>? freshJobs;
+      var sweep = true;
+      if (_usesBackgroundJobs) {
+        freshJobs = await _refreshJobs();
+        sweep = freshJobs != null;
+      }
+      if (sweep) {
+        final guardedJobMapDirs = {
+          for (final job in freshJobs ?? const <CaptionJob>[])
+            if (job.state != 'succeeded' && job.mapFramesDir != null)
+              job.mapFramesDir!,
+        };
+        for (final e in cache.listSync()) {
+          if (e is Directory &&
+              e.path.contains('map_frames_') &&
+              !_pendingMapDirs.contains(e.path) &&
+              !guardedJobMapDirs.contains(e.path)) {
+            try {
+              await e.delete(recursive: true);
+            } catch (_) {}
+          }
         }
       }
       _mapFramesDir = Directory('${cache.path}/map_frames_$_mapTakeId');
@@ -1775,6 +1824,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     if (captions || mapManifest != null) {
       if (_usesBackgroundJobs) {
         backgroundJobOwnsReview = true;
+        // Stage 4 Finding 5: first background enqueue is this
+        // path's first notification use — request POST_NOTIFICATIONS
+        // here (once per session), mirroring the foreground
+        // notifier's first-use request. Denial never blocks the
+        // enqueue.
+        await _ensureBackgroundNotificationPermission();
         try {
           // Issue #50: retain the enqueued id so Delete can cancel the
           // job for this video through _jobAction (it was discarded).

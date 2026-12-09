@@ -13,7 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'widget_test.dart' show FakeCamera, FakeModelManager, FakeReviewPrompt;
+import 'widget_test.dart'
+    show FakeCamera, FakeMapLocationService, FakeModelManager, FakeReviewPrompt;
 
 class FakeJobs extends CaptionJobs {
   List<CaptionJob> jobs = [];
@@ -27,6 +28,8 @@ class FakeJobs extends CaptionJobs {
       opened = [],
       shared = [],
       retried = [];
+  final List<bool> enqueuedCaptionsOn = [];
+  final List<MapBurnManifest?> enqueuedManifests = [];
   Completer<void>? cancelGate;
   @override
   Future<List<CaptionJob>> list() async {
@@ -37,10 +40,6 @@ class FakeJobs extends CaptionJobs {
   @override
   Future<bool> notificationsEnabled() async => notifications;
   @override
-  // Signature tracks CaptionJobs.enqueue (#139 flip added
-  // captionsOn/mapManifest); the map-leg assertions live in the
-  // integration proof, so the fake records only what the
-  // remaining cases assert.
   Future<String> enqueue(String mp4,
       {String language = '',
       bool captionsOn = true,
@@ -48,6 +47,8 @@ class FakeJobs extends CaptionJobs {
     if (failEnqueue) throw StateError('enqueue failed');
     enqueued.add(mp4);
     enqueuedLanguages.add(language);
+    enqueuedCaptionsOn.add(captionsOn);
+    enqueuedManifests.add(mapManifest);
     return 'new-job';
   }
 
@@ -137,12 +138,15 @@ void main() {
 
   Future<void> launch(WidgetTester tester,
       {CameraSettingsStore? cameraSettingsStore,
-      ReviewPrompt? reviewPrompt}) async {
+      ReviewPrompt? reviewPrompt,
+      bool? backgroundCaptions = true,
+      bool withMap = false}) async {
     await tester.pumpWidget(DemoApp(
         modelManager: model,
         captionJobs: jobs,
-        backgroundCaptions: true,
+        backgroundCaptions: backgroundCaptions,
         cameraSettingsStore: cameraSettingsStore,
+        mapLocationService: withMap ? FakeMapLocationService() : null,
         reviewPrompt: reviewPrompt));
     await tester.pumpAndSettle();
     addTearDown(() async {
@@ -417,6 +421,115 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  // Permission-request counting (Finding 5): replaces the setUp
+  // permission mock with one that records every requested permission
+  // value (camera=1, microphone=7, notification=17) and grants all
+  // but, optionally, notifications.
+  List<int> requestedPermissions = [];
+  void countPermissionRequests({bool grantNotification = true}) {
+    requestedPermissions = [];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('flutter.baseflow.com/permissions/methods'),
+            (call) async {
+      if (call.method == 'requestPermissions') {
+        final values = (call.arguments as List).cast<int>();
+        requestedPermissions.addAll(values);
+        return {
+          for (final value in values)
+            value: (value == 17 && !grantNotification) ? 0 : 1
+        };
+      }
+      if (call.method == 'checkPermissionStatus') {
+        final value = call.arguments as int;
+        return (value == 1 || value == 7) ? 1 : 0;
+      }
+      return null;
+    });
+  }
+
+  int notificationRequests() =>
+      requestedPermissions.where((value) => value == 17).length;
+
+  // Real temp dir + channel mocks for map-capture takes (same setup
+  // as the map-only test below): path_provider points at the temp
+  // dir so frames dirs are real, the thumbnail channel answers, and
+  // /tmp/story.mp4 exists for the save path.
+  Directory installMapCaptureMocks() {
+    final tempDir = Directory.systemTemp.createTempSync('storycam-bg-map-');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (call) async {
+      if (call.method == 'getTemporaryDirectory') return tempDir.path;
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'), null));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/thumbnail'),
+            (call) async => base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/thumbnail'), null));
+    File('/tmp/story.mp4').writeAsStringSync('fake-video');
+    addTearDown(() {
+      final file = File('/tmp/story.mp4');
+      if (file.existsSync()) file.deleteSync();
+    });
+    return tempDir;
+  }
+
+  // Record one map take: start, wait for THIS take's snapshot to
+  // land fully (PNG count grows past the pre-take count, newest
+  // file's size stable), stop, wait for the enqueue.
+  Future<void> recordMapTake(
+      WidgetTester tester, Directory tempDir, int expectedEnqueues) async {
+    List<File> pngs() => tempDir
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.contains('map_') && f.path.endsWith('.png'))
+        .toList()
+      ..sort((a, b) => a.path.compareTo(b.path));
+    final before = pngs().length;
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    // _mapStartCapture now awaits a fresh job list + real sweep IO
+    // before the snapshot tick starts, and the tick is a fake-async
+    // periodic timer: advance fake time each iteration (pump with a
+    // duration) alongside the real-IO waits, with a generous budget.
+    var stable = false;
+    var lastBytes = -1;
+    for (var i = 0; !stable && i < 150; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump(const Duration(milliseconds: 100));
+      final files = pngs();
+      if (files.length <= before) continue;
+      final bytes = files.last.lengthSync();
+      if (bytes > 0 && bytes == lastBytes) stable = true;
+      lastBytes = bytes;
+    }
+    expect(stable, isTrue, reason: 'no map snapshot landed for this take');
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    for (var i = 0; jobs.enqueued.length < expectedEnqueues && i < 50; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    expect(jobs.enqueued.length, expectedEnqueues);
+  }
+
   testWidgets(
       'background burn success requests the review once at completion, not at save',
       (tester) async {
@@ -574,6 +687,283 @@ void main() {
     await pollJobs(tester);
     expect(review.requests, 0);
     expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'captions off with the map on enqueues a map-only job (issue #139 flip)',
+      (tester) async {
+    // The flip's new leg: a map-only take (captions off, location
+    // circle on) must queue a background job carrying captionsOn=false
+    // + the manifest — before the flip it got no burn at all in the
+    // background variant (N-F). The frames dir stays guarded while
+    // the job has not succeeded, the save does not request the
+    // review, and once the job succeeds the next take's stale sweep
+    // may delete the dir (on device native deletes it at the
+    // complete write; the sweep is the backstop).
+    final review = FakeReviewPrompt();
+    final tempDir = Directory.systemTemp.createTempSync('storycam-bg-maponly-');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'),
+            (call) async {
+      if (call.method == 'getTemporaryDirectory') return tempDir.path;
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/path_provider'), null));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/thumbnail'),
+            (call) async => base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/thumbnail'), null));
+    File('/tmp/story.mp4').writeAsStringSync('fake-video');
+    addTearDown(() {
+      final file = File('/tmp/story.mp4');
+      if (file.existsSync()) file.deleteSync();
+    });
+    await launch(tester,
+        cameraSettingsStore: captionsOffStore(),
+        reviewPrompt: review,
+        withMap: true);
+    expect(find.byKey(const Key('map-circle')), findsOneWidget);
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    // Snapshot capture is real async I/O: wait for the first snapshot
+    // to land fully (same stability wait as the foreground map-only
+    // test in widget_test.dart).
+    var snapshotBytes = 0;
+    var snapshotStable = false;
+    for (var i = 0; !snapshotStable && i < 50; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+      final files = tempDir
+          .listSync(recursive: true)
+          .whereType<File>()
+          .where((f) => f.path.contains('map_') && f.path.endsWith('.png'))
+          .toList();
+      final bytes = files.isEmpty ? 0 : files.first.lengthSync();
+      if (bytes > 0 && bytes == snapshotBytes) snapshotStable = true;
+      snapshotBytes = bytes;
+    }
+    expect(snapshotStable, isTrue, reason: 'no map snapshot landed');
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    for (var i = 0; jobs.enqueued.isEmpty && i < 50; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    // The map-only take queued exactly one job, captions off, with a
+    // manifest naming the take's frames dir.
+    expect(jobs.enqueued, ['/tmp/story.mp4']);
+    expect(jobs.enqueuedCaptionsOn, [false]);
+    final manifest = jobs.enqueuedManifests.single;
+    expect(manifest, isNotNull);
+    expect(manifest!.frames, isNotEmpty);
+    expect(Directory(manifest.framesDir).existsSync(), isTrue,
+        reason: 'frames dir guarded while the job is non-terminal');
+    // The save only queued the burn: no review request yet.
+    expect(review.requests, 0);
+    // Job runs, then succeeds (map burn done): the review fires once,
+    // and the frames-dir guard drops with the terminal state.
+    jobs.jobs = [
+      CaptionJob(
+          id: 'new-job',
+          state: 'running',
+          stage: 'Adding map to video',
+          progress: 80,
+          captionsOn: false,
+          mapManifest: jsonEncode(manifest.toJson()))
+    ];
+    await pollJobs(tester);
+    expect(review.requests, 0);
+    jobs.jobs = [
+      CaptionJob(
+          id: 'new-job',
+          state: 'succeeded',
+          stage: 'Map ready',
+          progress: 100,
+          output: '/tmp/story-map.mp4',
+          captionsOn: false,
+          mapManifest: jsonEncode(manifest.toJson()))
+    ];
+    await pollJobs(tester);
+    expect(review.requests, 1);
+    // Next take: the stale sweep now deletes the finished job's dir.
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    for (var i = 0; Directory(manifest.framesDir).existsSync() && i < 50; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    expect(Directory(manifest.framesDir).existsSync(), isFalse,
+        reason: 'succeeded job dir swept on the next take');
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'failed job frames dir survives takes for Retry; swept after success',
+      (tester) async {
+    // Finding 1: Retry re-queues the same manifest, so a failed
+    // job's frames dir must stay guarded across later takes (the
+    // old terminal-drop let the sweep delete it, and the retry
+    // burned the fallback disc as a fake "Map ready"). Only success
+    // releases the dir.
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final tempDir = installMapCaptureMocks();
+    await launch(tester,
+        cameraSettingsStore: captionsOffStore(), withMap: true);
+    await recordMapTake(tester, tempDir, 1);
+    final manifest = jobs.enqueuedManifests.single!;
+    final framesDir = Directory(manifest.framesDir);
+    expect(framesDir.existsSync(), isTrue);
+    // The job fails: the dir stays guarded.
+    jobs.jobs = [
+      CaptionJob(
+          id: 'new-job',
+          state: 'failed',
+          stage: 'Map burn failed',
+          progress: 80,
+          error: 'burn exploded',
+          captionsOn: false,
+          mapManifest: jsonEncode(manifest.toJson()))
+    ];
+    await pollJobs(tester);
+    // Retry from the sheet re-queues the same job.
+    await sheet(tester);
+    expect(find.textContaining('Map burn failed'), findsWidgets);
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(jobs.retried, ['new-job']);
+    await tester.tap(find.byTooltip('Close Camera settings'));
+    await tester.pumpAndSettle();
+    // Next take: the stale sweep must NOT delete the failed dir.
+    await recordMapTake(tester, tempDir, 2);
+    expect(framesDir.existsSync(), isTrue,
+        reason: 'failed job dir guarded for Retry across takes');
+    expect(
+        File('${framesDir.path}/map_0.png').existsSync() ||
+            framesDir.listSync().isNotEmpty,
+        isTrue,
+        reason: 'the snapshots themselves survive for the retry burn');
+    // The job succeeds: the guard drops and the next take sweeps.
+    jobs.jobs = [
+      CaptionJob(
+          id: 'new-job',
+          state: 'succeeded',
+          stage: 'Map ready',
+          progress: 100,
+          output: '/tmp/story-map.mp4',
+          captionsOn: false,
+          mapManifest: jsonEncode(manifest.toJson()))
+    ];
+    await pollJobs(tester);
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    for (var i = 0; framesDir.existsSync() && i < 50; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    expect(framesDir.existsSync(), isFalse,
+        reason: 'succeeded job dir swept on the next take');
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('stale sweep skips when the fresh job list fails to load',
+      (tester) async {
+    // Finding 2: the sweep must await a fresh list() and skip
+    // entirely when it fails — sweeping on the empty/stale cache
+    // after a restart would delete a queued job's frames.
+    final tempDir = installMapCaptureMocks();
+    final stale = Directory('${tempDir.path}/map_frames_999')
+      ..createSync(recursive: true);
+    File('${stale.path}/map_0.png').writeAsBytesSync([1, 2, 3]);
+    jobs.failList = true;
+    await launch(tester,
+        cameraSettingsStore: captionsOffStore(), withMap: true);
+    await recordMapTake(tester, tempDir, 1);
+    expect(stale.existsSync(), isTrue,
+        reason: 'sweep skipped: the fresh list() failed');
+    // Once the list loads again, the sweep reclaims the stale dir.
+    jobs.failList = false;
+    await recordMapTake(tester, tempDir, 2);
+    expect(stale.existsSync(), isFalse,
+        reason: 'sweep runs once the fresh list loads');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'notification permission is requested once at the first background enqueue',
+      (tester) async {
+    // Finding 5: captions default ON, so a fresh install never
+    // toggles — the default path must request POST_NOTIFICATIONS at
+    // first use (the first enqueue), once per session.
+    countPermissionRequests();
+    await launch(tester);
+    expect(notificationRequests(), 0,
+        reason: 'no request before any job exists');
+    await recordWithCaptions(tester);
+    expect(jobs.enqueued, ['/tmp/story.mp4']);
+    expect(notificationRequests(), 1,
+        reason: 'first enqueue requests the permission');
+    await recordWithCaptions(tester);
+    expect(jobs.enqueued, ['/tmp/story.mp4', '/tmp/story.mp4']);
+    expect(notificationRequests(), 1,
+        reason: 'once per session, never per take');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('denied notification permission still enqueues background jobs',
+      (tester) async {
+    // Finding 5: denial is swallowed gracefully — jobs still run
+    // and no error surfaces on the enqueue path.
+    countPermissionRequests(grantNotification: false);
+    await launch(tester);
+    await recordWithCaptions(tester);
+    expect(jobs.enqueued, ['/tmp/story.mp4']);
+    expect(notificationRequests(), 1);
+    await sheet(tester);
+    expect(
+        find.textContaining('Could not request notifications'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('no injected flag on the host stays foreground (default seam)',
+      (tester) async {
+    // The production default is Platform.isAndroid (issue #139 flip):
+    // widget tests run on the host, where that is false, so a launch
+    // with NO injected flag must take the foreground path — the
+    // recording saves and no background job is enqueued. (The
+    // injected-flag tests above cover the Android background path.)
+    await launch(tester,
+        backgroundCaptions: null, cameraSettingsStore: captionsOffStore());
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    expect(saved.where((method) => method == 'putVideo').length, 1);
+    expect(jobs.enqueued, isEmpty);
     expect(tester.takeException(), isNull);
   });
 }

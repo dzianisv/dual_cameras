@@ -136,19 +136,32 @@ class CaptionJob {
   /// alone (Stage 4 Finding 2).
   bool get _mapBurn => mapOnly || !captionsOn;
 
+  // Terminal labels key on the native stage first: native decides
+  // caption-vs-map failure from the work actually in flight and
+  // writes it into the stage (including native-settled failures
+  // derived from the last burn stage), and the card must not
+  // re-decide it. Payloads without a decided stage fall back to
+  // the runner's persisted mapOnly decision ([_mapBurn]).
   String get label => switch (state) {
         'queued' => captionsOn ? 'Captions queued' : 'Map burn queued',
         'running' => '$stage · $progress%',
         'succeeded' =>
           stage.isEmpty ? (captionsOn ? 'Captions ready' : 'Map ready') : stage,
         'cancelling' =>
-          captionsOn ? 'Stopping captions…' : 'Stopping map burn…',
-        'cancelled' => _mapBurn
-            ? 'Map burn stopped · original kept'
-            : 'Captions stopped · original kept',
-        'failed' => _mapBurn
-            ? 'Map burn failed · original kept'
-            : 'Captions failed · original kept',
+          (stage == 'Stopping captions' || stage == 'Stopping map burn')
+              ? '$stage…'
+              : (_mapBurn ? 'Stopping map burn…' : 'Stopping captions…'),
+        'cancelled' =>
+          (stage == 'Captions stopped' || stage == 'Map burn stopped')
+              ? '$stage · original kept'
+              : (_mapBurn
+                  ? 'Map burn stopped · original kept'
+                  : 'Captions stopped · original kept'),
+        'failed' => (stage == 'Captions failed' || stage == 'Map burn failed')
+            ? '$stage · original kept'
+            : (_mapBurn
+                ? 'Map burn failed · original kept'
+                : 'Captions failed · original kept'),
         _ => stage,
       };
 }

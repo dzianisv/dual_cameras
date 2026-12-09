@@ -159,7 +159,15 @@ class CaptionJobWorker(
 
         val running = CaptionJobStore.update(applicationContext, jobId) {
             it.state = CaptionJobStore.State.RUNNING
-            it.stage = "Preparing speech model"
+            // Stage 4 Finding 4: a map-only job has no speech stage
+            // — its first stage names the burn it is about to run,
+            // so the progress notification never reads "Preparing
+            // speech model" for a job with no speech stage.
+            it.stage = if (it.captionsOn) {
+                "Preparing speech model"
+            } else {
+                "Adding map to video"
+            }
             it.progress = 0
             it.error = null
         } ?: return Result.failure()
@@ -469,8 +477,8 @@ class CaptionJobWorker(
                     // Finding 1b). Doing it here, after the store
                     // write, means no settle-failed window can
                     // strand a retry without its frames; the
-                    // runner deletes it too after this reply, and
-                    // the next take's sweep covers any leftover.
+                    // runner never deletes it, and the next take's
+                    // sweep covers any leftover.
                     deleteMapFrames(updated)
                     CaptionJobNotifications.notifyComplete(applicationContext, updated)
                 }
@@ -585,6 +593,11 @@ class CaptionJobWorker(
         var transitioned = false
         val updated = CaptionJobStore.update(applicationContext, jobId) {
             if (!CaptionJobStore.State.isTerminal(it.state)) {
+                // Native-settled failure (timeout, system stop):
+                // derive the burn decision from the last stage and
+                // persist it, so the notification title keys on the
+                // same decision as the stage (Stage 4 Finding 4).
+                if (isMapBurnFailure(it)) it.mapOnly = true
                 it.state = CaptionJobStore.State.FAILED
                 it.stage = failedStage(it)
                 it.error = error
@@ -603,11 +616,23 @@ class CaptionJobWorker(
      * takes the caption label.
      */
     private fun failedStage(record: CaptionJobStore.Record): String =
-        if (record.mapOnly || !record.captionsOn) {
+        if (isMapBurnFailure(record)) {
             "Map burn failed"
         } else {
             "Captions failed"
         }
+
+    /**
+     * True when a failure is a map burn failure, mirroring
+     * foreground (burn in flight + no words): captions off, the
+     * runner's persisted mapOnly decision, or — for native-settled
+     * failures the runner never reported — a last stage of "Adding
+     * map to video" (the burn-start stage the runner sets exactly
+     * when no words are being burned).
+     */
+    private fun isMapBurnFailure(record: CaptionJobStore.Record): Boolean =
+        record.mapOnly || !record.captionsOn ||
+            record.stage == "Adding map to video"
 
     private fun stoppedStage(record: CaptionJobStore.Record): String =
         if (record.mapOnly || !record.captionsOn) {
@@ -618,16 +643,31 @@ class CaptionJobWorker(
 
     /**
      * Delete the manifest's frames dir after the succeeded outcome
-     * is persisted (Stage 4 Finding 1b). Best-effort: the runner
-     * deletes it too once `complete` returns, and the next take's
-     * stale sweep covers a leftover from a succeeded job.
+     * is persisted (Stage 4 Finding 1b). The runner no longer
+     * deletes it, so the frames outlive every path that can re-run
+     * the burn. The dir comes from persisted store JSON, so
+     * validate before the recursive delete (Stage 4 Finding 6):
+     * only a `map_frames_*` directory directly under the app cache
+     * dir is deleted; anything else is left for the Dart stale
+     * sweep. Best-effort: the sweep covers a leftover from a
+     * succeeded job.
      */
     private fun deleteMapFrames(record: CaptionJobStore.Record) {
         val manifest = record.mapManifest ?: return
         try {
-            val dir = org.json.JSONObject(manifest).optString("dir")
-            if (dir.isNotEmpty()) {
-                java.io.File(dir).deleteRecursively()
+            val dirPath = org.json.JSONObject(manifest).optString("dir")
+            if (dirPath.isEmpty()) return
+            val dir = java.io.File(dirPath).canonicalFile
+            val cacheDir = applicationContext.cacheDir.canonicalFile
+            if (dir.parentFile != cacheDir ||
+                !dir.name.startsWith("map_frames_")
+            ) {
+                Log.w(TAG, "frames dir not deleted (validation): ${dir.path}")
+                return
+            }
+            if (dir.exists()) {
+                val deleted = dir.deleteRecursively()
+                Log.i(TAG, "frames dir deleted=$deleted ${dir.path}")
             }
         } catch (t: Throwable) {
             Log.w(TAG, "map frames cleanup failed for ${record.id}", t)
