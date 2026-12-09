@@ -46,7 +46,7 @@
 # proven emulator-bgjob-proof.yml pattern; nothing is written
 # device-side on the pull path.
 #
-# SCRIPT RULE (emulator-smoke-test.yml header, run 43491636991):
+# SCRIPT RULE (emulator-smoke-test.yml header, run 43491636991; framecount gate added round 7):
 # android-emulator-runner executes each line of `script:` as a
 # SEPARATE `sh -c` call, so every command below is self-contained on
 # one line. Single-line loops/backgrounding within one line are OK
