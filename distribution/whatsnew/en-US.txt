@@ -1,1 +1,3 @@
-Crash reports now reach the team again: reporting moved to a project we can read, so real crashes get fixed faster. No camera or caption changes.
+The review prompt now asks after a successful recording — after captions finish, when captions are on — instead of at save time.
+Google Play decides how often the dialog shows, and the prompt no longer switches itself off after one silent no-show.
+No camera, caption, or UI changes.
