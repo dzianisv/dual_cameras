@@ -26,6 +26,14 @@ name: StoryCam emulator FGS demo video
 
 on:
   workflow_dispatch:
+  # pull_request trigger: workflow_dispatch by filename only resolves
+  # on the default branch, so the PR that introduces this workflow
+  # runs it via the PR event (paths-scoped to this change).
+  pull_request:
+    paths:
+      - '.github/workflows/emulator-fgs-demo-video.yml'
+      - 'tools/fgs_demo_record.py'
+      - 'packages/dual_cameras/example/integration_test/fgs_demo_test.dart'
 
 permissions:
   contents: read
