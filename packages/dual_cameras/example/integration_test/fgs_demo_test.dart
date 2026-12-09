@@ -111,11 +111,51 @@ void main() {
       Map<String, Object?> legs() => evidence['legs']! as Map<String, Object?>;
 
       _tempDirPath = (await getTemporaryDirectory()).path;
+      final String docsDirPath =
+          (await getApplicationDocumentsDirectory()).path;
       // ignore: avoid_print
       print('FGSDEMO paths tempDir=$_tempDirPath '
           'systemTemp=${Directory.systemTemp.path} '
-          'docsDir=${(await getApplicationDocumentsDirectory()).path} '
+          'docsDir=$docsDirPath '
           'evidence=$_evidencePath fixture=$_fixturePath');
+
+      // Model-staging guard (run 48288359929: the workflow staged
+      // into files/app_flutter/ while the real documents dir is
+      // app_flutter/ itself, so ModelManager saw no model and the
+      // job stalled on the download the emulator cannot carry).
+      // Prove staging from inside the app before any leg starts:
+      // each pinned file present at its exact size with its
+      // receipt, under <docsDir>/sherpa-whisper-base — the exact
+      // dir ModelManager reads.
+      const Map<String, int> pinnedModelSizes = <String, int>{
+        'base-encoder.int8.onnx': 29122009,
+        'base-decoder.int8.onnx': 130804195,
+        'base-tokens.txt': 816730,
+        'silero_vad.onnx': 1807522,
+      };
+      final Map<String, Object?> modelStagedFiles = <String, Object?>{};
+      bool modelStaged = true;
+      for (final MapEntry<String, int> pin in pinnedModelSizes.entries) {
+        final File modelFile =
+            File('$docsDirPath/sherpa-whisper-base/${pin.key}');
+        final File receiptFile =
+            File('$docsDirPath/sherpa-whisper-base/${pin.key}.size');
+        final int size =
+            await modelFile.exists() ? await modelFile.length() : -1;
+        final bool receipt = await receiptFile.exists();
+        modelStagedFiles[pin.key] = <String, Object?>{
+          'size': size,
+          'want': pin.value,
+          'receipt': receipt,
+        };
+        if (size != pin.value || !receipt) modelStaged = false;
+      }
+      evidence['modelStaged'] = modelStaged;
+      evidence['modelStagedFiles'] = modelStagedFiles;
+      // ignore: avoid_print
+      print('FGSDEMO model-staged=$modelStaged '
+          'dir=$docsDirPath/sherpa-whisper-base '
+          'files=${jsonEncode(modelStagedFiles)}');
 
       // Guarantee the proof file exists from the start: a failure in
       // camera/settings setup (before either leg runs) must still
