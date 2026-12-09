@@ -110,7 +110,9 @@
 # T+10/20/30/35; still recording (Stop button present) at T+30 and T+35;
 # no ANR dialog at T+30/T+35; the Stop tap works; the camera screen is
 # back after stop; tools/longrec_check.py --label long --pull (STOP line
-# >= 30 s with >= 60 snapshots, newest MediaStore video recent with
+# >= 30 s with the map tick alive under single-flight snapshots:
+# >= 40 captured, captured/attempted >= 0.9, tick liveness vs the
+# 500 ms cadence; newest MediaStore video recent with
 # duration >= 30 s, no ANR/FATAL line mentions app.storycam, pulled
 # video ffprobe-verified >= 30 s). The 6 s leg in the first step gets
 # the same MediaStore gate (tools/longrec_check.py --label 6s).
@@ -560,7 +562,8 @@ jobs:
             adb shell dumpsys activity activities > dumpsys-activities.txt || true
             cp mapburn.log mapburn-6s.log || true
             python3 tools/mapburn_check.py --timeout-secs 180 || echo 'MAPBURN CHECK (long take): non-zero exit — expected on the emulator (decoder cannot run the burn) or when no burn was queued; the hard gates are the checkpoints + longrec_check below'
-            python3 tools/longrec_check.py --min-duration-secs 30 --min-captured 60 --label long --pull || (echo 'LONGREC CHECK FAILED (issues #81/#87): see longrec-check-long.log'; exit 1)
+            # Single-flight floor 40: run 48377901017 captured 51/52 with 80 overruns and 0 failed over 67.7 s — healthy, but the old absolute 60 demanded full-cadence captures single-flight cannot meet on the slow emulator (snapMaxMs=2358). longrec_check.py still fails a stalled tick (liveness vs the 500 ms cadence) and poor snapshot health (ratio/failed).
+            python3 tools/longrec_check.py --min-duration-secs 30 --min-captured 40 --label long --pull || (echo 'LONGREC CHECK FAILED (issues #81/#87): see longrec-check-long.log'; exit 1)
             echo 'LONGREC LEG DONE — 40 s take with map+captions on, app alive past 30 s, video in MediaStore and ffprobe-valid'
 
       # CAMERA-FLOW INSTRUMENTATION LEG (issue #79, Track B step 2):
