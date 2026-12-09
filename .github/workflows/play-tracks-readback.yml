@@ -4,7 +4,7 @@ name: Play tracks readback (read-only)
 # bundles via the Android Publisher API with the repo service account
 # (PLAY_STORE_SERVICE_ACCOUNT_JSON). Manual dispatch only.
 # Exists to verify draft retention after an internal DRAFT upload
-# (e.g. the 0.5.22+27 draft for the FGS declaration, issue #155)
+# (e.g. the 0.5.22+28 draft for the FGS declaration, issue #155)
 # without a Play Console UI session. The script opens an edit, lists
 # tracks and bundles, prints them as JSON, then discards the edit —
 # nothing is committed and nothing on Play is changed.
