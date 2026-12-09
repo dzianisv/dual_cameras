@@ -1,5 +1,4 @@
 StoryCam — front and back camera recorder
 - Caption model downloads now retry temporary storage errors and resume from saved progress instead of failing.
-- You can stop a caption job at any time from its progress notification.
 - Reduced a rare crash risk when recording with the map overlay on affected devices.
 - Same dual front+back recording, filters, and offline Russian/English captions.
