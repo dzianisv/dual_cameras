@@ -114,6 +114,13 @@ class ModelManager {
   bool _cancelled = false;
   http.Client? _activeClient;
 
+  /// Completed by [cancel] so a backoff wait ends immediately instead
+  /// of sleeping through the delay (Stage 4 review, #157: with the
+  /// 30 s backoff cap, an uncancellable wait would make Stop
+  /// unresponsive for up to 30 s). Reset with [_cancelled] when a
+  /// fresh attempt starts.
+  Completer<void> _cancelSignal = Completer<void>();
+
   static const _defaultWhisperBaseUrl =
       'https://huggingface.co/clairemcw/sherpa-onnx-whisper-base-attention/resolve/main';
   static const _defaultVadBaseUrl =
@@ -213,6 +220,7 @@ class ModelManager {
 
   void cancel() {
     _cancelled = true;
+    if (!_cancelSignal.isCompleted) _cancelSignal.complete();
     _activeClient?.close();
   }
 
@@ -235,6 +243,7 @@ class ModelManager {
       // reset when nothing is in flight — a joiner of a dying attempt must
       // still see the cancellation.
       _cancelled = false;
+      _cancelSignal = Completer<void>();
       _progress = 0;
     }
     _checkCancelled();
@@ -349,7 +358,13 @@ class ModelManager {
         client.close();
         _activeClient = null;
       }
-      await Future<void>.delayed(backoffForAttempt(attempt));
+      // Cancellable backoff: Stop must interrupt the wait, not sleep
+      // through it.
+      await Future.any([
+        Future<void>.delayed(backoffForAttempt(attempt)),
+        _cancelSignal.future,
+      ]);
+      _checkCancelled();
     }
     throw const ModelDownloadException(
         'Speech model download could not start.');
@@ -443,6 +458,12 @@ class ModelManager {
           received = 0;
           validator = null;
         }
+        if (received > 0 && validator == null && spec.sha256 == null) {
+          // No hash pin and no validator: banked bytes cannot be
+          // resumed safely (see the rounds-loop guard).
+          await discardPartial();
+          received = 0;
+        }
       }
       if (received > 0 && expectedTotal != null && received >= expectedTotal) {
         if (received == expectedTotal && await tryFinalize(received)) {
@@ -476,7 +497,19 @@ class ModelManager {
           throw const ModelDownloadException(
               'Speech model download was incomplete.');
         }
+        if (received > 0 && validator == null && spec.sha256 == null) {
+          // Optimistic (validator-less) resume is only safe when the
+          // pinned SHA-256 gates the result. Without a hash pin, bytes
+          // from two sources could combine undetected — restart instead
+          // (Stage 4 review, #157). Production specs all pin the hash.
+          if (!await restart()) {
+            throw const ModelDownloadException(
+                'Speech model download was incomplete.');
+          }
+          continue;
+        }
         final roundStart = received;
+        var streamStart = received;
         final request = http.Request('GET', Uri.parse(sources[sourceIndex]));
         request.headers['Accept-Encoding'] = 'identity';
         if (received > 0) {
@@ -528,7 +561,7 @@ class ModelManager {
           if (total != null) expectedTotal = total;
           await bankState(validator, expectedTotal);
           received = await _streamRound(response, partial, received,
-              expectedTotal, onProgress, roundStart);
+              expectedTotal, onProgress, streamStart);
         } else if (response.statusCode == 200) {
           // Full body: banked bytes are replaced, never appended to.
           final total = response.contentLength ?? spec.size;
@@ -540,7 +573,15 @@ class ModelManager {
             }
             continue;
           }
+          if (roundStart > 0 && ++restarts > _maxRestarts) {
+            // The source keeps ignoring Range and truncating: each
+            // replace discards banked bytes, so it spends restart
+            // budget like any other restart.
+            throw const ModelDownloadException(
+                'Speech model download was incomplete.');
+          }
           received = 0;
+          streamStart = 0;
           expectedTotal = total;
           final etag = response.headers['etag'];
           validator = etag != null && !etag.startsWith('W/')
@@ -548,7 +589,7 @@ class ModelManager {
               : response.headers['last-modified'];
           await bankState(validator, expectedTotal);
           received = await _streamRound(response, partial, received,
-              expectedTotal, onProgress, roundStart);
+              expectedTotal, onProgress, streamStart);
         } else {
           throw const ModelDownloadException('Speech model server unavailable.',
               failure: ModelDownloadFailure.server);
@@ -580,7 +621,7 @@ class ModelManager {
           }
           continue;
         }
-        if (received <= roundStart) {
+        if (received <= streamStart) {
           throw const ModelDownloadException(
               'Speech model download was incomplete.');
         }
@@ -602,17 +643,20 @@ class ModelManager {
   }
 
   /// Stream one response body into [partial], continuing at [received]
-  /// bytes. Returns the new byte count. A stream error after progress
-  /// was made returns normally (the caller loops for the next range);
-  /// an error with no progress rethrows so the attempt fails and backs
-  /// off. Banked bytes stay on disk either way.
+  /// bytes. Returns the byte count actually on disk. A stream error
+  /// after progress was made returns normally (the caller loops for the
+  /// next range); an error with no progress rethrows so the attempt
+  /// fails and backs off. A [FileSystemException] (disk full, write
+  /// failure) always rethrows — it is a storage failure, not a network
+  /// one, and must never be retried as either (Stage 4 review, #157).
+  /// Banked bytes stay on disk either way.
   Future<int> _streamRound(
     http.StreamedResponse response,
     File partial,
     int received,
     int? expectedTotal,
     void Function(double) onProgress,
-    int roundStart,
+    int streamStart,
   ) async {
     final sink = partial.openWrite(
         mode: received > 0 ? FileMode.append : FileMode.write);
@@ -627,15 +671,33 @@ class ModelManager {
         return chunk;
       }));
       await sink.close();
+    } on FileSystemException {
+      // Storage failure from the stream/write path (including a failed
+      // flush on the success-path close above): surface it as storage,
+      // never as a resumable network interruption. The in-memory
+      // counter may overstate flushed bytes, so nothing here may
+      // resume from it.
+      try {
+        await sink.close();
+      } catch (_) {}
+      rethrow;
     } catch (_) {
+      // Best-effort close: addStream's error path already closes the
+      // sink, and a second close throws a spurious "File closed"
+      // FileSystemException that is not a storage failure. Genuine
+      // write failures surface through addStream above; progress is
+      // judged by the file's length below, not by close().
       try {
         await sink.close();
       } catch (_) {}
       _checkCancelled();
-      if (count > roundStart) return count;
+      // The file's length is the truth: bytes the counter saw but the
+      // sink never flushed must not be skipped by the next Range.
+      final onDisk = await partial.exists() ? await partial.length() : 0;
+      if (onDisk > streamStart) return onDisk;
       rethrow;
     }
     _checkCancelled();
-    return count;
+    return partial.length();
   }
 }

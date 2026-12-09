@@ -110,9 +110,10 @@ void main() {
         [1]);
     fail = false;
     await manager.ensureModel(onProgress: (_) {});
-    // 2 requests in the failed call (the in-attempt resume round hit the
-    // same interruption), then 4 to complete every file.
-    expect(requests, 6);
+    // The failed call loops in-attempt (each Range round is answered
+    // with a truncating 200, spending restart budget: 6 requests), then
+    // the retry completes every file in 4.
+    expect(requests, 10);
   });
 
   test('empty and truncated responses do not become cache hits', () async {
@@ -800,5 +801,73 @@ void main() {
       files: _testFiles(),
     );
     expect(zero.backoffForAttempt(3), Duration.zero);
+  });
+
+  test('Stop interrupts the backoff wait promptly (#157 review)', () async {
+    final firstRequest = Completer<void>();
+    late ModelManager manager;
+    manager = ModelManager(
+      // Backoff after attempt 1 is 15-30 s: without a cancellable wait,
+      // Stop would sleep through it.
+      retryDelay: const Duration(seconds: 30),
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        if (!firstRequest.isCompleted) firstRequest.complete();
+        throw const SocketException('offline');
+      }),
+    );
+    final stopwatch = Stopwatch()..start();
+    final future = manager.ensureModel(onProgress: (_) {});
+    await firstRequest.future;
+    // Let the attempt fail and the backoff wait begin.
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    manager.cancel();
+    await expectLater(
+        future,
+        throwsA(isA<ModelDownloadException>().having(
+            (e) => e.failure, 'failure', ModelDownloadFailure.stopped)));
+    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
+  });
+
+  test('a storage failure mid-stream surfaces as storage (#157 review)',
+      () async {
+    // A directory where the .part file must go: opening the sink fails
+    // with FileSystemException, which must classify as storage, never
+    // as a resumable network interruption.
+    final dir = await Directory('${temp.path}/sherpa-whisper-base').create();
+    await Directory('${dir.path}/base-encoder.int8.onnx.part').create();
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async => ok()),
+    );
+    await expectLater(
+        manager.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>().having(
+            (e) => e.failure, 'failure', ModelDownloadFailure.storage)));
+  });
+
+  test('without a hash pin, validator-less partials are not resumed',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [1], total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(sha256: null),
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        expect(request.headers['range'], isNull,
+            reason: 'no optimistic resume without a SHA-256 gate');
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 4);
   });
 }
