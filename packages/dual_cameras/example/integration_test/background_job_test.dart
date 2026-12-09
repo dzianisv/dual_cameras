@@ -1,12 +1,22 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:dual_cameras_example/captions/caption_job_runner.dart';
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
-import 'package:dual_cameras_example/main.dart';
+import 'package:dual_cameras_example/main.dart' hide captionJobMain;
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// Headless entrypoint for the background-job engine, defined in
+/// THIS library on purpose (issue #139): the integration-test build's
+/// root library is this test file, not main.dart, so the spawned
+/// engine's entrypoint lookup must find `captionJobMain` here.
+/// Production builds keep using main.dart's entrypoint.
+@pragma('vm:entry-point')
+Future<void> captionJobMain() => runCaptionJob();
 
 // Issue #139 — emulator background-job proof gate (context pack comment
 // 7545072559 on dzianisv/dual_cameras#139). Drives the background caption
@@ -20,7 +30,7 @@ import 'package:integration_test/integration_test.dart';
 //     and the in-app review prompt must NOT fire.
 //   Leg B (burn): enqueue the committed speech fixture
 //     (tools/emulator-feeds/bgjob-speech.mp4, staged by the workflow
-//     into the app external-files dir) → the job must settle succeeded
+//     into the app cacheDir) → the job must settle succeeded
 //     + noSpeech=false with a burned output != the fixture, and the
 //     review prompt must fire exactly once.
 //   Leg C (stop): enqueue the fixture again, wait for running, assert
@@ -49,14 +59,26 @@ import 'package:integration_test/integration_test.dart';
 /// app process can always dart:io-access; the shell-created
 /// /sdcard/Android/data/.../files dir denied the app process in proof
 /// run 48273199568). The dart-define lets a manual run point elsewhere.
-const String _fixtureOverride =
-    String.fromEnvironment('STORYCAM_SPEECH_FIXTURE');
+const String _fixtureOverride = String.fromEnvironment(
+  'STORYCAM_SPEECH_FIXTURE',
+);
+
+/// Resolved app cacheDir (path_provider), set at test start. The
+/// workflow stages the fixture into cacheDir and pulls the proof
+/// JSON from cacheDir, so both paths must resolve to that exact
+/// directory — proof run 48286205685 printed BGJOBPROOF lines yet
+/// the pulled cache/bgjob-proof.json did not exist, and the write
+/// was never verified (Defect B). Directory.systemTemp is only the
+/// fallback if path_provider itself fails.
+String? _tempDirPath;
+
+String get _tempDir => _tempDirPath ?? Directory.systemTemp.path;
 
 String get _fixturePath => _fixtureOverride.isNotEmpty
     ? _fixtureOverride
-    : '${Directory.systemTemp.path}/bgjob-speech.mp4';
+    : '$_tempDir/bgjob-speech.mp4';
 
-String get _evidencePath => '${Directory.systemTemp.path}/bgjob-proof.json';
+String get _evidencePath => '$_tempDir/bgjob-proof.json';
 
 const Set<String> _terminalStates = {'succeeded', 'failed', 'cancelled'};
 
@@ -97,6 +119,24 @@ void main() {
           final File file = File(_evidencePath);
           await file.parent.create(recursive: true);
           await file.writeAsString(json, flush: true);
+          // Verify the write landed at the exact path the workflow
+          // pulls (Defect B, proof run 48286205685: BGJOBPROOF
+          // printed, pulled file missing, failure invisible).
+          final bool exists = file.existsSync();
+          final int length = exists ? file.lengthSync() : -1;
+          if (exists && length == json.length) {
+            // ignore: avoid_print
+            print(
+              'BGJOBPROOF evidence written path=${file.path} '
+              'bytes=$length',
+            );
+          } else {
+            // ignore: avoid_print
+            print(
+              'BGJOBPROOF evidence VERIFY FAILED path=${file.path} '
+              'exists=$exists bytes=$length expected=${json.length}',
+            );
+          }
         } catch (e) {
           // Evidence persistence is best-effort next to the BGJOBPROOF
           // print lines (the workflow greps logcat too); never mask the
@@ -109,8 +149,29 @@ void main() {
       Map<String, Object?> legs() => evidence['legs']! as Map<String, Object?>;
 
       try {
+        // Resolve the cacheDir the workflow stages/pulls through
+        // (path_provider), log it, and write the initial evidence
+        // file immediately so the pulled path exists even if setup
+        // dies before Leg A (Defect B).
+        try {
+          _tempDirPath = (await getTemporaryDirectory()).path;
+        } catch (e) {
+          // ignore: avoid_print
+          print(
+            'BGJOBPROOF getTemporaryDirectory failed, using '
+            'systemTemp: $e',
+          );
+        }
+        // ignore: avoid_print
+        print(
+          'BGJOBPROOF evidence path=$_evidencePath '
+          'fixture path=$_fixturePath',
+        );
+        await writeEvidence('start');
+
         await tester.pumpWidget(
-            DemoApp(backgroundCaptions: true, reviewPrompt: review));
+          DemoApp(backgroundCaptions: true, reviewPrompt: review),
+        );
         await tester.pump();
 
         // Camera init (auto-init, issue #46) — same wait + one
@@ -136,8 +197,10 @@ void main() {
                 .map((Text t) => t.data ?? '')
                 .where((String s) => s.isNotEmpty)
                 .join(' | ');
-            fail('camera did not initialize: no Start recording after '
-                '60 s + one Open camera retry + 30 s. Visible text: $status');
+            fail(
+              'camera did not initialize: no Start recording after '
+              '60 s + one Open camera retry + 30 s. Visible text: $status',
+            );
           }
         }
 
@@ -200,19 +263,34 @@ void main() {
           );
           legs()['nospeech'] = await _payload(jobs, job, review.requests);
           final String dump = jsonEncode(legs()['nospeech']);
-          expect(job.state, 'succeeded',
-              reason: 'no-speech leg: job did not succeed. Payload: $dump');
-          expect(job.noSpeech, isTrue,
-              reason: 'no-speech leg: silent take must settle '
-                  'noSpeech=true. Payload: $dump');
-          expect(job.output, isNotNull,
-              reason: 'no-speech leg: output is null. Payload: $dump');
-          expect(File(job.output!).existsSync(), isTrue,
-              reason: 'no-speech leg: output file missing at '
-                  '${job.output}. Payload: $dump');
-          expect(review.requests, 0,
-              reason: 'no-speech leg: review prompt must not fire on a '
-                  'no-speech finish. Payload: $dump');
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'no-speech leg: job did not succeed. Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isTrue,
+            reason: 'no-speech leg: silent take must settle '
+                'noSpeech=true. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNotNull,
+            reason: 'no-speech leg: output is null. Payload: $dump',
+          );
+          expect(
+            File(job.output!).existsSync(),
+            isTrue,
+            reason: 'no-speech leg: output file missing at '
+                '${job.output}. Payload: $dump',
+          );
+          expect(
+            review.requests,
+            0,
+            reason: 'no-speech leg: review prompt must not fire on a '
+                'no-speech finish. Payload: $dump',
+          );
           await writeEvidence('nospeech');
         } catch (_) {
           await writeEvidence('nospeech-failed');
@@ -222,10 +300,13 @@ void main() {
         // ---- Leg B: burn ------------------------------------------
         try {
           final File fixture = File(_fixturePath);
-          expect(fixture.existsSync(), isTrue,
-              reason: 'burn leg: speech fixture missing at '
-                  '$_fixturePath — the workflow staging (adb push) '
-                  'did not land');
+          expect(
+            fixture.existsSync(),
+            isTrue,
+            reason: 'burn leg: speech fixture missing at '
+                '$_fixturePath — the workflow staging (adb push) '
+                'did not land',
+          );
           final String id = await jobs.enqueue(_fixturePath);
           final CaptionJob job = await _pollJobToTerminal(
             tester,
@@ -236,35 +317,57 @@ void main() {
           );
           legs()['burn'] = await _payload(jobs, job, review.requests);
           final String dump = jsonEncode(legs()['burn']);
-          expect(job.state, 'succeeded',
-              reason: 'burn leg: job did not succeed. Payload: $dump');
-          expect(job.noSpeech, isFalse,
-              reason: 'burn leg: speech fixture must settle '
-                  'noSpeech=false. Payload: $dump');
-          expect(job.output, isNotNull,
-              reason: 'burn leg: output is null. Payload: $dump');
-          expect(job.output, isNot(_fixturePath),
-              reason: 'burn leg: output must be the burned file, not '
-                  'the fixture. Payload: $dump');
+          expect(
+            job.state,
+            'succeeded',
+            reason: 'burn leg: job did not succeed. Payload: $dump',
+          );
+          expect(
+            job.noSpeech,
+            isFalse,
+            reason: 'burn leg: speech fixture must settle '
+                'noSpeech=false. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNotNull,
+            reason: 'burn leg: output is null. Payload: $dump',
+          );
+          expect(
+            job.output,
+            isNot(_fixturePath),
+            reason: 'burn leg: output must be the burned file, not '
+                'the fixture. Payload: $dump',
+          );
           final File output = File(job.output!);
-          expect(output.existsSync(), isTrue,
-              reason: 'burn leg: burned output missing at '
-                  '${job.output}. Payload: $dump');
-          expect(output.lengthSync(), greaterThan(0),
-              reason: 'burn leg: burned output is empty. Payload: $dump');
+          expect(
+            output.existsSync(),
+            isTrue,
+            reason: 'burn leg: burned output missing at '
+                '${job.output}. Payload: $dump',
+          );
+          expect(
+            output.lengthSync(),
+            greaterThan(0),
+            reason: 'burn leg: burned output is empty. Payload: $dump',
+          );
           // The review prompt fires from the app's 1 s _jobPoll diff;
           // give it up to 10 s after terminal, pumping frames.
-          final DateTime reviewDeadline =
-              DateTime.now().add(const Duration(seconds: 10));
+          final DateTime reviewDeadline = DateTime.now().add(
+            const Duration(seconds: 10),
+          );
           while (
               review.requests < 1 && DateTime.now().isBefore(reviewDeadline)) {
             await tester.pump(const Duration(milliseconds: 100));
             await Future<void>.delayed(const Duration(seconds: 1));
           }
           legs()['burn'] = await _payload(jobs, job, review.requests);
-          expect(review.requests, 1,
-              reason: 'burn leg: review prompt must fire exactly once '
-                  'on burn success. Payload: ${jsonEncode(legs()['burn'])}');
+          expect(
+            review.requests,
+            1,
+            reason: 'burn leg: review prompt must fire exactly once '
+                'on burn success. Payload: ${jsonEncode(legs()['burn'])}',
+          );
           await writeEvidence('burn');
         } catch (_) {
           await writeEvidence('burn-failed');
@@ -283,10 +386,13 @@ void main() {
             leg: 'stop',
             waitingFor: "state == 'running'",
           );
-          expect(await jobs.notificationsEnabled(), isTrue,
-              reason: 'stop leg: notifications must be enabled while '
-                  'the job runs (the Stop action lives on the '
-                  'notification)');
+          expect(
+            await jobs.notificationsEnabled(),
+            isTrue,
+            reason: 'stop leg: notifications must be enabled while '
+                'the job runs (the Stop action lives on the '
+                'notification)',
+          );
           await jobs.cancel(id);
           final CaptionJob job = await _pollJobToTerminal(
             tester,
@@ -297,12 +403,18 @@ void main() {
           );
           legs()['stop'] = await _payload(jobs, job, review.requests);
           final String dump = jsonEncode(legs()['stop']);
-          expect(job.state, 'cancelled',
-              reason: 'stop leg: cancelled job must settle cancelled. '
-                  'Payload: $dump');
-          expect(review.requests, 1,
-              reason: 'stop leg: review prompt must not fire on a '
-                  'cancelled job. Payload: $dump');
+          expect(
+            job.state,
+            'cancelled',
+            reason: 'stop leg: cancelled job must settle cancelled. '
+                'Payload: $dump',
+          );
+          expect(
+            review.requests,
+            1,
+            reason: 'stop leg: review prompt must not fire on a '
+                'cancelled job. Payload: $dump',
+          );
           await writeEvidence('stop');
         } catch (_) {
           await writeEvidence('stop-failed');
@@ -323,7 +435,10 @@ void main() {
 /// complete/status keys the Dart CaptionJob drops), output size, and
 /// the review-request count at capture time.
 Future<Map<String, Object?>> _payload(
-    CaptionJobs jobs, CaptionJob job, int reviewRequests) async {
+  CaptionJobs jobs,
+  CaptionJob job,
+  int reviewRequests,
+) async {
   Map<String, Object?>? raw;
   try {
     final List<dynamic>? entries =
@@ -331,8 +446,10 @@ Future<Map<String, Object?>> _payload(
     for (final dynamic entry in entries ?? const <dynamic>[]) {
       final Map<dynamic, dynamic> map = entry as Map<dynamic, dynamic>;
       if (map['id'] == job.id) {
-        raw = map.map((dynamic k, dynamic v) =>
-            MapEntry<String, Object?>(k.toString(), v as Object?));
+        raw = map.map(
+          (dynamic k, dynamic v) =>
+              MapEntry<String, Object?>(k.toString(), v as Object?),
+        );
         break;
       }
     }
@@ -398,9 +515,11 @@ Future<CaptionJob> _pollJobUntil(
     await Future<void>.delayed(const Duration(seconds: 2));
   }
   await tester.pump();
-  fail('$leg leg: job $id did not reach $waitingFor within '
-      '${timeout.inMinutes} min. Last payload: '
-      '${last == null ? 'job never appeared in list()' : jsonEncode(await _payload(jobs, last, -1))}');
+  fail(
+    '$leg leg: job $id did not reach $waitingFor within '
+    '${timeout.inMinutes} min. Last payload: '
+    '${last == null ? 'job never appeared in list()' : jsonEncode(await _payload(jobs, last, -1))}',
+  );
 }
 
 /// Polls for a job id not in [beforeIds] (the recording's job), then
@@ -430,9 +549,10 @@ Future<CaptionJob> _pollNewJobToTerminal(
   }
   await tester.pump();
   fail(
-      '$leg leg: ${newId == null ? 'no new job appeared after stop' : 'job $newId did not reach a terminal state'} '
-      'within ${timeout.inMinutes} min. Last payload: '
-      '${last == null ? 'none' : jsonEncode(await _payload(jobs, last, -1))}');
+    '$leg leg: ${newId == null ? 'no new job appeared after stop' : 'job $newId did not reach a terminal state'} '
+    'within ${timeout.inMinutes} min. Last payload: '
+    '${last == null ? 'none' : jsonEncode(await _payload(jobs, last, -1))}',
+  );
 }
 
 /// Polls [finder] once a second until it matches or [timeout] expires.
@@ -473,8 +593,11 @@ Future<void> _ensureSwitchOn(WidgetTester tester, String title) async {
     await tester.tap(switchFinder);
     await tester.pump();
   }
-  expect(tester.widget<Switch>(switchFinder).value, isTrue,
-      reason: '$title switch did not read ON');
+  expect(
+    tester.widget<Switch>(switchFinder).value,
+    isTrue,
+    reason: '$title switch did not read ON',
+  );
 }
 
 /// Symmetric to [_ensureSwitchOn]: taps only when ON, verifies OFF.
@@ -484,8 +607,11 @@ Future<void> _ensureSwitchOff(WidgetTester tester, String title) async {
     await tester.tap(switchFinder);
     await tester.pump();
   }
-  expect(tester.widget<Switch>(switchFinder).value, isFalse,
-      reason: '$title switch did not read OFF');
+  expect(
+    tester.widget<Switch>(switchFinder).value,
+    isFalse,
+    reason: '$title switch did not read OFF',
+  );
 }
 
 /// The Switch of the SwitchListTile titled [title]: the Switch is the

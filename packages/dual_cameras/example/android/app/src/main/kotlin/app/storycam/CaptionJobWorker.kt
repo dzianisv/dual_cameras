@@ -80,6 +80,27 @@ class CaptionJobWorker(
         private const val INTERRUPTED_ERROR =
             "Caption job was interrupted. Your original video is kept."
 
+        // Preparation watchdogs (issue #139, proof run 48286205685:
+        // a job sat at "Preparing speech model", progress 0, error
+        // null for the full 12 min driver poll — the 30 min job cap
+        // was the only bound and nothing logged where preparation
+        // stopped). The runner must answer `ready` within
+        // READY_TIMEOUT_MS of engine creation, and during
+        // preparation (progress < 25, i.e. model download) the
+        // stage/progress must change at least every STALL_TIMEOUT_MS
+        // — otherwise the record settles FAILED with a named error
+        // instead of hanging silently. Transcription and burn report
+        // progress through their own callbacks and are bounded by
+        // JOB_TIMEOUT_MS, so the stall guard is preparation-only.
+        private const val READY_TIMEOUT_MS = 120_000L
+        private const val STALL_TIMEOUT_MS = 6 * 60_000L
+        private const val WATCHDOG_TICK_MS = 30_000L
+
+        private const val ENGINE_START_ERROR =
+            "Caption job could not start. Your original video is kept."
+        private const val PREPARE_STALL_ERROR =
+            "Speech model preparation stalled. Check your connection and retry."
+
         // One group for the process: spawned engines share the loaded
         // Dart snapshot and native libraries with each other.
         @Volatile
@@ -93,6 +114,24 @@ class CaptionJobWorker(
     }
 
     private enum class Outcome { COMPLETED, FAILED, CANCELLED }
+
+    // Runner-contact tracking for the preparation watchdogs above.
+    // Written on the main thread (method-call handler), read by the
+    // watchdog loop on the worker thread.
+    @Volatile
+    private var engineStartedAtMs = 0L
+
+    @Volatile
+    private var readyAtMs = 0L
+
+    @Volatile
+    private var lastProgressChangeAtMs = 0L
+
+    @Volatile
+    private var lastStage: String? = null
+
+    @Volatile
+    private var lastProgress = 0
 
     override suspend fun doWork(): Result {
         val jobId = inputData.getString(KEY_JOB_ID)
@@ -156,6 +195,9 @@ class CaptionJobWorker(
                     ),
                 )
                 engine = created
+                engineStartedAtMs = System.currentTimeMillis()
+                lastProgressChangeAtMs = engineStartedAtMs
+                Log.i(TAG, "caption job $jobId engine created; awaiting runner ready")
                 // Register both handlers before anything else, still
                 // synchronously on the main thread: Dart platform
                 // messages are dispatched on the main thread, so the
@@ -207,16 +249,48 @@ class CaptionJobWorker(
                     }
                 }
             }
-            val settled = withTimeoutOrNull(JOB_TIMEOUT_MS) { outcome.await() }
-            if (settled != null) return settled
-            // The runner never sent a terminal call (entrypoint
-            // error before its try, a hung stage): settle the record
-            // as interrupted and let the finally tear the engine
+            // Watchdog loop: settle on the runner's terminal call,
+            // the preparation watchdogs, or the whole-job cap —
+            // whichever comes first. A runner that never sends a
+            // terminal call (entrypoint error before its try, a hung
+            // stage, a stalled model download) settles as FAILED
+            // with a named error and the finally tears the engine
             // down instead of wedging worker, engine and foreground
             // service indefinitely.
-            Log.w(TAG, "caption job $jobId timed out; marking interrupted")
-            failInterrupted(jobId)
-            return Outcome.FAILED
+            val deadlineMs = System.currentTimeMillis() + JOB_TIMEOUT_MS
+            while (true) {
+                val settled = withTimeoutOrNull(WATCHDOG_TICK_MS) { outcome.await() }
+                if (settled != null) return settled
+                val nowMs = System.currentTimeMillis()
+                if (readyAtMs == 0L && engineStartedAtMs > 0L &&
+                    nowMs - engineStartedAtMs > READY_TIMEOUT_MS
+                ) {
+                    Log.w(
+                        TAG,
+                        "caption job $jobId runner never answered ready " +
+                            "within ${READY_TIMEOUT_MS}ms; marking failed",
+                    )
+                    failWithError(jobId, ENGINE_START_ERROR)
+                    return Outcome.FAILED
+                }
+                if (lastProgress < 25 &&
+                    nowMs - lastProgressChangeAtMs > STALL_TIMEOUT_MS
+                ) {
+                    Log.w(
+                        TAG,
+                        "caption job $jobId preparation stalled at " +
+                            "stage=$lastStage progress=$lastProgress for " +
+                            ">${STALL_TIMEOUT_MS}ms; marking failed",
+                    )
+                    failWithError(jobId, PREPARE_STALL_ERROR)
+                    return Outcome.FAILED
+                }
+                if (nowMs >= deadlineMs) {
+                    Log.w(TAG, "caption job $jobId timed out; marking interrupted")
+                    failInterrupted(jobId)
+                    return Outcome.FAILED
+                }
+            }
         } catch (e: CancellationException) {
             // WorkManager stopped this worker (notification Stop, UI
             // Stop, or REPLACE). Ask the runner to stop and give it a
@@ -281,6 +355,9 @@ class CaptionJobWorker(
         val args = arguments as? Map<*, *>
         when (method) {
             "ready" -> {
+                readyAtMs = System.currentTimeMillis()
+                lastProgressChangeAtMs = readyAtMs
+                Log.i(TAG, "caption job $jobId runner ready")
                 val record = CaptionJobStore.get(applicationContext, jobId)
                 if (record == null) {
                     result.error("unknown_job", "caption job not found", null)
@@ -301,6 +378,15 @@ class CaptionJobWorker(
             "progress" -> {
                 val stage = args?.get("stage") as? String
                 val progress = (args?.get("progress") as? Number)?.toInt()
+                if (stage != lastStage || progress != lastProgress) {
+                    lastStage = stage
+                    if (progress != null) lastProgress = progress
+                    lastProgressChangeAtMs = System.currentTimeMillis()
+                    Log.i(
+                        TAG,
+                        "caption job $jobId progress stage=$stage progress=$progress",
+                    )
+                }
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     if (!CaptionJobStore.State.isTerminal(it.state)) {
                         if (stage != null) it.stage = stage
@@ -319,6 +405,7 @@ class CaptionJobWorker(
             "complete" -> {
                 val path = args?.get("path") as? String
                 val noSpeech = args?.get("noSpeech") == true
+                Log.i(TAG, "caption job $jobId complete noSpeech=$noSpeech")
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     it.state = CaptionJobStore.State.SUCCEEDED
                     it.output = path
@@ -335,6 +422,7 @@ class CaptionJobWorker(
             }
             "failed" -> {
                 val error = args?.get("error") as? String
+                Log.i(TAG, "caption job $jobId failed error=$error")
                 val updated = CaptionJobStore.update(applicationContext, jobId) {
                     it.state = CaptionJobStore.State.FAILED
                     it.error = error
@@ -423,13 +511,16 @@ class CaptionJobWorker(
      * Terminal records are left untouched: a `complete` that raced
      * in keeps its outcome.
      */
-    private fun failInterrupted(jobId: String) {
+    private fun failInterrupted(jobId: String) =
+        failWithError(jobId, INTERRUPTED_ERROR)
+
+    private fun failWithError(jobId: String, error: String) {
         var transitioned = false
         val updated = CaptionJobStore.update(applicationContext, jobId) {
             if (!CaptionJobStore.State.isTerminal(it.state)) {
                 it.state = CaptionJobStore.State.FAILED
                 it.stage = "Captions failed"
-                it.error = INTERRUPTED_ERROR
+                it.error = error
                 transitioned = true
             }
         }
