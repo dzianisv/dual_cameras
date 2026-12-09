@@ -267,7 +267,7 @@ jobs:
             # and rear show the SAME test pattern, so --regions cannot
             # pass on this route; it stays available for the Track B
             # real-device proof.
-            python3 tools/preview_diff.py --not-black 01-launch.png || (echo 'LAUNCH PROOF FAILED: a feed region looks black in 01-launch.png - the camera did not open'; exit 1)
+            out=$(python3 tools/preview_diff.py --not-black 01-launch.png 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'TOOL FAILED'*) echo 'LAUNCH PROOF TOOL FAILED: screencap unreadable - feed state unknown (screencap/PIL failure, not a black-feed verdict)';; *) echo 'LAUNCH PROOF FAILED: a feed region looks black in 01-launch.png - the camera did not open';; esac; exit 1; fi
             # Live-motion retry (issue #146): the emulated feed
             # stalls transiently under load (gate run 48252220201
             # attempt 2 scored 0.00%/0.00% while its screenshots

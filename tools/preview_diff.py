@@ -295,7 +295,18 @@ def not_black_check(img_path):
     """Black-guard as a standalone sanity check (Track A): each feed
     region's mean brightness must clear MIN_MEAN_BRIGHTNESS. Proves a
     video feed is on screen; says nothing about distinctness."""
-    img = Image.open(img_path).convert("RGB")
+    # An unreadable screencap is a tool failure, not a black feed
+    # (issue #155 R10): TOOL FAILED marker, exit stays 1 via the
+    # caller's fail path, so wrappers do not headline "camera did
+    # not open" on a frame that was never observed.
+    try:
+        img = Image.open(img_path).convert("RGB")
+        img.load()
+    except Exception as e:
+        print(f"preview_diff: TOOL FAILED: cannot read screencap "
+              f"({img_path}): {e} \u2014 feed state unknown "
+              f"(screencap/PIL failure, not a black-feed verdict)")
+        raise SystemExit(1)
     ok = True
     for name, frac in (("front", FRONT_BOX_FRAC), ("rear", REAR_BOX_FRAC)):
         bright = mean_brightness(img, frac)

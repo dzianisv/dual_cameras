@@ -282,6 +282,21 @@ def main() -> int:
                  "ls -t /data/data/app.storycam/cache/dcr_*.mp4"])
         newest = [x.strip() for x in (r.stdout or "").splitlines()
                   if x.strip().endswith(".mp4")]
+        # An adb transport failure also yields an empty listing,
+        # but the query never ran (issue #155 R13). A genuine
+        # no-match `ls` exits nonzero too, so branch on transport
+        # error text, not the exit code alone.
+        ls_err = ((r.stderr or "") + " " + (r.stdout or "")).lower()
+        if (not newest
+                and ("no devices/emulators" in ls_err
+                     or "device offline" in ls_err
+                     or "device not found" in ls_err
+                     or "cannot connect to daemon" in ls_err
+                     or "error: no devices" in ls_err)):
+            return fail("device cache listing ERRORED \u2014 adb "
+                        "transport failure, the check itself is "
+                        "broken, the save is unproven, "
+                        "not disproven")
         if not newest:
             return fail("no dcr_*.mp4 in the device app cache to pull")
         note(f"device cache newest: {newest[0]}")
