@@ -122,17 +122,31 @@ def switch_checked():
 def main() -> int:
     successful_dumps = 0
     observed_dumps = 0
+    # A tap that landed but was never followed by a non-ANR dump
+    # observing the switch leaves the final state unknown: the tap
+    # may have turned it ON behind the dialog (issue #155 R18).
+    tap_unverified = False
+    post_tap_blocker = None
+    verified_tap_cycles = 0
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             checked, detail, anr_covered = switch_checked()
         except Exception as e:  # dump/parse failed — retry, sheet may be mid-rebuild
             print(f"CAPTIONS attempt {attempt}/{MAX_ATTEMPTS}: "
                   f"UI dump failed ({e})")
+            if tap_unverified:
+                post_tap_blocker = "dump"
             time.sleep(2)
             continue
         successful_dumps += 1
         if not anr_covered:
             observed_dumps += 1
+            if checked is not None:
+                if tap_unverified:
+                    verified_tap_cycles += 1
+                tap_unverified = False
+        elif tap_unverified:
+            post_tap_blocker = "anr"
         print(f"CAPTIONS attempt {attempt}/{MAX_ATTEMPTS}: "
               f"Auto-captions checked={checked} ({detail})"
               + (" [dump covered by system ANR dialog — switch "
@@ -143,6 +157,8 @@ def main() -> int:
         r = run([sys.executable, "tools/emulator_tap.py", NEEDLE])
         print(f"CAPTIONS: tap result (rc={r.returncode}): "
               f"{(r.stdout or '').strip()[-200:]}")
+        if r.returncode == 0:
+            tap_unverified = True
         time.sleep(2)
     if successful_dumps == 0:
         # No dump ever succeeded, so the switch state is unknown:
@@ -159,6 +175,16 @@ def main() -> int:
               "unknown: system ANR dialog covered the screen on "
               "every successful dump (emulator failure, not "
               "issue #86)")
+    elif tap_unverified and verified_tap_cycles == 0 and post_tap_blocker == "anr":
+        print("CAPTIONS: ANR UNKNOWN — Auto-captions switch state "
+              "unknown: switch was tapped but every later dump "
+              "was covered by the system ANR dialog, so the "
+              "post-tap state was never observed (emulator "
+              "failure, not issue #86)")
+    elif tap_unverified and verified_tap_cycles == 0:
+        print("CAPTIONS: DUMP FAILED — Auto-captions switch state "
+              "unknown: switch was tapped but no later dump "
+              "observed it (emulator failure, not issue #86)")
     else:
         print("CAPTIONS: FAILED — Auto-captions switch could not be "
               f"turned on after {MAX_ATTEMPTS} attempts "

@@ -525,6 +525,12 @@ def ensure_switch_on(label):
     """
     successful_dumps = 0
     observed_dumps = 0
+    # A tap that landed but was never followed by a non-ANR dump
+    # observing the switch leaves the final state unknown: the tap
+    # may have turned it ON behind the dialog (issue #155 R18).
+    tap_unverified = False
+    post_tap_blocker = None
+    verified_tap_cycles = 0
     for attempt in range(1, 4):
         try:
             root = dump_ui()
@@ -535,6 +541,8 @@ def ensure_switch_on(label):
             # itself (issue #146); retry the attempt, as tap() does.
             print(f'attempt {attempt}/3: dump failed (exit '
                   f'{e.returncode}) after dump retries — retrying')
+            if tap_unverified:
+                post_tap_blocker = "dump"
             time.sleep(2)
             continue
         successful_dumps += 1
@@ -544,6 +552,8 @@ def ensure_switch_on(label):
             # dump observed the dialog, not the switch.
             print(f'attempt {attempt}/3: dump covered by system '
                   f'ANR dialog — switch unobserved, retrying')
+            if tap_unverified:
+                post_tap_blocker = "anr"
             time.sleep(2)
             continue
         observed_dumps += 1
@@ -571,6 +581,11 @@ def ensure_switch_on(label):
                   f'(label matches in tree: {seen}) — retrying')
             time.sleep(2)
             continue
+        # The switch node was observed on a non-ANR dump: any
+        # earlier tap's effect is now verified either way.
+        if tap_unverified:
+            verified_tap_cycles += 1
+        tap_unverified = False
         if switch.get("checked") == "true":
             print(f'switch "{label}": already ON')
             return 0
@@ -578,18 +593,21 @@ def ensure_switch_on(label):
         subprocess.run(["adb", "shell", "input", "tap",
                         str((x1 + x2) // 2), str((y1 + y2) // 2)],
                        check=True)
+        tap_unverified = True
         time.sleep(1)
         try:
             root = dump_ui()
         except subprocess.CalledProcessError as e:
             print(f'attempt {attempt}/3: re-read dump failed (exit '
                   f'{e.returncode}) after dump retries — retrying')
+            post_tap_blocker = "dump"
             time.sleep(2)
             continue
         successful_dumps += 1
         if _system_anr_covered(root):
             print(f'attempt {attempt}/3: re-read dump covered by '
                   f'system ANR dialog — switch unobserved, retrying')
+            post_tap_blocker = "anr"
             time.sleep(2)
             continue
         observed_dumps += 1
@@ -603,6 +621,9 @@ def ensure_switch_on(label):
                 switch = node
                 if node.get("class") == "android.widget.Switch":
                     break
+        if switch is not None:
+            verified_tap_cycles += 1
+            tap_unverified = False
         if switch is not None and switch.get("checked") == "true":
             print(f'switch "{label}": OFF -> ON')
             return 0
@@ -626,6 +647,16 @@ def ensure_switch_on(label):
               f'system ANR dialog covered the screen on every '
               f'successful dump (emulator failure, not a switch '
               f'verdict)')
+    elif tap_unverified and verified_tap_cycles == 0 and post_tap_blocker == "anr":
+        print(f'ANR UNKNOWN: "{label}" switch state UNKNOWN — '
+              f'switch was tapped but every later dump was covered '
+              f'by the system ANR dialog, so the post-tap state '
+              f'was never observed (emulator failure, not a '
+              f'switch verdict)')
+    elif tap_unverified and verified_tap_cycles == 0:
+        print(f'DUMP FAILED: "{label}" switch state UNKNOWN — '
+              f'switch was tapped but no later dump observed it '
+              f'(emulator failure, not a switch verdict)')
     else:
         print(f'SWITCH FAILED: "{label}" not ON after 3 attempts')
     return 1
