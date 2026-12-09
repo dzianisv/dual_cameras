@@ -16,9 +16,16 @@ show the dataSync foreground service doing its job, so this script:
      shade over the launcher for 7 s (the FGS notification persists
      with the app backgrounded — the core of the declaration), then
      relaunch the app.
-  3. When the terminal notification appears ("Captions ready" or
-     "No speech detected"): expand the shade for 7 s, collapse,
-     relaunch the app, record 15 s more, then stop.
+  3. Terminal notifications: the demo runs TWO jobs (record leg,
+     then the speech-fixture burn leg), and each posts its own
+     terminal notification (distinct ids, CaptionJobNotifications
+     terminalId). The record leg's silent emulator take ends in
+     "No speech detected" — film that shade, but do NOT finish:
+     finishing on the first terminal would stop the recording
+     before the burn leg completes. Finish only on the burn leg's
+     completion: "Captions ready" present, no progress notification
+     active, and a progress episode seen after the first terminal.
+     Then expand the shade, relaunch, record 25 s more, stop.
   4. Captures a still (adb exec-out screencap) at every shade-expanded
      moment as frame-level evidence.
   5. Stops early when the workflow touches ./fgs-stop.txt, and writes
@@ -29,6 +36,7 @@ fgs-recorder.log, uploaded with the artifact).
 """
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -58,6 +66,31 @@ def adb(*args, timeout=30):
 
 def notifications_text():
     return adb("shell", "dumpsys", "notification", "--noredact", timeout=20)
+
+
+def beat_flags(text):
+    """(progress, strict_progress, ready, any_terminal) from a
+    dumpsys notification dump.
+
+    Titles are the production strings in CaptionJobNotifications.kt
+    (progress setContentTitle "Adding captions"; terminal titles
+    "Captions ready" / "No speech detected" / "Captioning failed").
+    `progress` also matches the bare title substring, which the
+    channel listing can carry once the "Adding captions" channel
+    exists — fine for the shade beats (the channel is created by
+    the first progress notification). `strict_progress` matches
+    only an active progress record (its android.title extra or its
+    "<stage> · <n>%" content text), so the finish condition can
+    tell "job still running" from "channel exists, job done"."""
+    progress = "Adding captions" in text
+    strict_progress = ("android.title=Adding captions" in text) or bool(
+        re.search(r"·\s*\d+%", text)
+    )
+    ready = "Captions ready" in text
+    any_terminal = (
+        ready or "No speech detected" in text or "Captioning failed" in text
+    )
+    return progress, strict_progress, ready, any_terminal
 
 
 def screencap(name):
@@ -165,15 +198,35 @@ def main():
     backgrounded = False
     saw_terminal = False
     terminal_at = None
+    first_terminal_seen = False
+    progress_absent_after_terminal = False
+    progress_after_first_terminal = False
+    filmed_first_terminal = False
 
     while time.time() - t0 < MAX_SECONDS:
         if os.path.exists(STOP_FILE):
+            # One final poll before finishing: the workflow touches
+            # the stop file right after the test exits, which can
+            # land between the burn leg's terminal notification and
+            # this loop's next poll — the beats must reflect the
+            # final notification state, not the last poll's.
+            progress, strict_progress, ready, any_terminal = beat_flags(
+                notifications_text()
+            )
+            if progress:
+                saw_progress = True
+            if (
+                ready
+                and not strict_progress
+                and progress_after_first_terminal
+            ):
+                saw_terminal = True
             log("stop file seen; finishing")
             break
         rec.rotate_if_due()
-        text = notifications_text()
-        progress = "Adding captions" in text
-        terminal = ("Captions ready" in text) or ("No speech detected" in text)
+        progress, strict_progress, ready, any_terminal = beat_flags(
+            notifications_text()
+        )
 
         if progress and not saw_progress:
             saw_progress = True
@@ -190,10 +243,41 @@ def main():
             relaunch_app()
             log("app relaunched; job still running")
 
-        if terminal and not saw_terminal:
+        # Two jobs run back to back. The first terminal (record
+        # leg) is filmed but never finishes the recording — the
+        # burn leg still has to run. A progress episode after the
+        # first terminal marks the burn leg running; its
+        # completion ("Captions ready" with no progress active)
+        # is the terminal beat that ends the demo. Terminal
+        # notifications persist (autoCancel, per-job ids), so the
+        # first terminal's text stays in the dump during leg 2 —
+        # presence alone cannot distinguish the legs.
+        if any_terminal and not filmed_first_terminal:
+            filmed_first_terminal = True
+            log("first terminal notification seen; showing shade")
+            shade_show("terminal-first")
+            relaunch_app()
+        if any_terminal:
+            # A genuine second episode: progress must be ABSENT at
+            # some poll after the first terminal (leg 1 fully torn
+            # down — the worker posts the terminal before cancelling
+            # the foreground notification, so a same-episode overlap
+            # poll must not count), then present again (leg 2).
+            if strict_progress and progress_absent_after_terminal:
+                progress_after_first_terminal = True
+            if not strict_progress and first_terminal_seen:
+                progress_absent_after_terminal = True
+            first_terminal_seen = True
+
+        if (
+            ready
+            and not strict_progress
+            and progress_after_first_terminal
+            and not saw_terminal
+        ):
             saw_terminal = True
             terminal_at = time.time()
-            log("terminal notification seen; showing shade")
+            log("burn-leg terminal (Captions ready) seen; showing shade")
             shade_show("terminal")
             relaunch_app()
 

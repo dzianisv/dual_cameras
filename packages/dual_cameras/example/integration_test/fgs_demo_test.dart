@@ -94,6 +94,12 @@ void main() {
 
       Map<String, Object?> legs() => evidence['legs']! as Map<String, Object?>;
 
+      // Guarantee the proof file exists from the start: a failure in
+      // camera/settings setup (before either leg runs) must still
+      // leave fgs-demo-proof.json for the workflow to pull (run
+      // 48279282260 died in Settings setup and produced no file).
+      await writeEvidence('init');
+
       try {
         await tester.pumpWidget(
             DemoApp(backgroundCaptions: true, reviewPrompt: review));
@@ -252,6 +258,13 @@ void main() {
 
         // Final dwell: end the recording on the completed-job state.
         await _waitWithPump(tester, const Duration(seconds: 15));
+      } catch (e) {
+        // Any failure — camera/settings setup included, not just the
+        // legs — writes the proof file (with whatever legs completed
+        // and the error) before the failure propagates.
+        evidence['error'] = '$e';
+        await writeEvidence('final-failed');
+        rethrow;
       } finally {
         await writeEvidence('final');
       }
@@ -413,7 +426,18 @@ Future<void> _ensureSwitchOff(WidgetTester tester, String title) async {
 /// The Switch of the SwitchListTile titled [title]: the Switch is the
 /// tile's trailing — a SIBLING of the title Text, not an ancestor — so
 /// the finder goes through the SwitchListTile ancestor first.
+///
+/// The settings sheet is a ListView (main.dart _sheet): its
+/// SliverChildListDelegate builds only the viewport + cache extent,
+/// so a below-fold tile ('Auto-captions' sits under the Map, Front
+/// and Rear sections) does not exist in the tree until scrolled to.
+/// Expecting it before scrolling fails with "Found 0 widgets"
+/// (run 48279282260) and ensureVisible after the expect never runs —
+/// so scroll the tile into existence FIRST, then expect. Scrolling
+/// down to 'Auto-captions' unbuilds 'Location circle' above, so the
+/// scroll runs in whichever direction finds the tile.
 Future<Finder> _switchFor(WidgetTester tester, String title) async {
+  await _scrollTileIntoExistence(tester, title);
   final Finder tileFinder = find.ancestor(
     of: find.text(title),
     matching: find.byType(SwitchListTile),
@@ -427,4 +451,35 @@ Future<Finder> _switchFor(WidgetTester tester, String title) async {
   await tester.ensureVisible(switchFinder);
   await tester.pump();
   return switchFinder;
+}
+
+/// Scrolls the settings sheet's ListView until the tile titled
+/// [title] is built (present in the tree), trying down first, then
+/// up. No-op when the tile is already built.
+Future<void> _scrollTileIntoExistence(
+    WidgetTester tester, String title) async {
+  if (find.text(title).evaluate().isNotEmpty) return;
+  // The modal sheet is the last ListView in the tree (it sits above
+  // the camera screen); its Scrollable is the sheet's.
+  final Finder scrollable = find.descendant(
+    of: find.byType(ListView).last,
+    matching: find.byType(Scrollable),
+  );
+  try {
+    await tester.scrollUntilVisible(
+      find.text(title),
+      200,
+      scrollable: scrollable,
+      maxScrolls: 30,
+    );
+    return;
+  } catch (_) {
+    // Not below (or scroll exhausted): try the other direction.
+  }
+  await tester.scrollUntilVisible(
+    find.text(title),
+    -200,
+    scrollable: scrollable,
+    maxScrolls: 30,
+  );
 }
