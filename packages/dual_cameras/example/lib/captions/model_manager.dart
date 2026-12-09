@@ -134,7 +134,9 @@ class ModelManager {
   /// recovered minutes later, not full disks).
   static bool _isStorageExhausted(FileSystemException e) {
     final code = e.osError?.errorCode;
-    return code == 28 || code == 122; // ENOSPC, EDQUOT (POSIX/Android/iOS)
+    // ENOSPC (28, POSIX/Android/iOS); EDQUOT (122 on Linux/Android,
+    // 69 on Darwin).
+    return code == 28 || code == 122 || code == 69;
   }
 
   Future<WhisperModelFiles>? _inFlight;
@@ -430,6 +432,15 @@ class ModelManager {
           // Preserve a specific failure cause (e.g. a hash mismatch) instead
           // of replacing it with the generic retry message.
           if (error is ModelDownloadException) rethrow;
+          if (error is FileSystemException) {
+            // Exhausted on a local filesystem failure: connection
+            // advice would mislead; the class stays `download`
+            // (only ENOSPC/EDQUOT is `storage`).
+            throw const ModelDownloadException(
+              'Could not store the speech model. Restart the app and '
+              'retry. Saved download progress is kept.',
+            );
+          }
           throw const ModelDownloadException(
             'Speech model download interrupted after automatic retries. '
             'Check your connection and tap Retry. Saved download progress is kept.',
