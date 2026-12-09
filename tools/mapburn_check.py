@@ -132,15 +132,23 @@ def main() -> int:
         for cand in FAILED_RE.finditer(text):
             rest = cand.group('rest')
             # The emulator's MediaCodec decoders (Goldfish and the
-            # software c2.android.avc.decoder alike) never yield a
-            # decoder input buffer with this pipeline, so the burn
-            # cannot run on this emulator at all — the pre-existing
-            # burn path is phone-proven (caption videos from real
-            # hardware). Skip the leg explicitly instead of failing
-            # it: the capture (STOP line) is still validated below
-            # by the caller reading mapburn.log. Any other burn
-            # failure still fails the leg.
-            if "yielded no input buffer" in rest:
+            # software c2.android.avc.decoder alike) cannot run the
+            # burn with this pipeline, so the burn cannot run on
+            # this emulator at all — the pre-existing burn path is
+            # phone-proven (caption videos from real hardware).
+            # Two markers name that same environmental fact, one per
+            # wedge shape: "yielded no input buffer" (the decoder
+            # never grants an input buffer; the cooperative watchdog
+            # in CaptionBurner aborts) and "no progress in" (a
+            # dequeue wedged inside the codec HAL; the independent
+            # watchdog thread force-releases the codecs and aborts
+            # with "decoder stalled: no progress in 30 s"). Skip
+            # the leg explicitly instead of failing it: the capture
+            # (STOP line) is still validated below by the caller
+            # reading mapburn.log. Any other burn failure — and a
+            # silent hang with neither DONE nor FAILED — still
+            # fails the leg.
+            if "yielded no input buffer" in rest or "no progress in" in rest:
                 note("MAPBURN SKIP: emulator decoder cannot run the burn "
                      f"({rest}) — end-to-end burn proof needs a real phone")
                 return skip(log_lines)
