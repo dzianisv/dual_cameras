@@ -1,0 +1,125 @@
+# Purpose: record the Play Console foreground-service (dataSync) demo
+# video for issue #155. Drives the background caption flow
+# (DemoApp(backgroundCaptions: true), the issue #139 seam) on the CI
+# emulator — record a take, stop, background caption jobs run with the
+# progress notification (progress bar + Stop), jobs complete — while
+# tools/fgs_demo_record.py screen-records the emulator from the host
+# and works the notification shade (in-app, then backgrounded via
+# HOME, then the terminal "Captions ready" notification). The raw
+# segments + stills + proof JSON land in the emulator-fgs-demo-video
+# artifact; the trimmed MP4 is assembled from them off-CI.
+#
+# Mirrors emulator-bgjob-proof.yml (same build, same V1 libflutter.so
+# checks, same emulator options, same fixture staging). Differences:
+# the test target is integration_test/fgs_demo_test.dart, the host
+# recorder runs alongside it, and the recorder's done-file (progress +
+# backgrounded + terminal all seen) gates the run alongside the test
+# exit code — a demo that never showed the notification is a failed
+# demo even if the jobs passed.
+#
+# SCRIPT RULE (emulator-smoke-test.yml header, run 43491636991):
+# android-emulator-runner executes each line of `script:` as a
+# SEPARATE `sh -c` call, so every command below is self-contained on
+# one line. Single-line loops/backgrounding within one line are OK
+# (the recorder start and the done-file wait).
+name: StoryCam emulator FGS demo video
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fgs-demo-video:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: Enable KVM for the emulator
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm on this runner"
+          sudo chmod 666 /dev/kvm 2>/dev/null || echo "chmod /dev/kvm skipped"
+          ls -l /dev/kvm || true
+
+      - name: Install Pillow + imageio-ffmpeg for the evidence checks
+        run: python3 -m pip install --quiet pillow imageio-ffmpeg
+
+      - name: 'Emulator FGS demo video leg (#155)'
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          STORYCAM_ABI: x86_64
+        with:
+          api-level: 34
+          cores: 4
+          ram-size: 4096
+          heap-size: 1024
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: true
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 900
+          pre-emulator-launch-script: |
+            cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter build apk --debug
+            cd packages/dual_cameras/example/android && ./gradlew app:assembleAndroidTest -Ptarget=integration_test/fgs_demo_test.dart
+            unzip -l packages/dual_cameras/example/build/app/outputs/flutter-apk/app-debug.apk | grep -q 'lib/x86_64/libflutter.so' || { echo 'V1 FAILED: debug APK has no x86_64 libflutter.so'; exit 1; }
+            if unzip -l packages/dual_cameras/example/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep -q 'libflutter.so'; then unzip -l packages/dual_cameras/example/build/app/outputs/apk/androidTest/debug/app-debug-androidTest.apk | grep -q 'lib/x86_64/libflutter.so' || { echo 'V1 FAILED: test APK libflutter.so is not x86_64'; exit 1; }; else echo 'V1 N12: test APK carries no libflutter.so - V1 gates on the debug APK only'; fi
+          script: |
+            adb install -r packages/dual_cameras/example/build/app/outputs/flutter-apk/app-debug.apk
+            adb shell pm grant app.storycam android.permission.CAMERA || true
+            adb shell pm grant app.storycam android.permission.RECORD_AUDIO || true
+            adb shell pm grant app.storycam android.permission.POST_NOTIFICATIONS || true
+            adb shell pm grant app.storycam android.permission.ACCESS_FINE_LOCATION || true
+            adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
+            adb shell mkdir -p /sdcard/Android/data/app.storycam/files
+            adb push tools/emulator-feeds/bgjob-speech.mp4 /data/local/tmp/bgjob-speech.mp4
+            adb shell run-as app.storycam cp /data/local/tmp/bgjob-speech.mp4 cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: run-as could not copy the fixture into the app cacheDir'; exit 1)
+            adb shell run-as app.storycam ls -l cache/bgjob-speech.mp4 || (echo 'FIXTURE STAGING FAILED: bgjob-speech.mp4 not in the app cacheDir'; exit 1)
+            (nohup python3 tools/fgs_demo_record.py > fgs-recorder.log 2>&1 &) ; sleep 3 ; cat fgs-recorder.log || true
+            (cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter test --no-uninstall integration_test/fgs_demo_test.dart); echo $? > fgs-test-exit.txt
+            touch fgs-stop.txt
+            for i in $(seq 1 36); do test -f fgs-recorder-done.txt && break; sleep 5; done; cat fgs-recorder-done.txt || echo 'FGS RECORDER: no done file (recorder did not finish cleanly)'
+            cat fgs-recorder.log || true
+            ls -l fgs-segments/ || true
+            adb shell run-as app.storycam cp cache/fgs-demo-proof.json /sdcard/Android/data/app.storycam/files/fgs-demo-proof.json || echo 'FGSDEMO: no proof JSON in the app cacheDir to copy out'
+            adb pull /sdcard/Android/data/app.storycam/files/fgs-demo-proof.json fgs-demo-proof.json || echo 'FGSDEMO: no proof JSON to pull'
+            cat fgs-demo-proof.json || true
+            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|FGSDEMO' > fgs-logcat.txt || true
+            test "$(cat fgs-test-exit.txt)" = "0" || (echo 'FGS DEMO TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
+            grep -q 'saw_progress=True backgrounded=True saw_terminal=True' fgs-recorder-done.txt || (echo 'FGS DEMO EVIDENCE MISSING: recorder did not see progress + backgrounded + terminal notification beats'; exit 1)
+            adb shell run-as app.storycam cp "$(python3 tools/bgjob_proof_check.py output-path fgs-demo-proof.json)" /sdcard/Android/data/app.storycam/files/fgs-burned.mp4 || (echo 'FGS BURN COPY FAILED: run-as could not copy the burned output out of the app cacheDir'; exit 1)
+            adb pull /sdcard/Android/data/app.storycam/files/fgs-burned.mp4 fgs-burned.mp4 || (echo 'FGS BURN PULL FAILED: burned output not in the app external-files dir after the run-as copy'; exit 1)
+            python3 tools/bgjob_proof_check.py probe fgs-burned.mp4 || (echo 'FGS PROBE FAILED: burned output has no positive duration'; exit 1)
+            python3 tools/bgjob_proof_check.py frames fgs-burned.mp4 tools/emulator-feeds/bgjob-speech.mp4 fgs-frame || (echo 'FGS FRAME CHECK FAILED: caption band does not differ from the fixture'; exit 1)
+
+      - name: Upload FGS demo video evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-fgs-demo-video
+          path: |
+            fgs-segments/
+            fgs-demo-proof.json
+            fgs-burned.mp4
+            fgs-frame-burned.png
+            fgs-frame-fixture.png
+            fgs-recorder.log
+            fgs-recorder-done.txt
+            fgs-logcat.txt
+          retention-days: 30
