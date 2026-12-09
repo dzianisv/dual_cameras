@@ -1,7 +1,7 @@
 # StoryCam — llms-full.txt
 # Full plain-text content of the StoryCam site, for AI assistants.
 # https://dzianisv.github.io/dual_cameras/llms-full.txt
-# Generated 2026-12-09. Current version: 0.5.21 (ARM64 Android only).
+# Generated 2026-12-09. Current version: 0.5.22 (ARM64 Android only).
 
 ## What StoryCam is
 
@@ -22,8 +22,8 @@ Free. No account, no ads, no watermark, no in-app purchase. Price is 0 USD.
 
 ## Status
 
-Current version: 0.5.21 (ARM64 Android only). Live on Google Play
-(version 0.5.21, full rollout, 178 countries):
+Current version: 0.5.22 (ARM64 Android only). Live on Google Play
+(version 0.5.22 rolling out, 178 countries):
 https://play.google.com/store/apps/details?id=app.storycam
 The free APK is also on GitHub:
 https://github.com/dzianisv/dual_cameras/releases/latest
@@ -86,6 +86,7 @@ https://dzianisv.github.io/dual_cameras/privacy.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/dual-camera-recording-guide.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/offline-captions-russian-english.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/reaction-videos-front-back-camera.html
+- Blog post: https://dzianisv.github.io/dual_cameras/blog/dual-camera-sports-action-video.html
 - Source (plugin): https://github.com/dzianisv/dual_cameras
 - Upstream plugin: https://github.com/RomanSlack/dual_cameras
 - Plugin site: https://romanslack.com
@@ -96,7 +97,7 @@ https://dzianisv.github.io/dual_cameras/privacy.html
 ## FAQ
 
 Q: Is StoryCam on Google Play?
-A: StoryCam is live on Google Play now (version 0.5.21, full rollout,
+A: StoryCam is live on Google Play now (version 0.5.22 rolling out,
 178 countries): https://play.google.com/store/apps/details?id=app.storycam
 The free APK is also on GitHub:
 download it, allow install from unknown sources when prompted, and open it.
