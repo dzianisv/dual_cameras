@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
@@ -572,7 +573,7 @@ Future<List<int>> _solidPngBytes() async {
     ui.Paint()..color = const ui.Color(0xFFFF0000),
   );
   final ui.Image image = await recorder.endRecording().toImage(96, 96);
-  final ui.ByteData? data =
+  final ByteData? data =
       await image.toByteData(format: ui.ImageByteFormat.png);
   if (data == null) fail('map leg: could not encode the snapshot PNG');
   return data.buffer.asUint8List();
