@@ -1,22 +1,21 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dual_cameras_example/captions/caption_job_runner.dart';
 import 'package:dual_cameras_example/captions/caption_jobs.dart';
-import 'package:dual_cameras_example/main.dart' hide captionJobMain;
+import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Headless entrypoint for the background-job engine, defined in
-/// THIS library on purpose (issue #139): the integration-test build's
-/// root library is this test file, not main.dart, so the spawned
-/// engine's entrypoint lookup must find `captionJobMain` here.
-/// Production builds keep using main.dart's entrypoint.
-@pragma('vm:entry-point')
-Future<void> captionJobMain() => runCaptionJob();
+// No captionJobMain copy in this library (issue #139, proof run
+// 48299303220, Defect D): the native worker now resolves the
+// entrypoint library-qualified to package:dual_cameras_example/
+// main.dart, so main.dart's captionJobMain is found even though
+// this test file is the integration-test build's root library.
+// The earlier root-library copy here was dead once the lookup
+// stopped depending on the root library, and was removed.
 
 // Issue #139 — emulator background-job proof gate (context pack comment
 // 7545072559 on dzianisv/dual_cameras#139). Drives the background caption

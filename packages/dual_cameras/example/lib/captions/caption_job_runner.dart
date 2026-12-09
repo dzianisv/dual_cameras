@@ -19,6 +19,17 @@ Future<void> runCaptionJob({
   CaptionPipeline? pipeline,
 }) async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Stage telemetry (issue #139, proof run 48286205685): every stage
+  // transition is logcat-visible so a stuck job's evidence names
+  // where it stopped. The native worker logs the same transitions
+  // under the CaptionJobs tag. Defined and first-called BEFORE any
+  // await (proof run 48299303220, Defect D: zero CaptionJobsDart
+  // lines meant the Dart entrypoint never ran at all — the first
+  // line must land before the first await so a future start failure
+  // names its point: no 'runner started' = entrypoint never ran;
+  // 'runner started' without 'job input received' = died in init).
+  void logStage(String message) => debugPrint('CaptionJobsDart: $message');
+  logStage('runner started');
   // The background isolate has its own Dart statics, so the main
   // isolate's init does not carry over — init here. With no key this is
   // a no-op (same contract as the foreground path): no init, no network,
@@ -34,12 +45,6 @@ Future<void> runCaptionJob({
   void checkCancelled() {
     if (cancelled) throw StateError('Caption job stopped');
   }
-
-  // Stage telemetry (issue #139, proof run 48286205685): every stage
-  // transition is logcat-visible so a stuck job's evidence names
-  // where it stopped. The native worker logs the same transitions
-  // under the CaptionJobs tag.
-  void logStage(String message) => debugPrint('CaptionJobsDart: $message');
 
   Future<void> progress(String stage, int value) async {
     // Dedup on (stage, value), not value alone: keying on value
@@ -64,7 +69,7 @@ Future<void> runCaptionJob({
     }
   });
   try {
-    logStage('runner started; requesting job input');
+    logStage('requesting job input');
     final args = await channel.invokeMapMethod<String, Object?>('ready');
     if (args == null) throw StateError('Missing caption job input');
     logStage('job input received');
