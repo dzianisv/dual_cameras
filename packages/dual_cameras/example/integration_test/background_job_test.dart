@@ -1258,7 +1258,7 @@ void main() {
           );
           final (Directory framesDir, MapBurnManifest manifest) =
               await _writeManifest('map_frames_legl');
-          final String id = await jobs.enqueue(silentMp4!,
+          final String id = await jobs.enqueue(silentMp4,
               captionsOn: true, mapManifest: manifest);
           // Wait for the map burn itself: captions-on + no speech
           // reaches "Adding map to video" with the record's
