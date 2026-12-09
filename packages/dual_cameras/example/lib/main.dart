@@ -233,13 +233,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   static const _cameraCommandTimeout = Duration(seconds: 20);
   Duration get _cameraTimeout =>
       widget.cameraCommandTimeout ?? _cameraCommandTimeout;
-  // Background caption jobs have no native side yet (no WorkManager worker
-  // or `caption_jobs` channel handler exists in the repo or the shipped APK),
-  // so on a real phone `enqueue` always fails with MissingPluginException
-  // and captions never run. Run captions in the foreground until the native
-  // worker lands; the background-job code stays in place (still tested via
-  // the injected `backgroundCaptions` flag) so the default can flip back
-  // when the worker exists. See NOTES.md, "Diagnosis — v0.5.0 phone defect".
+  // Background caption jobs: the native side now exists (WorkManager
+  // worker + `caption_jobs` channel handler, issue #139), but the
+  // production default stays foreground until the release lane's
+  // emulator proof passes on a real build — flipping the default is
+  // that lane's call, not this change's. The background-job code is
+  // exercised via the injected `backgroundCaptions` flag. See
+  // NOTES.md, "Diagnosis — v0.5.0 phone defect".
   late final bool _usesBackgroundJobs = widget.backgroundCaptions ?? false;
   late final CaptionJobs _jobs = widget.captionJobs ?? CaptionJobs();
   List<CaptionJob> _backgroundJobs = [];
@@ -1964,9 +1964,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   /// Gal saved, and the captioned twin when it derives from this
   /// recording. Stops any in-flight caption job for the file FIRST —
   /// foreground generation bump, background retained-id cancel through
-  /// _jobAction (never a raw _jobs.cancel: the caption_jobs channel has
-  /// no native handler, so a raw cancel would throw MissingPluginException
-  /// and Delete would fail on the cancel instead of deleting).
+  /// _jobAction (never a raw _jobs.cancel: a cancel failure must not
+  /// fail Delete instead of deleting — _jobAction absorbs it).
   ///
   /// N11 narrow race (recorded, not fixed — see the PR): if Delete lands
   /// while the twin's Gal.putVideo(captioned) is in flight, the twin's

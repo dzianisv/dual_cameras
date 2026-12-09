@@ -116,6 +116,11 @@ android {
 }
 
 dependencies {
+    // Background caption jobs (issue #139): WorkManager runs the
+    // headless caption worker as unique one-time work with a
+    // foreground progress notification. 2.12.0 is the current stable
+    // line for the project's AGP 9 / Kotlin 2.3 toolchain.
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
