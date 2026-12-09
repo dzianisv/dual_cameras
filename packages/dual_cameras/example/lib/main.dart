@@ -1316,11 +1316,17 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
 
   /// One tick: snapshot the boundary, tracking the in-flight future so
   /// [_mapStopCapture] can flush it before finalizing the manifest.
-  /// Issue #81 instrumentation: a tick that fires while the previous
-  /// snapshot is still in flight logs a TICK OVERRUN with how long the
-  /// previous snapshot has been running; every snapshot's duration
-  /// feeds _mapSnapMaxMs, reported on the STOP summary line. No
-  /// behaviour change — the tick still fires every 500 ms regardless.
+  /// Single-flight (STORYCAM-1 mitigation, issue #176): a tick that
+  /// fires while the previous snapshot is still in flight is SKIPPED
+  /// (counted as an overrun, with the in-flight duration logged).
+  /// Overlapping toImage() calls stack concurrent GPU blits on the
+  /// same boundary; on fragile GLES drivers (Impeller GLES fallback,
+  /// old Adreno) that pressure sits on the exact blit path that
+  /// SIGSEGV'd in the field. Skipping loses nothing: the burn-in
+  /// consumes snapshots at a nominal 2 fps, and a snapshot that is
+  /// still running at the next tick already covers that slot.
+  /// Every snapshot's duration feeds _mapSnapMaxMs, reported on the
+  /// STOP summary line.
   void _mapTick() {
     final now = DateTime.now();
     if (_mapInFlight != null) {
@@ -1333,6 +1339,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           : now.difference(_mapRecStart!).inMilliseconds;
       debugPrint('[MAPBURN] TICK OVERRUN takeId=$_mapTakeId tMs=$tMs '
           'inFlightMs=$inFlightMs overruns=$_mapSnapOverruns');
+      return;
     }
     final start = DateTime.now();
     final f = _mapCaptureSnapshot();
