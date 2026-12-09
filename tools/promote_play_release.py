@@ -14,11 +14,20 @@ Usage (service-account JSON via env, never via argv):
   PLAY_STORE_SERVICE_ACCOUNT_JSON='...' python3 tools/promote_play_release.py \
     --package app.storycam --from-track internal --to-track production \
     --status inProgress --user-fraction 0.20 \
-    [--whatsnew-dir distribution/whatsnew]
+    [--whatsnew-dir distribution/whatsnew] [--version-code 29]
 
-Exit 0 only after the edit commits. Prints the promoted version codes,
-target track, status and fraction. Idempotent: re-running promotes the
-same version codes again, which Play accepts.
+Release selection: by default the source track's completed release is
+promoted (or its first release when none is completed). When the source
+track holds several releases — e.g. a completed 0.5.21 (vc26) next to a
+newer 0.5.22 draft (vc29) — the default would re-promote the completed
+one and the newer release would never move (run 48340260822). Pass
+--version-code to select the release whose versionCodes contain it
+(any status); the run fails clearly when no release matches.
+
+Exit 0 only after the edit commits. Prints the selected source release
+and the promoted version codes, target track, status and fraction.
+Idempotent: re-running promotes the same version codes again, which
+Play accepts.
 """
 
 import argparse
@@ -43,6 +52,55 @@ def load_service_account():
     from google.oauth2 import service_account
 
     return service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+
+
+def describe_release(release):
+    return (
+        f"name={release.get('name', '')!r} "
+        f"status={release.get('status', '')!r} "
+        f"versionCodes={release.get('versionCodes', [])}"
+    )
+
+
+def select_release(releases, version_code, from_track):
+    """Pick the source-track release to promote.
+
+    With version_code: the release whose versionCodes contain it (any
+    status) — required when the track holds a completed release next to
+    a newer draft, because the default below prefers the completed one.
+    Without: the completed release if any, else the first release.
+    Exits with a clear error when nothing matches.
+    """
+    if version_code:
+        wanted = str(version_code)
+        matches = [
+            r for r in releases
+            if wanted in [str(v) for v in r.get("versionCodes", [])]
+        ]
+        if not matches:
+            available = "; ".join(describe_release(r) for r in releases) or "none"
+            print(
+                f"no release on track {from_track!r} contains version code "
+                f"{wanted}; releases on the track: {available}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        selected = matches[0]
+        print(
+            f"Selected source release via --version-code {wanted}: "
+            f"{describe_release(selected)}"
+        )
+        return selected
+    active = [r for r in releases if r.get("status") == "completed"] or releases
+    if not active:
+        print(f"no release found on track {from_track!r}", file=sys.stderr)
+        sys.exit(1)
+    selected = active[0]
+    print(
+        "Selected source release (default: completed release preferred): "
+        f"{describe_release(selected)}"
+    )
+    return selected
 
 
 def read_whatsnew(whatsnew_dir):
@@ -72,6 +130,10 @@ def main():
                         help="staged-rollout fraction; only used when status is inProgress/halted")
     parser.add_argument("--whatsnew-dir", default="",
                         help="directory of <language>.txt release notes")
+    parser.add_argument("--version-code", default="",
+                        help="promote the source-track release whose "
+                             "versionCodes contain this code (any status); "
+                             "default: the completed release, else the first")
     args = parser.parse_args()
 
     if args.from_track == args.to_track:
@@ -89,15 +151,12 @@ def main():
             editId=edit_id, packageName=args.package, track=args.from_track
         ).execute()
         releases = source.get("releases", [])
-        active = [r for r in releases if r.get("status") == "completed"] or releases
-        if not active:
-            print(f"no release found on track {args.from_track!r}", file=sys.stderr)
-            sys.exit(1)
-        version_codes = active[0].get("versionCodes", [])
+        selected = select_release(releases, args.version_code, args.from_track)
+        version_codes = selected.get("versionCodes", [])
         if not version_codes:
             print(f"release on track {args.from_track!r} has no versionCodes", file=sys.stderr)
             sys.exit(1)
-        release_name = active[0].get("name", "")
+        release_name = selected.get("name", "")
 
         release = {"versionCodes": version_codes, "status": args.status}
         if release_name:
@@ -115,8 +174,10 @@ def main():
             body={"track": args.to_track, "releases": [release]},
         ).execute()
         edits.commit(editId=edit_id, packageName=args.package).execute()
-    except Exception:
-        # A failed edit must not linger: a stale open edit blocks later edits.
+    except BaseException:
+        # A failed edit must not linger: a stale open edit blocks later
+        # edits. BaseException (not Exception) so the sys.exit(1) paths
+        # in select_release also clean up before exiting.
         try:
             edits.delete(editId=edit_id, packageName=args.package).execute()
         except Exception:
