@@ -188,9 +188,22 @@ class CaptionJobWorker(
             withContext(Dispatchers.Main) {
                 val created = group(applicationContext).createAndRunEngine(
                     applicationContext,
+                    // Library-qualified entrypoint (issue #139, proof
+                    // run 48299303220, Defect D): the 2-arg
+                    // DartEntrypoint leaves dartEntrypointLibrary
+                    // null, so the VM resolves the function in the
+                    // snapshot's ROOT library only. The
+                    // integration-test build's root library is the
+                    // test file, not main.dart — the spawned engine
+                    // was created but its Dart never ran (zero
+                    // CaptionJobsDart lines; the ready watchdog
+                    // fired at 120 s). Naming main.dart's library
+                    // URI resolves captionJobMain in every build
+                    // shape (production root is main.dart too).
                     DartExecutor.DartEntrypoint(
                         FlutterInjector.instance().flutterLoader()
                             .findAppBundlePath(),
+                        "package:dual_cameras_example/main.dart",
                         "captionJobMain",
                     ),
                 )

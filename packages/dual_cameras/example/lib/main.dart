@@ -65,6 +65,12 @@ Future<void> main() async {
   runApp(const DemoApp());
 }
 
+/// Headless entrypoint for the background caption-job engine
+/// (issue #139). The native worker resolves it library-qualified
+/// to THIS library (package:dual_cameras_example/main.dart), so it
+/// must stay here: an unqualified lookup searches only the
+/// snapshot's root library, which is the test file in
+/// integration-test builds (proof run 48299303220, Defect D).
 @pragma('vm:entry-point')
 Future<void> captionJobMain() => runCaptionJob();
 

@@ -182,7 +182,17 @@ jobs:
             adb exec-out run-as app.storycam cat cache/bgjob-proof.json > bgjob-proof.json || echo 'BGJOB: no proof JSON in the app cacheDir to pull (the test writes it even on leg failure)'
             cat bgjob-proof.json || true
             python3 -m json.tool bgjob-proof.json > /dev/null || (echo 'BGJOB PROOF JSON INVALID: pulled cache/bgjob-proof.json is missing or unparseable (exec-out masks the cat exit code, so this parse is the gate); cache + model dir dumps follow'; adb shell run-as app.storycam ls -l cache; adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base; exit 1)
-            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|BGJOBPROOF|CaptionJobsDart|StoryCamModel' > bgjob-logcat.txt || true
+            # Logcat capture widened (issue #139, proof run
+            # 48299303220, Defect D): the filtered grep hid the
+            # spawned engine's entrypoint failure — zero
+            # CaptionJobsDart lines and no engine error in the
+            # artifact. Keep the filtered file (now also carrying
+            # flutter/AndroidRuntime lines, where Dart entrypoint
+            # and crash output lands) AND dump the full logcat so
+            # a start failure is never filtered out of its own
+            # evidence again.
+            adb logcat -d > bgjob-logcat-full.txt || true
+            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|BGJOBPROOF|CaptionJobsDart|StoryCamModel|flutter|AndroidRuntime' > bgjob-logcat.txt || true
             adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base > bgjob-modeldir.txt || true
             cat bgjob-modeldir.txt || true
             test "$(cat bgjob-test-exit.txt)" = "0" || (echo 'BGJOB TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
@@ -210,6 +220,7 @@ jobs:
             bgjob-frame-fixture.png
             bgjob-notifications.txt
             bgjob-logcat.txt
+            bgjob-logcat-full.txt
             bgjob-modeldir.txt
           if-no-files-found: warn
           retention-days: 30
