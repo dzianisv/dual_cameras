@@ -168,7 +168,7 @@ jobs:
           echo "AAB OK: app.storycam + arm64-v8a, $(du -h "$AAB" | cut -f1)"
 
       # APK asset name is storycam-<version>-arm64.apk (versionName from
-      # pubspec.yaml). The static paths below name 0.5.21 literally — on a
+      # pubspec.yaml). The static paths below name 0.5.23 literally — on a
       # version bump, update them here, in the release files list, and in
       # website/latest.html, exactly as the release checklist already does.
       - name: Prepare APK artifact
@@ -186,9 +186,9 @@ jobs:
       - name: Upload StoryCam APK
         uses: actions/upload-artifact@v4
         with:
-          name: storycam-0.5.21-arm64-${{ github.sha }}
+          name: storycam-0.5.23-arm64-${{ github.sha }}
           path: |
-            packages/dual_cameras/example/storycam-0.5.21-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.23-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/storycam-play-release.aab
             packages/dual_cameras/example/SHA256SUMS.aab
@@ -207,25 +207,25 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            packages/dual_cameras/example/storycam-0.5.21-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.23-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/build-info.txt
           body: |
-            StoryCam 0.5.21 is a dual camera recorder that now asks for a review after a successful recording, not at save time.
+            StoryCam 0.5.23 is a dual camera recorder with more reliable captions, downloads, and map burning.
 
-            ## What's new in 0.5.21
+            ## What's new in 0.5.23
 
-            - The review prompt now appears after a recording succeeds — after captions finish, when captions are on (#139).
-            - The prompt no longer switches itself off after one silent no-show; Google Play decides how often the dialog shows.
-            - No camera, caption, or UI changes in this release.
-            - Same recording, filters, and on-device Russian/English captions as 0.5.20.
+            - Caption model downloads now survive bad networks and resume instead of failing.
+            - Caption jobs now run reliably in the background, with progress in a notification you can stop.
+            - Fixed a crash when burning the map and captions into a video, so exports finish reliably.
+            - Same dual front+back recording, filters, and offline Russian/English captions.
 
             ## StoryCam ${{ github.ref_name }}
 
             StoryCam records dual front+back portrait video in one take, with live filters and exposure controls. It adds multilingual on-device captions, with an Auto/Russian/English language setting.
 
             ### Install
-            1. Download `storycam-0.5.21-arm64.apk` below.
+            1. Download `storycam-0.5.23-arm64.apk` below.
             2. Sideload it (allow "install unknown apps" when prompted).
             3. Open StoryCam and grant Camera and Microphone.
 
@@ -233,7 +233,7 @@ jobs:
             ARM64 Android phone with concurrent front+back camera support; caption models (~160 MB) download on first use.
 
             ### Verification and limitations
-            CI runs the test suite and a host Russian-speech inference check on every build, and the emulator smoke gate (record, stop, video file in the gallery, long-recording leg) runs on the release head before the Play rollout. NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.20 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
+            CI runs the test suite and a host Russian-speech inference check on every build, and the emulator smoke gate (record, stop, video file in the gallery, long-recording leg) runs on the release head before the Play rollout. NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.22 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
 
       # Always delete the decoded release keystore, even if the build failed.
       - name: Remove release keystore (if installed)
