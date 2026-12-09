@@ -31,7 +31,7 @@ import 'package:integration_test/integration_test.dart';
 // holding each leg's raw native list() payload (id/state/stage/
 // progress/output/error/noSpeech plus the native-only complete/status
 // keys the Dart CaptionJob drops) is written to
-// /sdcard/Android/data/app.storycam/files/bgjob-proof.json and printed
+// the app cacheDir (bgjob-proof.json, pulled by the workflow) and printed
 // as BGJOBPROOF lines. Evidence is written even when a leg fails
 // (partial evidence in a finally, then the failure rethrows).
 //
@@ -44,16 +44,19 @@ import 'package:integration_test/integration_test.dart';
 // ~35 min budget (first job downloads the ~160 MB model); folding it
 // into camera_flow_test would tax every smoke run with that.
 
-/// Speech fixture staged by .github/workflows/emulator-bgjob-proof.yml.
-/// The default matches the workflow's adb push target; the dart-define
-/// lets a manual run point elsewhere.
-const String _fixturePath = String.fromEnvironment(
-  'STORYCAM_SPEECH_FIXTURE',
-  defaultValue: '/sdcard/Android/data/app.storycam/files/bgjob-speech.mp4',
-);
+/// Speech fixture staged by .github/workflows/emulator-bgjob-proof.yml
+/// into the app cacheDir (Directory.systemTemp — app-owned storage the
+/// app process can always dart:io-access; the shell-created
+/// /sdcard/Android/data/.../files dir denied the app process in proof
+/// run 48273199568). The dart-define lets a manual run point elsewhere.
+const String _fixtureOverride =
+    String.fromEnvironment('STORYCAM_SPEECH_FIXTURE');
 
-const String _evidencePath =
-    '/sdcard/Android/data/app.storycam/files/bgjob-proof.json';
+String get _fixturePath => _fixtureOverride.isNotEmpty
+    ? _fixtureOverride
+    : '${Directory.systemTemp.path}/bgjob-speech.mp4';
+
+String get _evidencePath => '${Directory.systemTemp.path}/bgjob-proof.json';
 
 const Set<String> _terminalStates = {'succeeded', 'failed', 'cancelled'};
 
@@ -143,10 +146,15 @@ void main() {
         // may interfere with the caption-job legs), then close.
         await tester.tap(find.byKey(const Key('menu-settings')));
         await tester.pump();
+        // Sheet-open proof is 'Location circle' (the sheet's first
+        // tile, as in camera_flow_test): 'Auto-captions' sits below
+        // the sheet fold and is not built until scrolled to —
+        // waiting for it failed proof run 48273199568 before Leg A.
+        // _ensureSwitchOn scrolls it into view via ensureVisible.
         expect(
           await _waitFor(
             tester,
-            find.text('Auto-captions'),
+            find.text('Location circle'),
             const Duration(seconds: 10),
           ),
           isTrue,
