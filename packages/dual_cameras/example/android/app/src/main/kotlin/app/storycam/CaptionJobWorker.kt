@@ -12,7 +12,7 @@ import androidx.work.WorkerParameters
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineGroup
-import io.flutter.embedding.engine.dart.DartEntrypoint
+import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugins.GeneratedPluginRegistrant
 import kotlinx.coroutines.CancellationException
@@ -131,7 +131,7 @@ class CaptionJobWorker(
             withContext(Dispatchers.Main) {
                 val created = group(applicationContext).createAndRunEngine(
                     applicationContext,
-                    DartEntrypoint(
+                    DartExecutor.DartEntrypoint(
                         FlutterInjector.instance().flutterLoader()
                             .findAppBundlePath(),
                         "captionJobMain",
