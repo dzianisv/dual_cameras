@@ -324,6 +324,12 @@ object CaptionBurner {
                             val ptsUs = decInfo.presentationTimeUs
                             val eos = decInfo.flags and
                                 MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                            // Release on every path (Stage 4 minor):
+                            // the outer finally releases the output
+                            // buffer even if getOutputImage or frame
+                            // processing throws; the inner finally
+                            // closes the image first.
+                            try {
                             if (decInfo.size > 0) {
                                 val frame = decoder.getOutputImage(outIndex)
                                     ?: throw IllegalStateException(
@@ -354,9 +360,17 @@ object CaptionBurner {
                                     KaraokeRenderer.draw(canvas, words, tSec, w, h)
                                     ArgbToYuv.convert(bitmap, argb, yuv, colorFormat)
                                     // Retry until the encoder takes the
-                                    // frame (never drop).
+                                    // frame (never drop). A while loop,
+                                    // not repeat+return@repeat: return@
+                                    // repeat only exits the lambda, so
+                                    // the loop kept queueing the same
+                                    // frame ~36x (Stage 4 finding 1,
+                                    // run 48310617444: 341 decoded
+                                    // frames -> 12,255 encoded).
                                     var queued = false
-                                    repeat(50) {
+                                    var queueAttempts = 0
+                                    while (!queued && queueAttempts < 50) {
+                                        queueAttempts++
                                         val encIn = encoder.dequeueInputBuffer(TIMEOUT_US)
                                         if (encIn >= 0) {
                                             val buf = encoder.getInputBuffer(encIn)!!
@@ -365,9 +379,9 @@ object CaptionBurner {
                                             encoder.queueInputBuffer(encIn, 0,
                                                 yuv.size, ptsUs, 0)
                                             queued = true
-                                            return@repeat
+                                        } else {
+                                            drainEncoder(false)
                                         }
-                                        drainEncoder(false)
                                     }
                                     if (!queued) throw IllegalStateException(
                                         "encoder would not take input buffer")
@@ -375,7 +389,9 @@ object CaptionBurner {
                                     frame.close()
                                 }
                             }
-                            decoder.releaseOutputBuffer(outIndex, false)
+                            } finally {
+                                decoder.releaseOutputBuffer(outIndex, false)
+                            }
                             if (eos) {
                                 decoderOutputDone = true
                                 Log.i(TAG, "decoder EOS after $framesBurned frames")
@@ -383,15 +399,17 @@ object CaptionBurner {
                                 // output while waiting for an input
                                 // buffer so the pump cannot deadlock.
                                 var eosQueued = false
-                                repeat(100) {
+                                var eosAttempts = 0
+                                while (!eosQueued && eosAttempts < 100) {
+                                    eosAttempts++
                                     val encIn = encoder.dequeueInputBuffer(TIMEOUT_US)
                                     if (encIn >= 0) {
                                         encoder.queueInputBuffer(encIn, 0, 0, 0,
                                             MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                                         eosQueued = true
-                                        return@repeat
+                                    } else {
+                                        drainEncoder(false)
                                     }
-                                    drainEncoder(false)
                                 }
                                 if (!eosQueued) throw IllegalStateException(
                                     "encoder would not take EOS")
