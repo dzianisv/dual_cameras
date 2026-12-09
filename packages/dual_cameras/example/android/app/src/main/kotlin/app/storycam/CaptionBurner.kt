@@ -54,49 +54,24 @@ object CaptionBurner {
             ": $mp4Path -> $outPath")
         MapRenderer.reset()
 
-        val extractor = MediaExtractor()
-        extractor.setDataSource(mp4Path)
-        val videoTrack = selectTrack(extractor, "video/")
-            ?: throw IllegalArgumentException("no video track in $mp4Path")
-        val srcFormat = extractor.getTrackFormat(videoTrack)
-        val w = srcFormat.getInteger(MediaFormat.KEY_WIDTH)
-        val h = srcFormat.getInteger(MediaFormat.KEY_HEIGHT)
-        val frameRate = if (srcFormat.containsKey(MediaFormat.KEY_FRAME_RATE))
-            srcFormat.getInteger(MediaFormat.KEY_FRAME_RATE) else 30
-        val mime = srcFormat.getString(MediaFormat.KEY_MIME)!!
-        Log.i(TAG, "input mime=$mime ${w}x$h fps=$frameRate")
-        // Audio passthrough, extracted up-front (short clips; ~1-2 MB).
-        val audioSamples = extractAudioSamples(mp4Path)
-
-        val reader = ImageReader.newInstance(w, h,
-            android.graphics.ImageFormat.YUV_420_888, 3)
-        val decoder = createVideoDecoder(mime)
-        Log.i(TAG, "decoder=${decoder.codecInfo.name} mime=$mime")
-        decoder.configure(srcFormat, reader.surface, null, 0)
-        decoder.start()
-
-        val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val colorFormat = pickColorFormat(encoder)
-        val encFormat = MediaFormat.createVideoFormat(
-            MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
-            setInteger(MediaFormat.KEY_BIT_RATE, (w * h * frameRate * 0.2).toInt())
-            setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
-        }
-        encoder.configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        encoder.start()
-
-        val muxer = MediaMuxer(outPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        var videoTrackIndex = -1
-        var muxerStarted = false
-        val muxedAudio = mutableListOf<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
-
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val argb = IntArray(w * h)
-        val yuv = ByteArray(w * h * 3 / 2)
-        val info = MediaCodec.BufferInfo()
+        // Cleanup handles (issue #139): codec setup now runs inside
+        // the try/catch/finally below, so a setup exception (e.g. a
+        // wedged configure force-released by the watchdog) releases
+        // whatever was created instead of leaking it — previously
+        // setup ran before the try and any throw leaked the
+        // extractor/reader/codecs/muxer. Locals inside the try do
+        // the work; these nullable handles exist only so finally
+        // can clean up partial setup.
+        var extractorToClean: MediaExtractor? = null
+        var readerToClean: ImageReader? = null
+        var decoderToClean: MediaCodec? = null
+        var encoderToClean: MediaCodec? = null
+        var muxerToClean: MediaMuxer? = null
+        var bitmapToClean: Bitmap? = null
+        var watchdogToClean: Thread? = null
+        // Hoisted so the catch below can name the mime in the stall
+        // abort even when setup failed before the loop started.
+        var mime = ""
         // Atomic: the watchdog thread reads the count for its stall
         // message while the burn loop increments it.
         val framesBurned = AtomicInteger(0)
@@ -118,87 +93,152 @@ object CaptionBurner {
             lastProgressMs.set(android.os.SystemClock.elapsedRealtime())
         }
 
-        extractor.selectTrack(videoTrack)
-        var decoderInputDone = false
-        var decoderOutputDone = false
-        var encoderOutputDone = false
-        var lastHeartbeatMs = android.os.SystemClock.elapsedRealtime()
-        // The decoder must yield an input buffer within seconds of
-        // start; on the emulator it never does (inputDone=false for the
-        // whole 8 min poll) — spinning forever hides that wedge. Fail
-        // fast with a legible error instead of hanging the burn.
-        var noInputBufferSinceMs = -1L
-
-        fun drainEncoder(endOfStream: Boolean) {
-            while (true) {
-                val outIndex = encoder.dequeueOutputBuffer(info, TIMEOUT_US)
-                when {
-                    outIndex == MediaCodec.INFO_TRY_AGAIN_LATER ->
-                        if (endOfStream) break else return
-                    outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        if (muxerStarted) throw IllegalStateException("format changed twice")
-                        videoTrackIndex = muxer.addTrack(encoder.outputFormat)
-                        if (audioSamples.format != null) {
-                            muxer.addTrack(audioSamples.format)
-                        }
-                        muxer.start()
-                        muxerStarted = true
-                        // Now flush the buffered audio, then keep writing video.
-                        for ((buf, bi) in audioSamples.samples) {
-                            muxer.writeSampleData(1, buf, bi)
-                        }
-                        audioSamples.samples.clear()
-                    }
-                    outIndex >= 0 -> {
-                        markProgress() // encoder output progress
-                        if (!muxerStarted) throw IllegalStateException("no muxer track")
-                        if (info.size > 0) {
-                            val buf = encoder.getOutputBuffer(outIndex)!!
-                            muxer.writeSampleData(videoTrackIndex, buf, info)
-                        }
-                        encoder.releaseOutputBuffer(outIndex, false)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
-                            encoderOutputDone = true
-                            break
-                        }
-                    }
-                }
-            }
-        }
-
-        // Watchdog thread: daemon, stopped and joined in the finally
-        // below on every exit path. On a 30 s progress stall it
-        // force-releases decoder+encoder from its own thread —
-        // release unblocks a wedged dequeue with an exception — and
-        // the burn loop converts that into the stall abort. Release
-        // races with the finally cleanup are guarded (double-release
-        // caught on both sides).
-        val watchdog = Thread {
-            while (watchdogRunning.get()) {
-                try {
-                    Thread.sleep(1_000)
-                } catch (_: InterruptedException) {
-                    break
-                }
-                if (!watchdogRunning.get()) break
-                if (android.os.SystemClock.elapsedRealtime() -
-                        lastProgressMs.get() >= 30_000) {
-                    stalled.set(true)
-                    Log.e(TAG, "watchdog: no progress in 30 s " +
-                        "(mime=$mime frames=${framesBurned.get()}); " +
-                        "force-releasing decoder+encoder")
-                    try { decoder.release() } catch (_: Throwable) {}
-                    try { encoder.release() } catch (_: Throwable) {}
-                    break
-                }
-            }
-        }
-        watchdog.isDaemon = true
-        watchdog.name = "CaptionBurner-watchdog"
-        markProgress()
-        watchdog.start()
-
         try {
+            val extractor = MediaExtractor().also { extractorToClean = it }
+            extractor.setDataSource(mp4Path)
+            val videoTrack = selectTrack(extractor, "video/")
+                ?: throw IllegalArgumentException("no video track in $mp4Path")
+            val srcFormat = extractor.getTrackFormat(videoTrack)
+            val w = srcFormat.getInteger(MediaFormat.KEY_WIDTH)
+            val h = srcFormat.getInteger(MediaFormat.KEY_HEIGHT)
+            val frameRate = if (srcFormat.containsKey(MediaFormat.KEY_FRAME_RATE))
+                srcFormat.getInteger(MediaFormat.KEY_FRAME_RATE) else 30
+            mime = srcFormat.getString(MediaFormat.KEY_MIME)!!
+            Log.i(TAG, "input mime=$mime ${w}x$h fps=$frameRate")
+            // Audio passthrough, extracted up-front (short clips; ~1-2 MB).
+            val audioSamples = extractAudioSamples(mp4Path)
+
+            val reader = ImageReader.newInstance(w, h,
+                android.graphics.ImageFormat.YUV_420_888, 3)
+                .also { readerToClean = it }
+            // Create both codecs first, bounded (issue #139): a
+            // creation call wedged inside the HAL has no handle to
+            // release, so it runs on a worker thread with a 30 s
+            // join timeout (see createCodecBounded). Then arm the
+            // watchdog BEFORE configure: previously the watchdog
+            // started after setup, so a wedge inside configure/start
+            // hung unbounded — now it is force-released and surfaces
+            // as the same stall abort as a loop wedge. Progress is
+            // marked after each setup step completes.
+            val decoder = createVideoDecoder(mime)
+                .also { decoderToClean = it }
+            Log.i(TAG, "decoder=${decoder.codecInfo.name} mime=$mime")
+            val encoder = createCodecBounded(
+                "encoder ${MediaFormat.MIMETYPE_VIDEO_AVC}") {
+                MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            }.also { encoderToClean = it }
+            val colorFormat = pickColorFormat(encoder)
+            val encFormat = MediaFormat.createVideoFormat(
+                MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+                setInteger(MediaFormat.KEY_COLOR_FORMAT, colorFormat)
+                setInteger(MediaFormat.KEY_BIT_RATE, (w * h * frameRate * 0.2).toInt())
+                setInteger(MediaFormat.KEY_FRAME_RATE, frameRate)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+            }
+            // Watchdog thread: daemon, stopped and joined in the finally
+            // below on every exit path. On a 30 s progress stall it
+            // force-releases decoder+encoder from its own thread —
+            // release unblocks a wedged dequeue with an exception — and
+            // the burn loop converts that into the stall abort. Release
+            // races with the finally cleanup are guarded (double-release
+            // caught on both sides).
+            val watchdog = Thread {
+                while (watchdogRunning.get()) {
+                    try {
+                        Thread.sleep(1_000)
+                    } catch (_: InterruptedException) {
+                        break
+                    }
+                    if (!watchdogRunning.get()) break
+                    if (android.os.SystemClock.elapsedRealtime() -
+                            lastProgressMs.get() >= 30_000) {
+                        stalled.set(true)
+                        Log.e(TAG, "watchdog: no progress in 30 s " +
+                            "(mime=$mime frames=${framesBurned.get()}); " +
+                            "force-releasing decoder+encoder")
+                        try { decoder.release() } catch (_: Throwable) {}
+                        try { encoder.release() } catch (_: Throwable) {}
+                        break
+                    }
+                }
+            }
+            watchdog.isDaemon = true
+            watchdog.name = "CaptionBurner-watchdog"
+            markProgress()
+            watchdogToClean = watchdog
+            watchdog.start()
+
+            decoder.configure(srcFormat, reader.surface, null, 0)
+            markProgress() // decoder configure completed
+            decoder.start()
+            markProgress() // decoder start completed
+            encoder.configure(encFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            markProgress() // encoder configure completed
+            encoder.start()
+            markProgress() // encoder start completed
+
+            val muxer = MediaMuxer(outPath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                .also { muxerToClean = it }
+            var videoTrackIndex = -1
+            var muxerStarted = false
+            val muxedAudio = mutableListOf<Pair<ByteBuffer, MediaCodec.BufferInfo>>()
+
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                .also { bitmapToClean = it }
+            val canvas = Canvas(bitmap)
+            val argb = IntArray(w * h)
+            val yuv = ByteArray(w * h * 3 / 2)
+            val info = MediaCodec.BufferInfo()
+            markProgress() // muxer/bitmap setup completed
+
+            extractor.selectTrack(videoTrack)
+            var decoderInputDone = false
+            var decoderOutputDone = false
+            var encoderOutputDone = false
+            var lastHeartbeatMs = android.os.SystemClock.elapsedRealtime()
+            // The decoder must yield an input buffer within seconds of
+            // start; on the emulator it never does (inputDone=false for the
+            // whole 8 min poll) — spinning forever hides that wedge. Fail
+            // fast with a legible error instead of hanging the burn.
+            var noInputBufferSinceMs = -1L
+
+            fun drainEncoder(endOfStream: Boolean) {
+                while (true) {
+                    val outIndex = encoder.dequeueOutputBuffer(info, TIMEOUT_US)
+                    when {
+                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER ->
+                            if (endOfStream) break else return
+                        outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            if (muxerStarted) throw IllegalStateException("format changed twice")
+                            videoTrackIndex = muxer.addTrack(encoder.outputFormat)
+                            if (audioSamples.format != null) {
+                                muxer.addTrack(audioSamples.format)
+                            }
+                            muxer.start()
+                            muxerStarted = true
+                            // Now flush the buffered audio, then keep writing video.
+                            for ((buf, bi) in audioSamples.samples) {
+                                muxer.writeSampleData(1, buf, bi)
+                            }
+                            audioSamples.samples.clear()
+                        }
+                        outIndex >= 0 -> {
+                            markProgress() // encoder output progress
+                            if (!muxerStarted) throw IllegalStateException("no muxer track")
+                            if (info.size > 0) {
+                                val buf = encoder.getOutputBuffer(outIndex)!!
+                                muxer.writeSampleData(videoTrackIndex, buf, info)
+                            }
+                            encoder.releaseOutputBuffer(outIndex, false)
+                            if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                                encoderOutputDone = true
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
             while (!encoderOutputDone) {
                 if (stalled.get()) {
                     throw IllegalStateException(
@@ -327,17 +367,23 @@ object CaptionBurner {
             throw e
         } finally {
             watchdogRunning.set(false)
-            watchdog.interrupt()
-            try { watchdog.join(2_000) } catch (_: Throwable) {}
-            try { muxer.stop() } catch (_: Throwable) {}
-            muxer.release()
-            try { decoder.stop() } catch (_: Throwable) {}
-            try { decoder.release() } catch (_: Throwable) {}
-            try { encoder.stop() } catch (_: Throwable) {}
-            try { encoder.release() } catch (_: Throwable) {}
-            reader.close()
-            extractor.release()
-            bitmap.recycle()
+            watchdogToClean?.interrupt()
+            try { watchdogToClean?.join(2_000) } catch (_: Throwable) {}
+            muxerToClean?.let { m ->
+                try { m.stop() } catch (_: Throwable) {}
+                try { m.release() } catch (_: Throwable) {}
+            }
+            decoderToClean?.let { d ->
+                try { d.stop() } catch (_: Throwable) {}
+                try { d.release() } catch (_: Throwable) {}
+            }
+            encoderToClean?.let { e ->
+                try { e.stop() } catch (_: Throwable) {}
+                try { e.release() } catch (_: Throwable) {}
+            }
+            try { readerToClean?.close() } catch (_: Throwable) {}
+            try { extractorToClean?.release() } catch (_: Throwable) {}
+            try { bitmapToClean?.recycle() } catch (_: Throwable) {}
             MapRenderer.reset()
         }
         Log.i(TAG, "done: $outPath ($framesBurned frames)")
@@ -393,8 +439,55 @@ object CaptionBurner {
      * OMX.google.*) instead. On real hardware the default decoder is
      * never Goldfish, so this changes nothing there.
      */
+    /**
+     * Bounded codec creation (issue #139): `createDecoderByType` /
+     * `createEncoderByType` / `createByCodecName` have no codec
+     * handle to release until they return, so the watchdog cannot
+     * cover a creation call wedged inside the HAL. Run creation on
+     * a daemon worker and join it with a 30 s timeout; on timeout
+     * the caller aborts legibly instead of hanging, and the worker
+     * releases the codec if creation returns late so the abandoned
+     * codec does not leak. The lock makes the abandon/result race
+     * exact: whichever side takes it first decides.
+     */
+    private fun createCodecBounded(
+        what: String,
+        create: () -> MediaCodec,
+    ): MediaCodec {
+        val lock = Any()
+        var result: MediaCodec? = null
+        var failure: Throwable? = null
+        var abandoned = false
+        val worker = Thread {
+            try {
+                val codec = create()
+                val releaseAbandoned = synchronized(lock) {
+                    if (abandoned) true else { result = codec; false }
+                }
+                if (releaseAbandoned) {
+                    try { codec.release() } catch (_: Throwable) {}
+                }
+            } catch (t: Throwable) {
+                synchronized(lock) { failure = t }
+            }
+        }
+        worker.isDaemon = true
+        worker.name = "CaptionBurner-codec-create"
+        worker.start()
+        worker.join(30_000)
+        synchronized(lock) {
+            result?.let { return it }
+            failure?.let { throw it }
+            abandoned = true
+        }
+        throw IllegalStateException(
+            "codec creation timed out after 30 s ($what)")
+    }
+
     private fun createVideoDecoder(mime: String): MediaCodec {
-        val decoder = MediaCodec.createDecoderByType(mime)
+        val decoder = createCodecBounded("decoder $mime") {
+            MediaCodec.createDecoderByType(mime)
+        }
         if (!decoder.codecInfo.name.contains("goldfish", ignoreCase = true)) {
             return decoder
         }
@@ -408,11 +501,15 @@ object CaptionBurner {
             if (name.contains("android", ignoreCase = true) ||
                 name.contains("google", ignoreCase = true)) {
                 Log.i(TAG, "goldfish decoder wedged; using $name instead")
-                return MediaCodec.createByCodecName(name)
+                return createCodecBounded("decoder $name") {
+                    MediaCodec.createByCodecName(name)
+                }
             }
         }
         Log.w(TAG, "no software decoder for $mime; using default")
-        return MediaCodec.createDecoderByType(mime)
+        return createCodecBounded("decoder $mime") {
+            MediaCodec.createDecoderByType(mime)
+        }
     }
 
     private fun pickColorFormat(encoder: MediaCodec): Int {

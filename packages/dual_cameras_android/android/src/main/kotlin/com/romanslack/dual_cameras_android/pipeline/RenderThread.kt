@@ -172,25 +172,57 @@ class RenderThread(
             }
             outputPath = path
             startNanos = System.nanoTime()
-            val mux = Muxer(outputPath, expectAudio = recordAudio)
-            // Bitrate scales with canvas pixels (720p keeps its 4 Mbps;
-            // 1080p ~9 Mbps, 4K ~36 Mbps) — a fixed 4 Mbps would starve 4K.
-            val bitRate =
-                ((width.toLong() * height * 4_000_000L) / (1280L * 720L))
-                    .coerceIn(4_000_000L, 40_000_000L).toInt()
-            val venc = VideoEncoder(
-                width, height,
-                bitRate = bitRate, frameRate = 30, hevc = hevc, muxer = mux,
-            )
-            encoderSurface = egl.createWindowSurface(venc.inputSurface)
-            venc.start()
-            if (recordAudio) {
-                @Suppress("MissingPermission")
-                audioEncoder = AudioEncoder(mux, startNanos).apply { start() }
+            // Encoder setup failure containment (issue #139): setup
+            // can now fail legibly instead of wedging (bounded
+            // creation timeout, setup-watchdog force-release). A
+            // throw here previously propagated out of this handler
+            // post — crashing the GL thread and leaking whatever
+            // was half-built. Catch it, release the partial setup
+            // guarded, and stay not-recording: a clean no-start.
+            // Fields are only assigned on the success path, so a
+            // failed start leaves no half-live state behind.
+            var mux: Muxer? = null
+            var venc: VideoEncoder? = null
+            var aenc: AudioEncoder? = null
+            var encSurface: EGLSurface? = null
+            try {
+                val m = Muxer(outputPath, expectAudio = recordAudio)
+                mux = m
+                // Bitrate scales with canvas pixels (720p keeps its 4 Mbps;
+                // 1080p ~9 Mbps, 4K ~36 Mbps) — a fixed 4 Mbps would starve 4K.
+                val bitRate =
+                    ((width.toLong() * height * 4_000_000L) / (1280L * 720L))
+                        .coerceIn(4_000_000L, 40_000_000L).toInt()
+                val v = VideoEncoder(
+                    width, height,
+                    bitRate = bitRate, frameRate = 30, hevc = hevc, muxer = m,
+                )
+                venc = v
+                encSurface = egl.createWindowSurface(v.inputSurface)
+                v.start()
+                if (recordAudio) {
+                    @Suppress("MissingPermission")
+                    val a = AudioEncoder(m, startNanos)
+                    aenc = a
+                    a.start()
+                }
+                encoderSurface = encSurface
+                videoEncoder = v
+                audioEncoder = aenc
+                muxer = m
+                recording = true
+            } catch (t: Throwable) {
+                Log.e(TAG, "startRecording failed; recording not started", t)
+                try { aenc?.stop() } catch (_: Throwable) {}
+                try { venc?.release() } catch (_: Throwable) {}
+                encSurface?.let { s ->
+                    try { egl.releaseSurface(s) } catch (_: Throwable) {}
+                }
+                // Safe on an unstarted muxer (Muxer.stopAndRelease
+                // only stops after start()).
+                try { mux?.stopAndRelease() } catch (_: Throwable) {}
+                // recording stays false; fields were never assigned.
             }
-            videoEncoder = venc
-            muxer = mux
-            recording = true
         }
     }
 
