@@ -258,7 +258,26 @@ Future<void> _waitWithPump(WidgetTester tester, Duration duration) async {
 /// not an ancestor of it — so the finder goes through the
 /// SwitchListTile ancestor first, then down to its Switch descendant.
 /// (An ancestor-Switch finder matches nothing: run 43869786495.)
+///
+/// The title is scrollUntilVisible'd before the lookup: the settings
+/// sheet is a ListView in a modal bottom sheet (main.dart _sheet),
+/// which builds only the visible window + cache extent, so a
+/// below-fold tile (Auto-captions) has no widget at all until
+/// scrolled to — the bare ancestor lookup found 0 widgets in bgjob
+/// proof run 48275656959. The scrollable is scoped to the
+/// BottomSheet because the camera screen behind the sheet carries
+/// its own Scrollables (the filter slider's ListView), which would
+/// make the default find.byType(Scrollable) ambiguous.
 Future<void> _ensureSwitchOn(WidgetTester tester, String title) async {
+  await tester.scrollUntilVisible(
+    find.text(title),
+    100,
+    scrollable: find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.byType(Scrollable),
+    ),
+  );
+  await tester.pump();
   final Finder tileFinder = find.ancestor(
     of: find.text(title),
     matching: find.byType(SwitchListTile),

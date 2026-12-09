@@ -12,9 +12,9 @@ Subcommands:
   output-path <bgjob-proof.json>
       Print the burn leg's output mp4 path (legs.burn.output) — the
       only thing this subcommand ever writes to stdout, because the
-      workflow captures stdout into the run-as cp argument. Failures
-      print to stderr and exit 1, so the copy fails loudly instead of
-      copying a garbage path.
+      workflow captures stdout into the exec-out run-as cat argument.
+      Failures print to stderr and exit 1, so the pull fails loudly
+      instead of catting a garbage path.
   probe <mp4>
       Probe with ffmpeg -i (imageio-ffmpeg's static binary; ffprobe is
       not shipped by that wheel). Fail when no Duration is reported or
