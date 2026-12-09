@@ -63,6 +63,9 @@ on:
       - '.github/workflows/emulator-fgs-demo-video.yml'
       - 'tools/fgs_demo_record.py'
       - 'packages/dual_cameras/example/integration_test/fgs_demo_test.dart'
+      - 'packages/dual_cameras/example/android/app/src/main/kotlin/app/storycam/CaptionJobWorker.kt'
+      - 'packages/dual_cameras/example/lib/captions/caption_job_runner.dart'
+      - 'packages/dual_cameras/example/lib/main.dart'
 
 permissions:
   contents: read
@@ -159,6 +162,8 @@ jobs:
             adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base || (echo 'MODEL STAGING FAILED: app_flutter/sherpa-whisper-base not listable after staging'; exit 1)
             for pair in base-encoder.int8.onnx:29122009 base-decoder.int8.onnx:130804195 base-tokens.txt:816730 silero_vad.onnx:1807522; do f=${pair%%:*}; want=${pair##*:}; got=$(adb shell run-as app.storycam stat -c %s app_flutter/sherpa-whisper-base/$f | tr -d '\r'); test "$got" = "$want" || (echo "MODEL STAGING VERIFY FAILED: $f size=$got want=$want in app_flutter/sherpa-whisper-base"; exit 1); done; echo 'MODEL STAGING VERIFIED: 4 pinned model files at exact sizes in app_flutter/sherpa-whisper-base'
             for f in base-encoder.int8.onnx.size base-decoder.int8.onnx.size base-tokens.txt.size silero_vad.onnx.size; do got=$(adb shell run-as app.storycam stat -c %s app_flutter/sherpa-whisper-base/$f | tr -d '\r'); test -n "$got" && test "$got" -gt 0 || (echo "MODEL STAGING VERIFY FAILED: receipt $f missing or empty in app_flutter/sherpa-whisper-base"; exit 1); done; echo 'MODEL STAGING VERIFIED: 4 receipts present in app_flutter/sherpa-whisper-base'
+            adb logcat -c || true
+            (adb logcat -v threadtime > fgs-logcat-full.txt 2>&1 &) ; sleep 2
             (nohup python3 tools/fgs_demo_record.py > fgs-recorder.log 2>&1 &) ; sleep 3 ; cat fgs-recorder.log || true
             (cd packages/dual_cameras/example && STORYCAM_ABI=x86_64 flutter test --no-uninstall integration_test/fgs_demo_test.dart); echo $? > fgs-test-exit.txt
             touch fgs-stop.txt
@@ -168,7 +173,11 @@ jobs:
             adb exec-out run-as app.storycam cat cache/fgs-demo-proof.json > fgs-demo-proof.json || echo 'FGSDEMO: exec-out cat of cache/fgs-demo-proof.json failed (the test writes it even on leg failure)'
             cat fgs-demo-proof.json || true
             python3 -m json.tool fgs-demo-proof.json > /dev/null || (echo 'FGSDEMO PROOF JSON INVALID: pulled cache/fgs-demo-proof.json is missing or unparseable (exec-out masks the cat exit code, so this parse is the gate); cache + model dir dumps follow'; adb shell run-as app.storycam ls -l cache; adb shell run-as app.storycam ls -l app_flutter/sherpa-whisper-base; exit 1)
-            adb logcat -d | grep -i -E 'CaptionJobs|caption_jobs|FGSDEMO|model_download|ModelDownload' > fgs-logcat.txt || true
+            adb exec-out run-as app.storycam cat cache/fgs-runner-breadcrumb.txt > fgs-runner-breadcrumb.txt || echo 'FGSDEMO: no runner breadcrumb file (runner never reached its first breadcrumb, or path_provider unavailable on the spawned engine)'
+            cat fgs-runner-breadcrumb.txt || true
+            adb logcat -d > fgs-logcat-dump.txt || true
+            grep -i -E 'CaptionJobs|caption_jobs|FGSDEMO|flutter|AndroidRuntime|DartVM|model_download|ModelDownload' fgs-logcat-full.txt > fgs-logcat.txt || true
+            grep -i -E 'entrypoint|Could not|DartVM|flutter.*error|exception' fgs-logcat-full.txt | head -n 200 || true
             test "$(cat fgs-test-exit.txt)" = "0" || (echo 'FGS DEMO TEST FAILED: integration test exited non-zero - leg payloads are in the proof JSON above and the test output'; exit 1)
             grep -q 'saw_progress=True backgrounded=True saw_terminal=True' fgs-recorder-done.txt || (echo 'FGS DEMO EVIDENCE MISSING: recorder did not see progress + backgrounded + terminal notification beats'; exit 1)
             adb exec-out run-as app.storycam cat "$(python3 tools/bgjob_proof_check.py output-path fgs-demo-proof.json)" > fgs-burned.mp4 && test -s fgs-burned.mp4 || (echo 'FGS BURN PULL FAILED: exec-out cat produced no burned output from the app cacheDir'; exit 1)
@@ -189,4 +198,7 @@ jobs:
             fgs-recorder.log
             fgs-recorder-done.txt
             fgs-logcat.txt
+            fgs-logcat-full.txt
+            fgs-logcat-dump.txt
+            fgs-runner-breadcrumb.txt
           retention-days: 30

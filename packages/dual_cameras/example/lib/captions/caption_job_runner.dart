@@ -1,10 +1,33 @@
+import 'dart:io';
+
 import 'package:flutter/widgets.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../analytics.dart';
 import 'background_transcriber.dart';
 import 'caption_jobs.dart';
 import 'caption_pipeline.dart';
 import 'model_manager.dart';
+
+/// Append one timestamped stage line to `fgs-runner-breadcrumb.txt`
+/// in the temporary (cache) directory (issue #155 fix round 4): the
+/// FGS demo workflow pulls this file via `exec-out run-as cat`, so a
+/// run that stops before `ready` still names where the runner
+/// stopped. Best effort only — a breadcrumb failure must never break
+/// the job.
+Future<void> _breadcrumb(String stage) async {
+  try {
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/fgs-runner-breadcrumb.txt');
+    await file.writeAsString(
+      '${DateTime.now().toIso8601String()} $stage\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  } catch (_) {
+    // Breadcrumbs must never break the job.
+  }
+}
 
 /// Invoked by the Android worker's headless Flutter engine, not by a screen.
 ///
@@ -30,11 +53,13 @@ Future<void> runCaptionJob({
   // 'runner started' without 'job input received' = died in init).
   void logStage(String message) => debugPrint('CaptionJobsDart: $message');
   logStage('runner started');
+  await _breadcrumb('entry');
   // The background isolate has its own Dart statics, so the main
   // isolate's init does not carry over — init here. With no key this is
   // a no-op (same contract as the foreground path): no init, no network,
   // no event. A failing init leaves the job unaffected.
   await Analytics.init();
+  await _breadcrumb('analytics-init-done');
   const channel = CaptionJobs.channel;
   final modelManager = models ?? ModelManager();
   final backgroundTranscriber = transcriber ?? BackgroundTranscriber();
@@ -70,7 +95,9 @@ Future<void> runCaptionJob({
   });
   try {
     logStage('requesting job input');
+    await _breadcrumb('before-ready-invoke');
     final args = await channel.invokeMapMethod<String, Object?>('ready');
+    await _breadcrumb('after-ready-returned');
     if (args == null) throw StateError('Missing caption job input');
     logStage('job input received');
     cancelled = cancelled || args['cancelled'] == true;
@@ -136,6 +163,7 @@ Future<void> runCaptionJob({
       });
     }
   } catch (error) {
+    await _breadcrumb('runner-failed: $error');
     logStage('runner ${cancelled ? 'cancelled' : 'failed'}: $error');
     await channel.invokeMethod<void>(cancelled ? 'cancelled' : 'failed', {
       'error': '$error',

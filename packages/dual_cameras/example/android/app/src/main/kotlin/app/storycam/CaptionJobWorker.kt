@@ -186,6 +186,25 @@ class CaptionJobWorker(
         var captionsChannel: MethodChannel? = null
         try {
             withContext(Dispatchers.Main) {
+                // The entrypoint library URI must be explicit
+                // (issue #155 fix round 4): the 2-arg DartEntrypoint
+                // sets dartEntrypointLibrary = null, so the engine
+                // resolves the function in the isolate's root
+                // library. In production the root library is
+                // lib/main.dart, where captionJobMain lives; under
+                // `flutter test integration_test/fgs_demo_test.dart`
+                // the root library is the test file, which only
+                // imports main.dart, so the lookup fails before any
+                // runner Dart executes. The explicit URI resolves
+                // identically in both.
+                val bundlePath = FlutterInjector.instance().flutterLoader()
+                    .findAppBundlePath()
+                Log.i(
+                    TAG,
+                    "caption job $jobId spawning runner entrypoint " +
+                        "library=package:dual_cameras_example/main.dart " +
+                        "function=captionJobMain bundle=$bundlePath",
+                )
                 val created = group(applicationContext).createAndRunEngine(
                     applicationContext,
                     // Library-qualified entrypoint (issue #139, proof
@@ -201,8 +220,7 @@ class CaptionJobWorker(
                     // URI resolves captionJobMain in every build
                     // shape (production root is main.dart too).
                     DartExecutor.DartEntrypoint(
-                        FlutterInjector.instance().flutterLoader()
-                            .findAppBundlePath(),
+                        bundlePath,
                         "package:dual_cameras_example/main.dart",
                         "captionJobMain",
                     ),
@@ -365,6 +383,10 @@ class CaptionJobWorker(
         result: MethodChannel.Result,
         outcome: CompletableDeferred<Outcome>,
     ) {
+        // Every runner contact is logcat-visible, including
+        // unexpected methods hitting else/notImplemented (issue
+        // #155 fix round 4).
+        Log.i(TAG, "caption job $jobId runner call method=$method")
         val args = arguments as? Map<*, *>
         when (method) {
             "ready" -> {
