@@ -31,7 +31,9 @@ call site is therefore ONE self-contained line:
   python3 tools/assert_camera_screen.py /tmp/ui-resume.xml
 
 Exit 0: camera screen confirmed. Exit 1: not confirmed after the
-attempts. Exit 2: bad usage.
+attempts — the verdict line distinguishes a genuine not-on-camera-
+screen state from a DUMP FAILED exhaustion (no dump ever succeeded,
+so the screen state is unknown; issue #155). Exit 2: bad usage.
 """
 
 import os
@@ -138,6 +140,7 @@ def main(argv):
         return 2
     path = argv[0]
     dismissals = 0
+    successful_dumps = 0
     for attempt in range(1, MAX_DUMPS + 1):
         if not dump_ui(path):
             print(f"assert_camera_screen: attempt {attempt}/{MAX_DUMPS}: "
@@ -145,6 +148,7 @@ def main(argv):
             if attempt < MAX_DUMPS:
                 time.sleep(5)
             continue
+        successful_dumps += 1
         with open(path, encoding="utf-8", errors="replace") as f:
             content = f.read()
         if CAMERA_MARKER in content:
@@ -168,9 +172,23 @@ def main(argv):
                   f"{CAMERA_MARKER!r} not in dump")
         if attempt < MAX_DUMPS:
             time.sleep(5)
-    print(f"assert_camera_screen: FAIL ({CAMERA_MARKER!r} not present "
-          f"after {MAX_DUMPS} dumps, {dismissals} system ANR "
-          f"dismissal(s)) - not on the camera screen")
+    if successful_dumps == 0:
+        # No dump ever succeeded, so the screen state is unknown:
+        # this is an emulator dump failure, not a camera-screen
+        # verdict (issue #155; same treatment as
+        # tools/emulator_tap.py --ensure-switch-on and
+        # tools/enable_captions.py). Exit stays 1 — the gate still
+        # fails, only the wording changes.
+        print(f"assert_camera_screen: DUMP FAILED ({CAMERA_MARKER!r} "
+              f"presence unknown after {MAX_DUMPS} dumps, 0 "
+              f"successful dumps, {dismissals} system ANR "
+              f"dismissal(s)) - camera screen state unknown "
+              f"(uiautomator dump failed on all attempts, emulator "
+              f"failure, not a camera-screen verdict)")
+    else:
+        print(f"assert_camera_screen: FAIL ({CAMERA_MARKER!r} not "
+              f"present after {MAX_DUMPS} dumps, {dismissals} system "
+              f"ANR dismissal(s)) - not on the camera screen")
     return 1
 
 

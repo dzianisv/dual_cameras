@@ -305,7 +305,7 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            python3 tools/assert_camera_screen.py /tmp/ui-resume.xml || (echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming'; exit 1)
+            out=$(python3 tools/assert_camera_screen.py /tmp/ui-resume.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'CAMERA SCREEN DUMP FAILED AFTER RESUME: camera screen state unknown — uiautomator dump failed (emulator failure)';; *) echo 'NOT ON CAMERA SCREEN AFTER RESUME: no Start recording button - app may have restarted fresh instead of resuming';; esac; exit 1; fi
             # Resume live-motion retry (issue #146): the emulated
             # feed stalls transiently under load (gate run
             # 48252220201 attempt 2), so a single frozen triple is
@@ -343,7 +343,7 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 10
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
-            python3 tools/assert_camera_screen.py /tmp/ui-resume2.xml || (adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming'; exit 1)
+            out=$(python3 tools/assert_camera_screen.py /tmp/ui-resume2.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then adb shell dumpsys activity activities > dumpsys-activities-resume2.txt || true; case "$out" in *'DUMP FAILED'*) echo 'CAMERA SCREEN DUMP FAILED AFTER RESUME (after recording): camera screen state unknown — uiautomator dump failed (emulator failure)';; *) echo 'NOT ON CAMERA SCREEN AFTER RESUME (after recording): no Start recording button - app may have restarted fresh instead of resuming';; esac; exit 1; fi
             # Resume live-motion retry (issue #146): same one-retry
             # treatment as the idle resume check above — fresh
             # frames after a 15 s wait, two frozen rounds still
@@ -517,7 +517,7 @@ jobs:
             sleep 15
             adb shell pidof app.storycam && echo 'AFTER-STOP: APP ALIVE' || (echo 'AFTER-STOP: APP DEAD (pidof empty)'; adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; adb logcat -d -b crash | tail -40 || true; exit 1)
             adb exec-out screencap -p > longrec-after-stop.png
-            python3 tools/assert_camera_screen.py /tmp/ui-after-stop.xml || (echo 'AFTER-STOP: NOT ON CAMERA SCREEN (no Start recording — UI may be stuck on the stop/burn path)'; exit 1)
+            out=$(python3 tools/assert_camera_screen.py /tmp/ui-after-stop.xml 2>&1); rc=$?; printf '%s\n' "$out"; if [ "$rc" -ne 0 ]; then case "$out" in *'DUMP FAILED'*) echo 'AFTER-STOP: CAMERA SCREEN DUMP FAILED (camera screen state unknown — uiautomator dump failed, emulator failure)';; *) echo 'AFTER-STOP: NOT ON CAMERA SCREEN (no Start recording — UI may be stuck on the stop/burn path)';; esac; exit 1; fi
             echo 'AFTER-STOP: CAMERA SCREEN BACK (Start recording present — UI responsive after stop)'
             python3 tools/preview_diff.py longrec-t10.png longrec-t20.png --min-diff 0.1 || echo 'MOTION T10-T20: 0.00% or below threshold (diagnostic only — 10 s windows score 0.00% on live previews, see header)'
             python3 tools/preview_diff.py longrec-t20.png longrec-t30.png --min-diff 0.1 || echo 'MOTION T20-T30: 0.00% or below threshold (diagnostic only — 10 s windows score 0.00% on live previews, see header)'
