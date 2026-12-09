@@ -23,9 +23,21 @@ show the dataSync foreground service doing its job, so this script:
      "No speech detected" — film that shade, but do NOT finish:
      finishing on the first terminal would stop the recording
      before the burn leg completes. Finish only on the burn leg's
-     completion: "Captions ready" present, no progress notification
-     active, and a progress episode seen after the first terminal.
-     Then expand the shade, relaunch, record 25 s more, stop.
+     completion: "Captions ready" present with no progress
+     notification active. ("Captions ready" can only be the burn
+     leg's success, and the worker posts the terminal before
+     cancelling the foreground notification, so requiring no
+     active progress record on the same poll already excludes the
+     same-episode overlap. An earlier revision also required a
+     progress-absent-then-present episode after the first
+     terminal; run 48303855809 proved that window can fall
+     entirely inside a shade_show block, leaving the terminal
+     beat unarmed although the job completed.) Then expand the
+     shade, relaunch, record 25 s more, stop. The backgrounded
+     beat runs twice: once during the first progress episode and
+     again during the burn leg's progress, so the declaration
+     shows the FGS persisting over the launcher while the long
+     burn job runs, not only during the short record leg.
   4. Captures a still (adb exec-out screencap) at every shade-expanded
      moment as frame-level evidence.
   5. Stops early when the workflow touches ./fgs-stop.txt, and writes
@@ -225,10 +237,8 @@ def main():
     backgrounded = False
     saw_terminal = False
     terminal_at = None
-    first_terminal_seen = False
-    progress_absent_after_terminal = False
-    progress_after_first_terminal = False
     filmed_first_terminal = False
+    burn_beats_done = False
 
     while time.time() - t0 < MAX_SECONDS:
         if os.path.exists(STOP_FILE):
@@ -242,11 +252,7 @@ def main():
             )
             if progress:
                 saw_progress = True
-            if (
-                ready
-                and not strict_progress
-                and progress_after_first_terminal
-            ):
+            if ready and not strict_progress:
                 saw_terminal = True
             log("stop file seen; finishing")
             break
@@ -272,36 +278,39 @@ def main():
 
         # Two jobs run back to back. The first terminal (record
         # leg) is filmed but never finishes the recording — the
-        # burn leg still has to run. A progress episode after the
-        # first terminal marks the burn leg running; its
-        # completion ("Captions ready" with no progress active)
-        # is the terminal beat that ends the demo. Terminal
-        # notifications persist (autoCancel, per-job ids), so the
-        # first terminal's text stays in the dump during leg 2 —
-        # presence alone cannot distinguish the legs.
+        # burn leg still has to run. Terminal notifications
+        # persist (autoCancel, per-job ids), so the first
+        # terminal's text stays in the dump during leg 2.
         if any_terminal and not filmed_first_terminal:
             filmed_first_terminal = True
             log("first terminal notification seen; showing shade")
             shade_show("terminal-first")
             relaunch_app()
-        if any_terminal:
-            # A genuine second episode: progress must be ABSENT at
-            # some poll after the first terminal (leg 1 fully torn
-            # down — the worker posts the terminal before cancelling
-            # the foreground notification, so a same-episode overlap
-            # poll must not count), then present again (leg 2).
-            if strict_progress and progress_absent_after_terminal:
-                progress_after_first_terminal = True
-            if not strict_progress and first_terminal_seen:
-                progress_absent_after_terminal = True
-            first_terminal_seen = True
 
+        # Burn-leg beats: progress active after the first terminal
+        # was filmed means the long burn job is running. Show its
+        # progress shade in-app, then background the app again so
+        # the declaration's core beat — FGS notification persisting
+        # over the launcher — is filmed during the burn, not only
+        # during the short record leg (run 48303855809's
+        # backgrounded still caught the record leg's terminal).
         if (
-            ready
-            and not strict_progress
-            and progress_after_first_terminal
-            and not saw_terminal
+            filmed_first_terminal
+            and strict_progress
+            and not burn_beats_done
         ):
+            burn_beats_done = True
+            log("burn-leg progress seen; showing shade in-app")
+            time.sleep(4)
+            shade_show("progress-inapp-burn")
+            log("backgrounding app (HOME) with burn job running")
+            adb("shell", "input", "keyevent", "3")  # HOME
+            time.sleep(3)
+            shade_show("progress-backgrounded-burn")
+            relaunch_app()
+            log("app relaunched; burn job still running")
+
+        if ready and not strict_progress and not saw_terminal:
             saw_terminal = True
             terminal_at = time.time()
             log("burn-leg terminal (Captions ready) seen; showing shade")
