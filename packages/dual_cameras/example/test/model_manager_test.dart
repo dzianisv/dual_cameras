@@ -746,17 +746,29 @@ void main() {
         )),
         ModelDownloadFailure.verification);
 
-    // Storage: the documents directory itself cannot be used.
+    // Storage: the documents directory reports ENOSPC.
     expect(
         await failureOf(ModelManager(
           maxAttempts: 1,
           retryDelay: Duration.zero,
-          documentsDirectory: () async =>
-              throw const FileSystemException('no space'),
+          documentsDirectory: () async => throw const FileSystemException(
+              'no space', null, OSError('No space left on device', 28)),
           files: _testFiles(),
           clientFactory: () => MockClient.streaming((_, __) async => ok()),
         )),
         ModelDownloadFailure.storage);
+
+    // A filesystem failure that is not a full disk is not storage.
+    expect(
+        await failureOf(ModelManager(
+          maxAttempts: 1,
+          retryDelay: Duration.zero,
+          documentsDirectory: () async => throw const FileSystemException(
+              'denied', null, OSError('Permission denied', 13)),
+          files: _testFiles(),
+          clientFactory: () => MockClient.streaming((_, __) async => ok()),
+        )),
+        ModelDownloadFailure.download);
 
     // Download: the connection never opens.
     expect(
@@ -831,24 +843,89 @@ void main() {
     expect(stopwatch.elapsed, lessThan(const Duration(seconds: 5)));
   });
 
-  test('a storage failure mid-stream surfaces as storage (#157 review)',
+  test('ENOSPC mid-stream surfaces as storage and fails fast (#153)',
       () async {
-    // A directory where the .part file must go: opening the sink fails
-    // with FileSystemException, which must classify as storage, never
-    // as a resumable network interruption.
-    final dir = await Directory('${temp.path}/sherpa-whisper-base').create();
-    await Directory('${dir.path}/base-encoder.int8.onnx.part').create();
+    // The stream dies with ENOSPC: a full disk cannot be retried
+    // away, so the failure surfaces as storage after one attempt
+    // even with attempts to spare.
+    var requests = 0;
     final manager = ModelManager(
-      maxAttempts: 1,
+      maxAttempts: 3,
       retryDelay: Duration.zero,
       documentsDirectory: () async => temp,
       files: _testFiles(),
-      clientFactory: () => MockClient.streaming((_, __) async => ok()),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        requests++;
+        return http.StreamedResponse(
+            Stream.error(const FileSystemException(
+                'no space', null, OSError('No space left on device', 28))),
+            200,
+            contentLength: 3);
+      }),
     );
     await expectLater(
         manager.ensureModel(onProgress: (_) {}),
         throwsA(isA<ModelDownloadException>().having(
             (e) => e.failure, 'failure', ModelDownloadFailure.storage)));
+    expect(requests, 1, reason: 'ENOSPC must not burn retry attempts');
+  });
+
+  test('a non-ENOSPC filesystem failure mid-stream retries (#153)',
+      () async {
+    // A directory where the .part file must go: opening the sink
+    // fails with EISDIR — a filesystem failure, but not a full
+    // disk. It retries like a network interruption; once the
+    // squatting directory is gone the download succeeds. (Before
+    // #153 this surfaced as storage with zero retries.)
+    final dir = await Directory('${temp.path}/sherpa-whisper-base').create();
+    final squat = await Directory('${dir.path}/base-encoder.int8.onnx.part')
+        .create();
+    var factoryCalls = 0;
+    final manager = ModelManager(
+      maxAttempts: 3,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () {
+        factoryCalls++;
+        if (factoryCalls == 2) {
+          // The transient cause clears before attempt 2.
+          squat.deleteSync();
+        }
+        return MockClient.streaming((_, __) async => ok());
+      },
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(factoryCalls, greaterThan(1),
+        reason: 'attempt 1 failed on the filesystem, attempt 2 retried');
+  });
+
+  test('a non-ENOSPC filesystem failure exhausting retries is download',
+      () async {
+    // EIO on every attempt: retried, then surfaces as download —
+    // never as storage, so "check free storage" advice and the
+    // storage telemetry class stay truthful.
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 2,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming((_, __) async {
+        requests++;
+        return http.StreamedResponse(
+            Stream.error(const FileSystemException(
+                'io error', null, OSError('Input/output error', 5))),
+            200,
+            contentLength: 3);
+      }),
+    );
+    await expectLater(
+        manager.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>().having(
+            (e) => e.failure, 'failure', ModelDownloadFailure.download)));
+    expect(requests, 2, reason: 'both attempts were spent');
   });
 
   test('without a hash pin, validator-less partials are not resumed', () async {
