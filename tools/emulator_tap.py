@@ -303,7 +303,12 @@ def drag_slider(prefix, to_frac):
     shot: label ~470, track ~500 in 320x640 — the old 8% overshot the
     track). Reads the value before and after and exits 1 when it did
     not change, so a missed slider fails loudly."""
-    root = dump_ui()
+    try:
+        root = dump_ui()
+    except subprocess.CalledProcessError as e:
+        print(f'DUMP FAILED: "{prefix}" could not be located — '
+              f'uiautomator dump kept failing (exit {e.returncode})')
+        return 1
 
     def label_text(n):
         return n.get("text") or n.get("content-desc") or ""
@@ -340,7 +345,13 @@ def drag_slider(prefix, to_frac):
     print(f"slider {prefix}: value {before}, dragging at y={y}")
     swipe(int(0.10 * w), y, int(float(to_frac) * w), y, 500)
     time.sleep(1)
-    root = dump_ui()
+    try:
+        root = dump_ui()
+    except subprocess.CalledProcessError as e:
+        print(f'DUMP FAILED: "{prefix}" could not be re-read after '
+              f'drag — uiautomator dump kept failing (exit '
+              f'{e.returncode})')
+        return 1
     node = None
     for cand in root.iter("node"):
         if label_text(cand).startswith(prefix):
@@ -375,7 +386,12 @@ def lens_pills():
     colour — the screenshot after the step is the visual record. No
     pills at all (the API reported no lenses on this emulator) is
     reported honestly and exits 0."""
-    root = dump_ui()
+    try:
+        root = dump_ui()
+    except subprocess.CalledProcessError as e:
+        print(f'DUMP FAILED: lens pills could not be located — '
+              f'uiautomator dump kept failing (exit {e.returncode})')
+        return 1
     pills = []
     seen = set()
     for node in root.iter("node"):
@@ -392,7 +408,13 @@ def lens_pills():
         return 0
     print(f"WALKTHROUGH lens-pills: found {pills}")
     for label in pills:
-        root = dump_ui()
+        try:
+            root = dump_ui()
+        except subprocess.CalledProcessError as e:
+            print(f'DUMP FAILED: lens pill {label!r} could not be '
+                  f'located — uiautomator dump kept failing (exit '
+                  f'{e.returncode})')
+            return 1
         node = find_node(root, label)
         if node is None:
             print(f'WALKTHROUGH lens-pills: FAIL ({label!r} vanished)')
@@ -406,7 +428,13 @@ def lens_pills():
             print(f"WALKTHROUGH lens-pills: FAIL (app died after "
                   f"tapping {label!r})")
             return 1
-        root = dump_ui()
+        try:
+            root = dump_ui()
+        except subprocess.CalledProcessError as e:
+            print(f'DUMP FAILED: lens pill {label!r} could not be '
+                  f'verified after tap — uiautomator dump kept '
+                  f'failing (exit {e.returncode})')
+            return 1
         texts = [(n.get("text") or "") for n in root.iter("node")]
         if any("Could not" in t or "failed" in t.lower() for t in texts):
             print(f"WALKTHROUGH lens-pills: FAIL (error text after "
@@ -443,6 +471,7 @@ def ensure_switch_on(label):
     of the old conflated 'not in tree', so the next failure is
     diagnosable from the log alone.
     """
+    successful_dumps = 0
     for attempt in range(1, 4):
         try:
             root = dump_ui()
@@ -455,6 +484,7 @@ def ensure_switch_on(label):
                   f'{e.returncode}) after dump retries — retrying')
             time.sleep(2)
             continue
+        successful_dumps += 1
         switch = None
         seen = []
         for node in root.iter("node"):
@@ -494,6 +524,7 @@ def ensure_switch_on(label):
                   f'{e.returncode}) after dump retries — retrying')
             time.sleep(2)
             continue
+        successful_dumps += 1
         switch = None
         for node in root.iter("node"):
             text = node.get("text") or ""
@@ -510,7 +541,16 @@ def ensure_switch_on(label):
         print(f'attempt {attempt}/3: "{label}" did not turn on — '
               f'retrying')
         time.sleep(2)
-    print(f'SWITCH FAILED: "{label}" not ON after 3 attempts')
+    if successful_dumps == 0:
+        # Distinguish infrastructure failure from a switch that
+        # genuinely stayed off: no dump ever succeeded, so the
+        # switch state is unknown (issue #155, #146 Stage 5.6
+        # finding A; same treatment as assert_share_chooser.py).
+        print(f'DUMP FAILED: "{label}" switch state UNKNOWN — '
+              f'uiautomator dump failed on all attempts after dump '
+              f'retries (emulator failure, not a switch verdict)')
+    else:
+        print(f'SWITCH FAILED: "{label}" not ON after 3 attempts')
     return 1
 
 
