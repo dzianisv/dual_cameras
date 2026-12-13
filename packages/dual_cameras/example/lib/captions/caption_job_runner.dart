@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/widgets.dart';
+import 'package:gal/gal.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../analytics.dart';
@@ -199,6 +200,16 @@ Future<void> runCaptionJob({
         mapManifest: manifest,
       );
       checkCancelled();
+      // The burned file is the recorded video: save it to the
+      // gallery, exactly like the foreground burn does
+      // (main.dart _captionVideo). Without this the background
+      // burn's output lives only in the app cache and the gallery
+      // keeps showing the original — the map (and the captions)
+      // never appear on the recorded video. A save failure throws
+      // into the job's catch below, so the job fails honestly
+      // instead of reporting success for a video nobody can see.
+      await Gal.putVideo(output);
+      logStage('burned video saved to gallery');
       if (manifest != null) {
         debugPrint('[MAPBURN] DONE original=$mp4 burned=$output '
             'mapFrames=${manifest.frames.length} words=${words.length}');

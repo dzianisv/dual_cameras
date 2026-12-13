@@ -180,15 +180,18 @@ def cmd_frames(burned_mp4, fixture_mp4, out_prefix):
 # (r > 190, r-g > 110, r-b > 110 — the pale fallback disc and a
 # captions-only re-encode cannot satisfy it); False is the negative
 # control (the captions-only burn must NOT be red-dominant).
+# gallerySaved (issue #49 flip fix) requires the leg's burn to have
+# landed in the gallery: the test records it only after a new
+# MediaStore video row appears after the job settles.
 EXPECTED_LEGS = {
     "nospeech": {"state": "succeeded", "noSpeech": True},
     "burn": {"state": "succeeded", "noSpeech": False,
-             "mapCircleRed": False},
+             "mapCircleRed": False, "gallerySaved": True},
     "stop": {"state": "cancelled"},
     "map": {"state": "succeeded", "noSpeech": False,
-            "mapCircleRed": True},
+            "mapCircleRed": True, "gallerySaved": True},
     "maponly": {"state": "succeeded", "noSpeech": False,
-                "mapCircleRed": True},
+                "mapCircleRed": True, "gallerySaved": True},
     "nospeechmap": {"state": "succeeded", "noSpeech": False},
     "malformed": {"state": "succeeded", "noSpeech": False},
     "defaultseam": {"state": "succeeded", "noSpeech": True},

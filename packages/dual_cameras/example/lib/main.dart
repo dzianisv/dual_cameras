@@ -779,6 +779,30 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             _reviewPromptedJobIds.add(job.id)) {
           unawaited(_maybeRequestReview());
         }
+        // Issue #49 flip fix: a burn success's gallery twin is the
+        // burned output — point the in-app twin fields at it so the
+        // last-video player and Delete use the burned copy, exactly
+        // like the foreground burn does (_captionVideo sets them
+        // from Gal.putVideo). A no-speech finish completes with the
+        // original as its output (nothing burned), so it must not
+        // take the twin label. The transition guard matches the
+        // review prompt above, so a job already succeeded at first
+        // observation (restored session) never re-points.
+        if (wasActive &&
+            job.ready &&
+            !job.noSpeech &&
+            job.output != null &&
+            job.output != job.mp4) {
+          _update(() {
+            if (job.mapOnly) {
+              _mapBurnedFile = job.output;
+              _mapBurnedSourceFile = job.mp4.isEmpty ? null : job.mp4;
+            } else {
+              _captionedFile = job.output;
+              _captionSourceFile = job.mp4.isEmpty ? null : job.mp4;
+            }
+          });
+        }
         // Issue #139 flip, fix round (Stage 4 Finding 1a): only a
         // SUCCEEDED job releases its frames-dir guard — the
         // runner/worker deleted the dir when the success was

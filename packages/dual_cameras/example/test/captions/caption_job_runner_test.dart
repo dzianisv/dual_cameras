@@ -115,14 +115,38 @@ void main() {
   // key and the gating logic is genuinely exercised.
   const testKey = 'phc_test_analytics_key';
   late List<(String, Map<String, Object>)> seen;
+  late List<String> galSaved;
+  bool galFailPutVideo = false;
 
   setUp(() {
     Analytics.resetForTest();
     seen = [];
+    galSaved = [];
+    galFailPutVideo = false;
+    // Mock the `gal` channel (MethodChannelGal): `requestPermission`
+    // grants, `putVideo` records the saved path. The background
+    // runner must save every burn to the gallery (issue #49 flip
+    // fix) — without the mock, `flutter test` has no Gal plugin
+    // and every burn leg would throw MissingPluginException.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('gal'), (call) async {
+      if (call.method == 'requestPermission') return true;
+      if (call.method == 'putVideo') {
+        if (galFailPutVideo) {
+          throw PlatformException(
+              code: 'save_failed', message: 'gallery unavailable');
+        }
+        galSaved.add((call.arguments as Map)['path'] as String);
+        return null;
+      }
+      return null;
+    });
   });
 
   tearDown(() {
     Analytics.resetForTest();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('gal'), null);
   });
 
   Future<void> initAnalyticsForTest({
@@ -234,6 +258,8 @@ void main() {
     expect(calls.last.method, 'complete');
     expect(calls.last.arguments['path'], '/tmp/fake-captioned.mp4');
     expect(calls.last.arguments['noSpeech'], isFalse);
+    // Issue #49 flip fix: the burn is saved to the gallery.
+    expect(galSaved, ['/tmp/fake-captioned.mp4']);
   });
 
   test('background job emits nothing without a key', () async {
@@ -260,6 +286,8 @@ void main() {
     expect(calls.last.method, 'complete');
     expect(calls.last.arguments['path'], '/tmp/story.mp4');
     expect(calls.last.arguments['noSpeech'], isTrue);
+    // No burn, no gallery save: the original is already there.
+    expect(galSaved, isEmpty);
   });
 
   test('analytics failure does not break the job', () async {
@@ -322,6 +350,9 @@ void main() {
     expect(calls.last.arguments['noSpeech'], isFalse);
     expect(calls.last.arguments['mapOnly'], isTrue);
     expect(seen.where((event) => event.$1 == 'captions_done'), isEmpty);
+    // Issue #49 flip fix: the map-only burn is saved to the gallery
+    // too — that is the recorded video the map was missing from.
+    expect(galSaved, ['/tmp/fake-captioned.mp4']);
     expect(dir.existsSync(), isTrue,
         reason: 'runner leaves the frames dir for native deletion '
             'after the complete write persists (Finding 1)');
@@ -471,5 +502,29 @@ void main() {
     expect(calls.last.arguments['mapOnly'], isTrue);
     expect(pipeline.burns, isEmpty,
         reason: 'no burn attempted without its snapshots');
+  });
+
+  test('gallery save failure fails the job instead of reporting success',
+      () async {
+    // Issue #49 flip fix: a burn whose gallery save fails must
+    // settle failed — reporting success for a video that lives
+    // only in the app cache is the original bug.
+    galFailPutVideo = true;
+    final calls = await runFakeJob();
+    expect(calls.last.method, 'failed');
+    expect(calls.last.arguments['mapOnly'], isFalse);
+    expect(galSaved, isEmpty);
+  });
+
+  test('map-only gallery save failure reports mapOnly=true', () async {
+    final (dir, manifestJson) = mapManifestFixture();
+    galFailPutVideo = true;
+    final calls = await runFakeJob(
+      readyArgs: {'captionsOn': false, 'mapManifest': manifestJson},
+    );
+    expect(calls.last.method, 'failed');
+    expect(calls.last.arguments['mapOnly'], isTrue);
+    expect(dir.existsSync(), isTrue,
+        reason: 'failed job keeps its frames dir for Retry');
   });
 }
