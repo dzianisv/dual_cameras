@@ -168,7 +168,7 @@ jobs:
           echo "AAB OK: app.storycam + arm64-v8a, $(du -h "$AAB" | cut -f1)"
 
       # APK asset name is storycam-<version>-arm64.apk (versionName from
-      # pubspec.yaml). The static paths below name 0.5.23 literally — on a
+      # pubspec.yaml). The static paths below name 0.5.24 literally — on a
       # version bump, update them here, in the release files list, and in
       # website/latest.html, exactly as the release checklist already does.
       - name: Prepare APK artifact
@@ -186,9 +186,9 @@ jobs:
       - name: Upload StoryCam APK
         uses: actions/upload-artifact@v4
         with:
-          name: storycam-0.5.23-arm64-${{ github.sha }}
+          name: storycam-0.5.24-arm64-${{ github.sha }}
           path: |
-            packages/dual_cameras/example/storycam-0.5.23-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.24-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/storycam-play-release.aab
             packages/dual_cameras/example/SHA256SUMS.aab
@@ -207,16 +207,16 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            packages/dual_cameras/example/storycam-0.5.23-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.24-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/build-info.txt
           body: |
-            StoryCam 0.5.23 is a dual camera recorder with hardier caption downloads and a safer map overlay.
+            StoryCam 0.5.24 is a dual camera recorder that saves background caption/map burns to the gallery.
 
-            ## What's new in 0.5.23
+            ## What's new in 0.5.24
 
-            - Caption model downloads now retry temporary storage errors and resume from saved progress instead of failing.
-            - Reduced a rare crash risk when recording with the map overlay on affected devices.
+            - Background caption/map burns now save the burned video to the gallery — before, the burned file stayed in the app cache and the gallery showed the original (fixes #49).
+            - The last-video player now shows the burned copy after a background job finishes.
             - Same dual front+back recording, filters, and offline Russian/English captions.
 
             ## StoryCam ${{ github.ref_name }}
@@ -224,7 +224,7 @@ jobs:
             StoryCam records dual front+back portrait video in one take, with live filters and exposure controls. It adds multilingual on-device captions, with an Auto/Russian/English language setting.
 
             ### Install
-            1. Download `storycam-0.5.23-arm64.apk` below.
+            1. Download `storycam-0.5.24-arm64.apk` below.
             2. Sideload it (allow "install unknown apps" when prompted).
             3. Open StoryCam and grant Camera and Microphone.
 
@@ -232,7 +232,7 @@ jobs:
             ARM64 Android phone with concurrent front+back camera support; caption models (~160 MB) download on first use.
 
             ### Verification and limitations
-            CI runs the test suite and a host Russian-speech inference check on every build, and the emulator smoke gate (record, stop, video file in the gallery, long-recording leg) runs on the release head before the Play rollout. NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.22 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
+            CI runs the test suite and a host Russian-speech inference check on every build, and the emulator smoke gate (record, stop, video file in the gallery, long-recording leg) runs on the release head before the Play rollout. NOT tested on a physical phone in this release — real dual-camera capture and audio sync rely on the unchanged 0.5.23 code path. Signed with the production upload key (CN=StoryCam); uninstall older debug-signed builds first.
 
       # Always delete the decoded release keystore, even if the build failed.
       - name: Remove release keystore (if installed)
