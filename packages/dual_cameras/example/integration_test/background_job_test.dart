@@ -12,6 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'gallery_probe.dart';
+
 // No captionJobMain copy in this library (issue #139, proof run
 // 48299303220, Defect D): the native worker now resolves the
 // entrypoint library-qualified to package:dual_cameras_example/
@@ -34,7 +36,9 @@ import 'package:path_provider/path_provider.dart';
 //     (tools/emulator-feeds/bgjob-speech.mp4, staged by the workflow
 //     into the app cacheDir) → the job must settle succeeded
 //     + noSpeech=false with a burned output != the fixture, and the
-//     review prompt must fire exactly once.
+//     review prompt must fire exactly once. The burned output must
+//     also land in the gallery (a new MediaStore video row after
+//     the job settles — issue #49 flip fix).
 //   Leg C (stop): enqueue the fixture again, wait for running, assert
 //     notifications are enabled, cancel → the job must settle
 //     cancelled and the review count must stay 1.
@@ -48,12 +52,14 @@ import 'package:path_provider/path_provider.dart';
 //     Leg B's captions-only output is the negative control (its
 //     circle region must NOT be red-dominant). The manifest frames
 //     dir must be deleted after completion, and the review count
-//     reaches 2.
+//     reaches 2. The burned output must also land in the gallery
+//     (new MediaStore row — issue #49 flip fix).
 //   Leg E (map-only): enqueue the fixture captionsOn=false + manifest
 //     → succeeded + noSpeech=false with the "Map ready" stage,
 //     snapshot-red pixels in the circle region, frames dir deleted,
-//     review +1. (Fix-round Finding 3: this coverage moved here
-//     from mock unit cases.)
+//     review +1, and the burned output in the gallery (new MediaStore
+//     row — issue #49 flip fix). (Fix-round Finding 3: this coverage
+//     moved here from mock unit cases.)
 //   Leg F (no-speech + manifest): enqueue Leg A's silent take
 //     captionsOn=true + manifest → the runner burns map-only:
 //     succeeded + noSpeech=false, output != the silent take, frames
@@ -367,6 +373,11 @@ void main() {
                 '$_fixturePath — the workflow staging (adb push) '
                 'did not land',
           );
+          // Gallery baseline for the flip fix: the newest MediaStore
+          // video row before this leg's burn, so the gate below can
+          // prove the burned output landed in the gallery.
+          final Map<String, int>? galleryBaseline =
+              await GalleryProbe().queryLatest();
           final String id = await jobs.enqueue(_fixturePath);
           final CaptionJob job = await _pollJobToTerminal(
             tester,
@@ -453,6 +464,15 @@ void main() {
             'g': control.g,
             'b': control.b,
           };
+          // Issue #49 flip fix: the burn must reach the gallery, not
+          // just the app cache — the bug was a successful burn nobody
+          // could see.
+          await _expectGallerySave(
+            baseline: galleryBaseline,
+            leg: 'burn',
+            evidence: legs()['burn']! as Map<String, Object?>,
+            dump: jsonEncode(legs()['burn']),
+          );
           expect(
             review.requests,
             1,
@@ -542,6 +562,9 @@ void main() {
           }
           final MapBurnManifest manifest =
               MapBurnManifest(framesDir: framesDir.path, frames: frames);
+          // Gallery baseline for the flip fix (see Leg B).
+          final Map<String, int>? galleryBaseline =
+              await GalleryProbe().queryLatest();
           final String id = await jobs.enqueue(_fixturePath,
               captionsOn: true, mapManifest: manifest);
           final CaptionJob job = await _pollJobToTerminal(
@@ -643,6 +666,15 @@ void main() {
             'g': mapCircle.g,
             'b': mapCircle.b,
           };
+          // Issue #49 flip fix: the map burn must reach the gallery —
+          // the reported bug was a burned video with the map that
+          // only ever existed in the app cache.
+          await _expectGallerySave(
+            baseline: galleryBaseline,
+            leg: 'map',
+            evidence: legs()['map']! as Map<String, Object?>,
+            dump: jsonEncode(legs()['map']),
+          );
           expect(
             review.requests,
             2,
@@ -661,6 +693,9 @@ void main() {
           final int reviewBefore = review.requests;
           final (Directory framesDir, MapBurnManifest manifest) =
               await _writeManifest('map_frames_lege');
+          // Gallery baseline for the flip fix (see Leg B).
+          final Map<String, int>? galleryBaseline =
+              await GalleryProbe().queryLatest();
           final String id = await jobs.enqueue(_fixturePath,
               captionsOn: false, mapManifest: manifest);
           final CaptionJob job = await _pollJobToTerminal(
@@ -740,6 +775,14 @@ void main() {
             'g': mapCircle.g,
             'b': mapCircle.b,
           };
+          // Issue #49 flip fix: the map-only burn must reach the
+          // gallery too.
+          await _expectGallerySave(
+            baseline: galleryBaseline,
+            leg: 'maponly',
+            evidence: legs()['maponly']! as Map<String, Object?>,
+            dump: jsonEncode(legs()['maponly']),
+          );
           await writeEvidence('maponly');
         } catch (_) {
           await writeEvidence('maponly-failed');
@@ -1466,6 +1509,56 @@ Future<({double r, double g, double b})> _expectMapCircleRed(
         'Payload: $dump',
   );
   return mean;
+}
+
+/// Assert the leg's burn reached the gallery (issue #49 flip fix):
+/// the background runner saves the burned output with Gal, so a new
+/// MediaStore video row must appear after the job settles. [baseline]
+/// is the newest row observed before the leg's enqueue (null when the
+/// gallery was empty); the gate polls until a row with a later
+/// DATE_ADDED appears, then records it into [evidence] as
+/// `gallerySaved: true` with the row's size/dateAdded/durationMs.
+/// The duration column is recorded but not asserted: the MediaStore
+/// scanner fills DURATION asynchronously and a row can sit at 0 for
+/// a while after the insert.
+Future<void> _expectGallerySave({
+  required Map<String, int>? baseline,
+  required String leg,
+  required Map<String, Object?> evidence,
+  required String dump,
+}) async {
+  final GalleryProbe probe = GalleryProbe();
+  final DateTime deadline = DateTime.now().add(const Duration(seconds: 60));
+  Map<String, int>? latest;
+  while (DateTime.now().isBefore(deadline)) {
+    latest = await probe.queryLatest();
+    final int? added = latest?['dateAdded'];
+    final int? baselineAdded = baseline?['dateAdded'];
+    if (latest != null &&
+        added != null &&
+        (baselineAdded == null || added > baselineAdded)) {
+      break;
+    }
+    await Future<void>.delayed(const Duration(seconds: 2));
+  }
+  final int? added = latest?['dateAdded'];
+  final int? baselineAdded = baseline?['dateAdded'];
+  expect(
+    latest != null &&
+        added != null &&
+        (baselineAdded == null || added > baselineAdded),
+    isTrue,
+    reason: '$leg leg: no new gallery video row after the burn '
+        'succeeded — the burned output never reached the gallery. '
+        'Baseline: $baseline, latest: $latest. Payload: $dump',
+  );
+  evidence['gallerySaved'] = true;
+  final Map<String, int> row = latest!;
+  evidence['galleryRow'] = <String, Object?>{
+    'size': row['size'],
+    'dateAdded': row['dateAdded'],
+    'durationMs': row['durationMs'],
+  };
 }
 
 /// A small solid-red PNG for Leg D's manifest snapshots: the native

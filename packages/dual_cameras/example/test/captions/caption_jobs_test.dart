@@ -66,6 +66,11 @@ void main() {
     expect(parse({'noSpeech': true}).noSpeech, isTrue);
     expect(parse({'noSpeech': false}).noSpeech, isFalse);
     expect(parse({}).noSpeech, isFalse);
+    // Issue #49 flip fix: the native list payload carries the
+    // take's source mp4 so the UI can point the last-video twin
+    // at the burned output; pre-flip payloads have no mp4 key.
+    expect(parse({'mp4': '/source.mp4'}).mp4, '/source.mp4');
+    expect(parse({}).mp4, '');
   });
 
   test('list forwards a completed no-speech job from the native payload',

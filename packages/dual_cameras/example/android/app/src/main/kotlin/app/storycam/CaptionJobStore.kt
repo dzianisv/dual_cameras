@@ -106,6 +106,11 @@ object CaptionJobStore {
             "complete" to complete,
             "noSpeech" to noSpeech,
             "captionsOn" to captionsOn,
+            // The take's source file: the UI maps a succeeded job
+            // back to its take so the last-video twin points at the
+            // burned output (foreground parity, issue #49 flip fix).
+            // Pre-flip records have no mp4 key; Dart defaults to ''.
+            "mp4" to mp4,
             // The runner's burn-phase decision (Stage 4 Finding 2):
             // the Dart label keys its failed/cancelled wording on
             // this, so a captions-on no-speech map burn failure

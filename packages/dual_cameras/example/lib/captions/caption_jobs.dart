@@ -64,6 +64,7 @@ class CaptionJob {
       this.noSpeech = false,
       this.captionsOn = true,
       this.mapOnly = false,
+      this.mp4 = '',
       this.mapManifest});
 
   factory CaptionJob.fromMap(Map<Object?, Object?> map) => CaptionJob(
@@ -76,12 +77,19 @@ class CaptionJob {
         noSpeech: map['noSpeech'] == true,
         captionsOn: map['captionsOn'] != false,
         mapOnly: map['mapOnly'] == true,
+        mp4: map['mp4'] as String? ?? '',
         mapManifest: map['mapManifest'] as String?,
       );
 
   final String id, state, stage;
   final int progress;
   final String? output, error;
+
+  /// The take's source mp4, as enqueued. The native `list` payload
+  /// forwards it so the UI can map a succeeded job back to its take
+  /// and point the last-video twin at the burned output (issue #49
+  /// flip fix). '' for pre-flip payloads, which carry no mp4 key.
+  final String mp4;
 
   /// The take's map manifest JSON as enqueued (issue #139 flip), or
   /// null when the take had no map burn. The native `list` payload
