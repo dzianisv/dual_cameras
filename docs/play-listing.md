@@ -26,6 +26,9 @@ locale by Android market size; captions Russian/English only, stated
 plainly including the short description. Hindi (hi-IN) listing
 added 2026-12-16 (#139 discovery lever 12): largest remaining
 Android market; captions Russian/English only, stated plainly
+including the short description. Indonesian (id) listing added
+2026-12-16 (#139 discovery lever 13): next Android-dominant market
+after Hindi; captions Russian/English only, stated plainly
 including the short description. Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
@@ -324,3 +327,62 @@ StoryCam रिएक्शन वीडियो, इंटरव्यू, ट
   छोटे क्लिप के लिए भाषा चुनने वाला विकल्प इस्तेमाल करें।
 
 मुफ़्त, कोई अकाउंट नहीं, कोई विज्ञापन नहीं। आपके वीडियो आपके फ़ोन पर रहते हैं।
+
+---
+
+## Bahasa Indonesia
+
+**Judul (id, 22 karakter):** StoryCam: kamera ganda
+
+**Deskripsi singkat (70 karakter):**
+Rekam depan & belakang sekaligus — takarir Rusia/Inggris, tanpa iklan.
+
+**Deskripsi lengkap:**
+
+Rekam kamera depan dan belakang sekaligus — satu take, satu video.
+StoryCam adalah perekam kamera ganda untuk video reaksi, wawancara,
+vlog perjalanan, dan klip olahraga: kedua sisi momen dalam satu
+video vertikal, dengan takarir Rusia dan Inggris yang dibuat di
+ponsel Anda.
+
+Yang Anda dapatkan
+• Rekaman depan + belakang dalam satu file — picture-in-picture,
+  lingkaran, atau tata letak split, ganti kamera utama secara live
+• Peta live dan nama tempat di pojok saat merekam — ikut bergerak
+  bersama Anda dan tercetak ke video yang tersimpan
+• Filter live dan kontrol eksposur saat merekam, termasuk filter
+  gaya game Vice City dan San Andreas
+• Takarir otomatis di perangkat — dalam bahasa Rusia dan Inggris
+  (belum bahasa Indonesia), dengan deteksi bahasa otomatis atau
+  pilih bahasa untuk klip pendek; sorotan karaoke mengikuti kata
+  yang diucapkan
+• Keheningan tetap hening: takarir hanya muncul di tempat ada suara
+• Tugas takarir latar belakang — selesai merekam lalu keluar dari
+  aplikasi; progres dan tombol Stop tetap ada di notifikasi
+• Video asli Anda selalu aman; salinan bertakarir tersimpan ke galeri
+• Tanpa akun, tanpa iklan, tanpa watermark
+
+Dibuat untuk
+• Wawancara dan podcast video — dua orang dalam video satu ponsel,
+  dengan takarir untuk klip yang siap dibagikan
+• Bersepeda, lari, dan perjalanan — wajah Anda, jalan atau jalur,
+  dan peta live dalam satu take
+• Video reaksi — adegan dan reaksi Anda berdampingan, tanpa kamera
+  kedua untuk disinkronkan di editor
+
+Cara kerjanya
+Takarir dibuat sepenuhnya offline, di ponsel Anda. Model takarir
+(~160 MB) diunduh sekali saat pertama digunakan dan diverifikasi
+sebelum dipercaya. Setelah itu semuanya — perekaman, transkripsi,
+pencetakan takarir — terjadi di perangkat.
+
+Perlu diperhatikan
+• Rekaman kamera ganda butuh ponsel yang mendukung kedua kamera
+  sekaligus (Pixel 6+, Galaxy S22+, dan sejenisnya). StoryCam
+  memeriksa ponsel Anda dan memberi tahu jika tidak bisa menjalankan
+  keduanya bersamaan.
+• Perekaman bersamaan dibatasi sistem kamera hingga sekitar 720p.
+• Deteksi bahasa otomatis paling tidak andal pada kata tunggal —
+  gunakan pilihan bahasa untuk klip pendek.
+
+Gratis, tanpa akun, tanpa iklan. Video Anda tetap di ponsel Anda.
