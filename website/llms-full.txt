@@ -91,6 +91,7 @@ https://dzianisv.github.io/dual_cameras/privacy.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/avtosubtitry-na-video.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/video-reaktsiya-kartinka-v-kartinke.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/video-s-veloprogulki.html
+- Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/videoblog-puteshestviy.html
 - Source (plugin): https://github.com/dzianisv/dual_cameras
 - Upstream plugin: https://github.com/RomanSlack/dual_cameras
 - Plugin site: https://romanslack.com
