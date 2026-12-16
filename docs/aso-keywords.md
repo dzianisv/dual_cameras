@@ -52,7 +52,9 @@ action camera; the burned-in map and place name are the hook there.
   субтитры на видео, субтитры на русском, субтитры офлайн
 
 **Creator / vlog:**
-- влог, видеоблог, запись видео, без водяных знаков, бесплатно
+- влог, видеоблог, видеоблог путешествий, влог в путешествии,
+  видео для семьи из путешествия, снимать себя и город одновременно,
+  без водяных знаков, бесплатно
 
 **Sports / action:**
 - видео с двух камер спорт, экшн видео селфи, снимать себя и трассу,
@@ -73,7 +75,10 @@ is covered by the third Russian article (2026-12-15):
 website/blog/video-reaktsiya-kartinka-v-kartinke.html. The Russian sports /
 action cluster («видео с велопрогулки», «снимать себя и трассу»,
 «экшн видео селфи») is covered by the fourth Russian article
-(2026-12-15): website/blog/video-s-veloprogulki.html.
+(2026-12-15): website/blog/video-s-veloprogulki.html. The Russian travel-vlog /
+creator cluster («видеоблог путешествий», «влог в путешествии»,
+«видео для семьи из путешествия») is covered by the fifth Russian
+article (2026-12-16): website/blog/videoblog-puteshestviy.html.
 
 ## Rules for using them
 
