@@ -20,7 +20,10 @@ period conversion softening to 14.8%, the full descriptions now name
 shipped interview/podcast, sports/travel, and background-caption use
 cases already targeted by the site. Spanish (es-ES) listing added
 2026-12-16 (#139 discovery lever 10): new locale surface; the text
-states plainly that captions are Russian/English only. Limits:
+states plainly that captions are Russian/English only. Portuguese
+(pt-BR) listing added 2026-12-16 (#139 discovery lever 11): next
+locale by Android market size; captions Russian/English only, stated
+plainly including the short description. Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
@@ -199,3 +202,64 @@ TEN EN CUENTA
   sueltas — usa el selector de idioma para clips cortos.
 
 Gratis, sin cuenta, sin anuncios. Tus vídeos se quedan en tu teléfono.
+
+---
+
+## Português
+
+**Título (pt-BR, 22 caracteres):** StoryCam: câmera dupla
+
+**Descrição curta (73 caracteres):**
+Grave frontal e traseira juntas — legendas em russo/inglês, sem anúncios.
+
+**Descrição completa:**
+
+Grave com a câmera frontal e a traseira ao mesmo tempo — uma tomada,
+um vídeo. StoryCam é um gravador de câmera dupla para vídeos de
+reação, entrevistas, vlogs de viagem e clipes esportivos: os dois
+lados do momento juntos em um único vídeo vertical, com legendas
+automáticas em russo e inglês geradas no próprio celular.
+
+O QUE VOCÊ RECEBE
+• Gravação frontal + traseira em um único arquivo — imagem em imagem,
+  círculo ou tela dividida, troca da câmera principal ao vivo
+• Mapa ao vivo e nome do lugar em um canto enquanto você grava — eles
+  se movem com você e ficam gravados no vídeo salvo
+• Filtros ao vivo e controle de exposição enquanto grava, incluindo
+  os filtros estilo videogame Vice City e San Andreas
+• Legendas automáticas no aparelho — em russo e inglês (ainda não em
+  português), com detecção automática de idioma ou idioma forçado
+  para clipes curtos; o destaque karaokê acompanha as palavras
+  conforme são faladas
+• O silêncio continua silêncio: as legendas só aparecem onde há voz
+• Legendas em segundo plano — termine de gravar e saia do app; o
+  progresso e um botão de parar ficam nas notificações
+• Seu vídeo original é sempre mantido; a cópia com legendas é salva
+  na sua galeria
+• Sem conta, sem anúncios, sem marca d'água
+
+FEITO PARA
+• Entrevistas e videopodcasts — as duas pessoas em um vídeo de um
+  único celular, com legendas para os clipes que você compartilhar
+• Ciclismo, corrida e viagens — seu rosto, a estrada ou a trilha e o
+  mapa ao vivo em uma única tomada
+• Vídeos de reação — a cena e a sua reação juntas, sem uma segunda
+  câmera para sincronizar em um editor
+
+COMO FUNCIONA
+As legendas são geradas totalmente offline, no seu celular. O modelo
+de legendas (~160 MB) é baixado uma vez, no primeiro uso, e
+verificado antes de ser usado. Depois disso, tudo — gravação,
+transcrição e incorporação das legendas — acontece no aparelho.
+
+OBSERVE
+• A gravação com câmera dupla precisa de um celular compatível com
+  câmeras simultâneas (Pixel 6+, Galaxy S22+ e similares). O StoryCam
+  verifica seu celular e avisa se ele não consegue gravar com as duas
+  ao mesmo tempo.
+• A gravação simultânea é limitada a cerca de 720p pelo sistema de
+  câmeras.
+• A detecção automática de idioma é menos confiável com palavras
+  soltas — use o seletor de idioma para clipes curtos.
+
+Grátis, sem conta, sem anúncios. Seus vídeos ficam no seu celular.
