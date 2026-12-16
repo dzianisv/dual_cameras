@@ -31,7 +31,13 @@ object KaraokeRenderer {
         style = Paint.Style.STROKE
     }
 
-    /** Draw the caption for time [tSec] onto [canvas] (already sized w×h). */
+    /**
+     * Draw the caption for time [tSec] onto [canvas] (already sized w×h).
+     * Synchronized (issue #182): [fill]/[stroke] are shared mutable
+     * Paints and Paint is not thread-safe, so concurrent burns must
+     * not interleave here even if a future caller parallelizes burns.
+     */
+    @Synchronized
     fun draw(canvas: Canvas, words: List<Word>, tSec: Double, w: Int, h: Int) {
         if (words.isEmpty()) return
         val active = words.indexOfFirst { tSec < it.end }

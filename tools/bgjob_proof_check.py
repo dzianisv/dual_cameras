@@ -202,6 +202,11 @@ EXPECTED_LEGS = {
                 "label": "Map burn failed"},
     "mapstop": {"state": "cancelled", "stage": "Map burn stopped",
                 "label": "Map burn stopped"},
+    # Issue #182: three back-to-back jobs, serialized — the test
+    # asserts maxRunning <= 1 itself; the checker gates the leg's
+    # recorded outcome + gallery save.
+    "concurrent": {"state": "succeeded", "maxRunning": 1,
+                   "sawQueuedWhileRunning": True, "gallerySaved": True},
 }
 
 

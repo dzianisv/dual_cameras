@@ -19,6 +19,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -113,6 +115,23 @@ class CaptionJobWorker(
                 engineGroup ?: FlutterEngineGroup(context.applicationContext)
                     .also { engineGroup = it }
             }
+
+        // One caption job at a time, process-wide (issue #182).
+        // WorkManager unique work is keyed by jobId, so without this
+        // lock N quick takes run N workers in parallel: N headless
+        // engines, N sherpa-onnx recognizers, N MediaCodec
+        // decoder+encoder pairs, and concurrent CaptionBurner passes
+        // over MapRenderer's singleton bitmap cache (reset/bitmapFor
+        // recycle the cached bitmap another burn may be drawing) and
+        // KaraokeRenderer's shared Paints. The foreground path never
+        // had this shape — Dart _captionQueue serializes its burns,
+        // and MapRenderer's cache comment assumes that serialization.
+        // STORYCAM-2 (SIGABRT 1.7 s after the fourth stop in 88 s,
+        // three earlier jobs still in flight) is the field shape.
+        // Waiting workers hold no engine and their record stays
+        // QUEUED, so the job card reads "Captions queued" until the
+        // lock is theirs. See docs/background-caption-jobs.md.
+        private val jobMutex = Mutex()
     }
 
     private enum class Outcome { COMPLETED, FAILED, CANCELLED }
@@ -158,35 +177,64 @@ class CaptionJobWorker(
             return Result.failure()
         }
 
-        val running = CaptionJobStore.update(applicationContext, jobId) {
-            it.state = CaptionJobStore.State.RUNNING
-            // Stage 4 Finding 4: a map-only job has no speech stage
-            // — its first stage names the burn it is about to run,
-            // so the progress notification never reads "Preparing
-            // speech model" for a job with no speech stage.
-            it.stage = if (it.captionsOn) {
-                "Preparing speech model"
-            } else {
-                "Adding map to video"
+        // Serialize jobs (issue #182, see jobMutex): wait here,
+        // record still QUEUED, until every earlier job has fully
+        // settled and torn its engine down. A stop while waiting
+        // cancels this coroutine at the lock; stop() has already
+        // marked the record CANCELLING and reconcile settles it, so
+        // the CancellationException simply propagates. The terminal
+        // / CANCELLING checks above are repeated after acquiring:
+        // a job stopped (or settled by a duplicate run) while it
+        // waited must not start an engine.
+        return jobMutex.withLock {
+            val current = CaptionJobStore.get(applicationContext, jobId)
+                ?: return@withLock Result.failure()
+            if (CaptionJobStore.State.isTerminal(current.state)) {
+                return@withLock if (current.complete) {
+                    Result.success()
+                } else {
+                    Result.failure()
+                }
             }
-            it.progress = 0
-            it.error = null
-        } ?: return Result.failure()
+            if (current.state == CaptionJobStore.State.CANCELLING) {
+                CaptionJobStore.update(applicationContext, jobId) {
+                    if (isMapBurn(it)) it.mapOnly = true
+                    it.state = CaptionJobStore.State.CANCELLED
+                    it.stage = stoppedStage(it)
+                }
+                return@withLock Result.failure()
+            }
 
-        try {
-            setForeground(foregroundInfo(running))
-        } catch (t: Throwable) {
-            // A foreground-start failure (e.g. the API 34+ dataSync
-            // quota) must not fail the job outright: run without the
-            // foreground notification; progress still lands in the
-            // record and the in-app list.
-            Log.w(TAG, "setForeground failed for $jobId; continuing", t)
-        }
+            val running = CaptionJobStore.update(applicationContext, jobId) {
+                it.state = CaptionJobStore.State.RUNNING
+                // Stage 4 Finding 4: a map-only job has no speech stage
+                // — its first stage names the burn it is about to run,
+                // so the progress notification never reads "Preparing
+                // speech model" for a job with no speech stage.
+                it.stage = if (it.captionsOn) {
+                    "Preparing speech model"
+                } else {
+                    "Adding map to video"
+                }
+                it.progress = 0
+                it.error = null
+            } ?: return@withLock Result.failure()
 
-        val outcome = runEngine(jobId)
-        return when (outcome) {
-            Outcome.COMPLETED -> Result.success()
-            Outcome.FAILED, Outcome.CANCELLED -> Result.failure()
+            try {
+                setForeground(foregroundInfo(running))
+            } catch (t: Throwable) {
+                // A foreground-start failure (e.g. the API 34+ dataSync
+                // quota) must not fail the job outright: run without the
+                // foreground notification; progress still lands in the
+                // record and the in-app list.
+                Log.w(TAG, "setForeground failed for $jobId; continuing", t)
+            }
+
+            val outcome = runEngine(jobId)
+            when (outcome) {
+                Outcome.COMPLETED -> Result.success()
+                Outcome.FAILED, Outcome.CANCELLED -> Result.failure()
+            }
         }
     }
 

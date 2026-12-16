@@ -7,6 +7,7 @@ import android.util.Log
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.util.concurrent.Executors
 
 /**
  * `dual_cameras_example/captions` — auto-captions post-processing for the
@@ -25,6 +26,20 @@ object CaptionsChannel {
     const val NAME = "dual_cameras_example/captions"
     private const val TAG = "Captions"
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Extract/burn work is serialized on one thread (issue #182):
+    // CaptionBurner draws through MapRenderer's singleton bitmap
+    // cache and KaraokeRenderer's shared Paints, and each pass holds
+    // a MediaCodec decoder+encoder pair — concurrent passes are the
+    // STORYCAM-2 abort shape. CaptionJobWorker's jobMutex already
+    // serializes background jobs; this executor closes the same race
+    // for any caller (foreground burn, a future parallel path, an
+    // orphan burn outliving its cancelled job's engine teardown).
+    // A queued call simply waits; results still post on the main
+    // thread. See docs/background-caption-jobs.md.
+    private val pipelineExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "CaptionsPipeline").apply { isDaemon = true }
+    }
 
     // Context, not Activity: the only use is cacheDir, and the
     // headless caption-job worker registers this handler on its own
@@ -56,7 +71,7 @@ object CaptionsChannel {
         result: MethodChannel.Result,
         block: () -> String,
     ) {
-        Thread {
+        pipelineExecutor.execute {
             try {
                 val value = block()
                 mainHandler.post { result.success(value) }
@@ -65,6 +80,6 @@ object CaptionsChannel {
                 mainHandler.post { result.error("captions_failed",
                     t.message ?: t.javaClass.simpleName, null) }
             }
-        }.apply { isDaemon = true }.start()
+        }
     }
 }
