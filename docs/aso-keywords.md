@@ -94,6 +94,23 @@ conversation cluster («интервью на один телефон», «сн�
 с двух камер») is covered by the sixth Russian article (2026-12-16):
 website/blog/intervyu-na-odin-telefon.html.
 
+## Español — by search intent
+
+**Core (title + short description, es-ES listing added 2026-12-16):**
+- doble cámara, cámara dual, cámara frontal y trasera, grabar con las
+  dos cámaras, frontal y trasera a la vez
+
+**Use cases (full description):**
+- vídeo de reacción, entrevista con un solo teléfono, videopodcast,
+  vlog de viaje, subtítulos automáticos, sin marca de agua, sin anuncios
+
+**Why this set:** Spanish is the first locale beyond EN/RU (#139
+discovery lever 10): impressions were cooling in the two shipped
+locales and Spanish users saw the English listing. The text states
+plainly that captions are Russian/English only — the dual-camera
+recording itself is language-neutral, and no Spanish caption claim is
+made anywhere.
+
 ## Rules for using them
 
 - Never stuff: each keyword appears where a human would write it.

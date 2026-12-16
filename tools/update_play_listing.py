@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Push StoryCam's Play listing text (title, short + full description,
-en-US + ru-RU) from docs/play-listing.md via the Android Publisher
-API (service account), no Console UI session needed.
+en-US + ru-RU + es-ES) from docs/play-listing.md via the Android
+Publisher API (service account), no Console UI session needed.
 
 Why this exists: the cloud-browser Play Console session signs out
 unpredictably (2026-12-02 11:59 +07 it was out again), and the saved
@@ -13,7 +13,7 @@ limits (title <= 30, short <= 80, full <= 4000 chars) and fails
 before any API call if the text does not fit.
 
 Flow: parse + validate -> edits.insert -> per language (en-US,
-ru-RU): listings.update -> edits.validate -> edits.commit (sends
+ru-RU, es-ES): listings.update -> edits.validate -> edits.commit (sends
 for review; if a review is already in progress Play may reject the
 commit — the exact error is printed, the edit is discarded, and a
 later retry is safe). After a successful commit, a fresh edit lists
@@ -41,7 +41,16 @@ import sys
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
-LANGUAGES = ["en-US", "ru-RU"]
+LANGUAGES = ["en-US", "ru-RU", "es-ES"]
+
+# Per-language markers in docs/play-listing.md:
+# (title marker, short marker, full marker). Each full description
+# runs to the next "\n---" separator or end of file.
+SECTIONS = {
+    "en-US": ("**Title", "**Short description", "**Full description:**"),
+    "ru-RU": ("**Название", "**Краткое описание", "**Полное описание:**"),
+    "es-ES": ("**Título", "**Descripción corta", "**Descripción completa:**"),
+}
 
 
 def fail_parse(message):
@@ -120,30 +129,23 @@ def short_after(text, marker):
 
 
 def parse_listing(text):
-    en_title = title_after(text, "**Title")
-    en_short = short_after(text, "**Short description")
-    en_marker = "**Full description:**"
-    en_idx = text.find(en_marker)
-    if en_idx == -1:
-        fail_parse(f"missing marker {en_marker!r}")
-    en_rest = text[en_idx + len(en_marker) :]
-    sep = en_rest.find("\n---")
-    if sep == -1:
-        fail_parse("missing '\\n---' separator after EN full description")
-    en_full = unwrap(en_rest[:sep])
-
-    ru_title = title_after(text, "**Название")
-    ru_short = short_after(text, "**Краткое описание")
-    ru_marker = "**Полное описание:**"
-    ru_idx = text.find(ru_marker)
-    if ru_idx == -1:
-        fail_parse(f"missing marker {ru_marker!r}")
-    ru_full = unwrap(text[ru_idx + len(ru_marker) :])
-
-    return {
-        "en-US": {"title": en_title, "shortDescription": en_short, "fullDescription": en_full},
-        "ru-RU": {"title": ru_title, "shortDescription": ru_short, "fullDescription": ru_full},
-    }
+    listings = {}
+    for lang in LANGUAGES:
+        title_marker, short_marker, full_marker = SECTIONS[lang]
+        title = title_after(text, title_marker)
+        short = short_after(text, short_marker)
+        idx = text.find(full_marker)
+        if idx == -1:
+            fail_parse(f"missing marker {full_marker!r}")
+        rest = text[idx + len(full_marker) :]
+        sep = rest.find("\n---")
+        full = unwrap(rest[:sep] if sep != -1 else rest)
+        listings[lang] = {
+            "title": title,
+            "shortDescription": short,
+            "fullDescription": full,
+        }
+    return listings
 
 
 def validate(listings):
