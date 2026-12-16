@@ -48,14 +48,19 @@ object MapRenderer {
     // Bitmap cache: the same snapshot is held for ~500 ms (~15 frames at
     // 30 fps), so decode once per snapshot change, never once per frame.
     // Valid only within one burn — CaptionBurner calls [reset] first.
-    // Burns are serialized on the Dart side (one _captionQueue), so no
-    // concurrent burn can interleave here. Keyed on (file, target size):
+    // Burns are serialized (foreground _captionQueue; background
+    // CaptionJobWorker jobMutex + CaptionsChannel pipeline executor,
+    // issue #182), and reset/draw are synchronized on this object as
+    // defense in depth: reset/bitmapFor recycle the cached bitmap, so
+    // an unsynchronized concurrent burn could recycle a bitmap another
+    // thread is drawing. Keyed on (file, target size):
     // the same file decoded for a different frame width is a different
     // downsampled bitmap, so a target change re-decodes.
     private var cachedFile: File? = null
     private var cachedTargetSize: Int = -1
     private var cachedBitmap: Bitmap? = null
 
+    @Synchronized
     fun reset() {
         cachedBitmap?.recycle()
         cachedBitmap = null
@@ -67,6 +72,7 @@ object MapRenderer {
      * Draw the map for time [tSec] onto [canvas] (already sized w×h).
      * Map first, captions after (the caller draws KaraokeRenderer next).
      */
+    @Synchronized
     fun draw(canvas: Canvas, frames: List<Frame>, tSec: Double, w: Int, h: Int) {
         if (frames.isEmpty()) return
         val nowMs = (tSec * 1000).toLong()

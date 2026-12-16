@@ -94,6 +94,10 @@ import 'gallery_probe.dart';
 //     cancelled with stage/label "Map burn stopped", frames
 //     surviving, review unchanged.
 //
+//   Leg M (concurrent enqueue, issue #182): enqueue three map-only
+//     jobs back-to-back (the repeated-short-takes field shape) →
+//     never more than one job running at a time, all three settle
+//     succeeded with burned outputs, gallery save observed.
 // Evidence: a JSON map {legs: {nospeech, burn, stop, map, maponly,
 // nospeechmap, malformed, defaultseam, retrykeeps, retrymissing,
 // mapfail, mapstop}, reviewRequests}
@@ -1392,6 +1396,114 @@ void main() {
           await writeEvidence('mapstop-failed');
           rethrow;
         }
+
+        // ---- Leg M: concurrent enqueue (issue #182) ---------------
+        // STORYCAM-2 field shape: several short takes stopped in
+        // quick succession each enqueue a job. Jobs must run one at
+        // a time (CaptionJobWorker jobMutex) — parallel workers
+        // raced MapRenderer's singleton bitmap cache and stacked
+        // MediaCodec pairs. Enqueue three map-only jobs back-to-back
+        // (no transcription wait), poll every state, and assert the
+        // running count never exceeds one while all three succeed.
+        try {
+          final Map<String, int>? galleryBaseline =
+              await GalleryProbe().queryLatest();
+          final List<String> ids = <String>[];
+          for (int i = 0; i < 3; i++) {
+            final (Directory _, MapBurnManifest manifest) =
+                await _writeManifest('map_frames_legm$i');
+            ids.add(await jobs.enqueue(_fixturePath,
+                captionsOn: false, mapManifest: manifest));
+          }
+          int maxRunning = 0;
+          bool sawQueuedWhileRunning = false;
+          final Map<String, CaptionJob> settled = <String, CaptionJob>{};
+          final DateTime deadline = DateTime.now().add(
+            const Duration(minutes: 15),
+          );
+          while (DateTime.now().isBefore(deadline) &&
+              settled.length < ids.length) {
+            await tester.pump(const Duration(milliseconds: 100));
+            final List<CaptionJob> mine = (await jobs.list())
+                .where((CaptionJob j) => ids.contains(j.id))
+                .toList();
+            final int running =
+                mine.where((CaptionJob j) => j.state == 'running').length;
+            if (running > maxRunning) maxRunning = running;
+            if (running >= 1 &&
+                mine.any((CaptionJob j) => j.state == 'queued')) {
+              sawQueuedWhileRunning = true;
+            }
+            for (final CaptionJob j in mine) {
+              if (_terminalStates.contains(j.state)) settled[j.id] = j;
+            }
+            if (settled.length < ids.length) {
+              await Future<void>.delayed(
+                  const Duration(milliseconds: 500));
+            }
+          }
+          legs()['concurrent'] = <String, Object?>{
+            'state': settled.length == ids.length &&
+                    settled.values
+                        .every((CaptionJob j) => j.state == 'succeeded')
+                ? 'succeeded'
+                : 'incomplete',
+            'maxRunning': maxRunning,
+            'sawQueuedWhileRunning': sawQueuedWhileRunning,
+            'jobs': <Object?>[
+              for (final String id in ids)
+                if (settled[id] != null)
+                  await _payload(jobs, settled[id]!, review.requests),
+            ],
+          };
+          final String dump = jsonEncode(legs()['concurrent']);
+          expect(
+            settled.length,
+            ids.length,
+            reason: 'concurrent leg: not all jobs settled within '
+                '15 min. Payload: $dump',
+          );
+          expect(
+            maxRunning,
+            lessThanOrEqualTo(1),
+            reason: 'concurrent leg: more than one caption job ran '
+                'at a time (issue #182 serialization broken). '
+                'Payload: $dump',
+          );
+          expect(
+            sawQueuedWhileRunning,
+            isTrue,
+            reason: 'concurrent leg: never observed a queued job '
+                'waiting behind a running one — the leg did not '
+                'exercise the queue. Payload: $dump',
+          );
+          for (final CaptionJob job in settled.values) {
+            expect(
+              job.state,
+              'succeeded',
+              reason: 'concurrent leg: job ${job.id} did not '
+                  'succeed. Payload: $dump',
+            );
+            expect(
+              job.output != null &&
+                  File(job.output!).existsSync() &&
+                  File(job.output!).lengthSync() > 0,
+              isTrue,
+              reason: 'concurrent leg: job ${job.id} burned output '
+                  'missing/empty. Payload: $dump',
+            );
+          }
+          await _expectGallerySave(
+            baseline: galleryBaseline,
+            leg: 'concurrent',
+            evidence: legs()['concurrent']! as Map<String, Object?>,
+            dump: dump,
+          );
+          await writeEvidence('concurrent');
+        } catch (_) {
+          await writeEvidence('concurrent-failed');
+          rethrow;
+        }
       } finally {
         await writeEvidence('final');
       }
@@ -1401,7 +1513,7 @@ void main() {
     // workflow job allows 120 min. Typical runs are far under:
     // the model is warm after Leg A and most legs settle in
     // 1–3 min.
-    timeout: const Timeout(Duration(minutes: 85)),
+    timeout: const Timeout(Duration(minutes: 100)),
   );
 }
 
