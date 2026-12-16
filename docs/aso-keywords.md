@@ -60,6 +60,10 @@ action camera; the burned-in map and place name are the hook there.
   видео для семьи из путешествия, снимать себя и город одновременно,
   без водяных знаков, бесплатно
 
+**Interview / conversation (blog article #12, 2026-12-16):**
+- интервью на один телефон, снимать интервью с двух камер, оба
+  собеседника в одном видео, видео подкаст на телефон
+
 **Sports / action:**
 - видео с двух камер спорт, экшн видео селфи, снимать себя и трассу,
   видео с велопрогулки, лицо и трасса в одном видео
@@ -82,7 +86,10 @@ action cluster («видео с велопрогулки», «снимать с�
 (2026-12-15): website/blog/video-s-veloprogulki.html. The Russian travel-vlog /
 creator cluster («видеоблог путешествий», «влог в путешествии»,
 «видео для семьи из путешествия») is covered by the fifth Russian
-article (2026-12-16): website/blog/videoblog-puteshestviy.html.
+article (2026-12-16): website/blog/videoblog-puteshestviy.html. The Russian interview /
+conversation cluster («интервью на один телефон», «снимать интервью
+с двух камер») is covered by the sixth Russian article (2026-12-16):
+website/blog/intervyu-na-odin-telefon.html.
 
 ## Rules for using them
 
