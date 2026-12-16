@@ -981,4 +981,103 @@ void main() {
             .toList(),
         isEmpty);
   });
+
+  // Issue #153 (telemetry + preflight): server failures carry the HTTP
+  // status, and a clearly-too-small volume fails before any request.
+
+  test('server failure carries the HTTP status (#153)', () async {
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      clientFactory: () => MockClient.streaming(
+          (_, __) async => http.StreamedResponse(Stream.value(<int>[]), 503)),
+    );
+    await expectLater(
+        manager.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>()
+            .having((e) => e.failure, 'failure', ModelDownloadFailure.server)
+            .having((e) => e.httpStatus, 'httpStatus', 503)));
+  });
+
+  test('storage preflight fails before any request, keeps banked bytes',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [1],
+        validator: '"v1"', total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      // Remaining to fetch: (3 - 1 banked) + 3 + 3 + 3 = 11 bytes.
+      availableBytes: (_) async => 5,
+      clientFactory: () => MockClient.streaming((_, __) async {
+        requests++;
+        return ok();
+      }),
+    );
+    await expectLater(
+        manager.ensureModel(onProgress: (_) {}),
+        throwsA(isA<ModelDownloadException>()
+            .having((e) => e.failure, 'failure', ModelDownloadFailure.storage)
+            .having((e) => e.message, 'message',
+                contains('Not enough free storage'))
+            .having((e) => e.httpStatus, 'httpStatus', isNull)));
+    expect(requests, 0, reason: 'preflight must precede the first request');
+    expect(
+        await File(
+                '${temp.path}/sherpa-whisper-base/base-encoder.int8.onnx.part')
+            .readAsBytes(),
+        [1],
+        reason: 'banked progress is preserved byte-for-byte');
+  });
+
+  test('storage preflight credits banked bytes against the requirement',
+      () async {
+    await seedPartial('base-encoder.int8.onnx', [1],
+        validator: '"v1"', total: 3);
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      // 11 free: less than the 12 pinned bytes, exactly the 11 still
+      // to fetch — the banked byte must be credited or this fails.
+      availableBytes: (_) async => 11,
+      clientFactory: () => MockClient.streaming((request, _) async {
+        requests++;
+        if (requests == 1) {
+          expect(request.headers['range'], 'bytes=1-');
+          return http.StreamedResponse(Stream.value([2, 3]), 206,
+              contentLength: 2,
+              headers: {'content-range': 'bytes 1-2/3', 'etag': '"v1"'});
+        }
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 4);
+  });
+
+  test('unknown free space fails open and the download proceeds', () async {
+    var requests = 0;
+    final manager = ModelManager(
+      maxAttempts: 1,
+      retryDelay: Duration.zero,
+      documentsDirectory: () async => temp,
+      files: _testFiles(),
+      availableBytes: (_) async => null,
+      clientFactory: () => MockClient.streaming((_, __) async {
+        requests++;
+        return ok();
+      }),
+    );
+    final model = await manager.ensureModel(onProgress: (_) {});
+    expect(await File(model.encoder).readAsBytes(), [1, 2, 3]);
+    expect(requests, 4);
+  });
 }

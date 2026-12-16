@@ -268,9 +268,14 @@ class Analytics {
   /// `model_download_failed` — `_loadModel` failure. `reason` is a short
   /// typed code mapped at the hook (`stopped` / `storage` / `server` /
   /// `verification` / `download`, issue #153), never a raw exception
-  /// message.
-  static void modelDownloadFailed({required String reason}) {
-    capture('model_download_failed', properties: {'reason': reason});
+  /// message. `http_status` is present only for server-class failures
+  /// that carry the HTTP status which caused them (issue #153), so
+  /// field telemetry can tell a 403 from a 503 from a 416.
+  static void modelDownloadFailed({required String reason, int? httpStatus}) {
+    capture('model_download_failed', properties: {
+      'reason': reason,
+      if (httpStatus != null) 'http_status': httpStatus,
+    });
   }
 
   /// The caption-language setting as an event property: `''` (Auto) is

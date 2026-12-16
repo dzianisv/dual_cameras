@@ -41,6 +41,41 @@ import UIKit
         result(FlutterMethodNotImplemented)
       }
     }
+    // Free-space probe for the model download preflight (issue #153).
+    // Mirrors StorageChannel.kt on Android; the Dart side treats any
+    // error as "unknown" and fails open.
+    let storage = FlutterMethodChannel(
+      name: "dual_cameras_example/storage",
+      binaryMessenger: messenger)
+    storage.setMethodCallHandler {
+      (call: FlutterMethodCall, result: @escaping FlutterResult) in
+      if call.method == "availableBytes" {
+        guard let args = call.arguments as? [String: Any],
+          let path = args["path"] as? String
+        else {
+          result(FlutterError(
+            code: "BAD_ARGS", message: "path required", details: nil))
+          return
+        }
+        do {
+          let attributes = try FileManager.default
+            .attributesOfFileSystem(forPath: path)
+          if let free = attributes[.systemFreeSize] as? NSNumber {
+            result(free.int64Value)
+          } else {
+            result(FlutterError(
+              code: "storage_failed",
+              message: "free size unavailable: \(path)", details: nil))
+          }
+        } catch {
+          result(FlutterError(
+            code: "storage_failed",
+            message: error.localizedDescription, details: nil))
+        }
+      } else {
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 
   /// `videoThumbnail {path, maxWidth, quality, timeMs}` -> JPEG bytes

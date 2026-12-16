@@ -243,6 +243,7 @@ class CaptionJobWorker(
         var engine: FlutterEngine? = null
         var channel: MethodChannel? = null
         var captionsChannel: MethodChannel? = null
+        var storageChannel: MethodChannel? = null
         try {
             withContext(Dispatchers.Main) {
                 // The entrypoint library URI must be explicit
@@ -322,6 +323,19 @@ class CaptionJobWorker(
                 captionsChannel = captions
                 captions.setMethodCallHandler { call, result ->
                     CaptionsChannel.handle(applicationContext, call, result)
+                }
+                // Same reasoning for the storage preflight (#153):
+                // the runner's ModelManager probes free space before
+                // downloading, and this headless engine needs its own
+                // registration or the probe fails open (no preflight
+                // in background jobs).
+                val storage = MethodChannel(
+                    created.dartExecutor.binaryMessenger,
+                    StorageChannel.NAME,
+                )
+                storageChannel = storage
+                storage.setMethodCallHandler { call, result ->
+                    StorageChannel.handle(call, result)
                 }
                 try {
                     // Spawned engines need the app's plugins (path
@@ -432,6 +446,7 @@ class CaptionJobWorker(
                     try {
                         channel?.setMethodCallHandler(null)
                         captionsChannel?.setMethodCallHandler(null)
+                        storageChannel?.setMethodCallHandler(null)
                         engine?.destroy()
                     } catch (t: Throwable) {
                         Log.w(TAG, "job engine teardown failed", t)

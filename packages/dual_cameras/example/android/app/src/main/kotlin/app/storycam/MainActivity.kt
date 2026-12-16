@@ -49,6 +49,13 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             ThumbnailChannel.handle(call, result)
         }
+        // Free-space probe for the model download preflight (#153).
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            StorageChannel.NAME,
+        ).setMethodCallHandler { call, result ->
+            StorageChannel.handle(call, result)
+        }
         // Test-only probe for the camera-flow instrumentation test
         // (issue #79, Track B step 2): MediaStore query + screenshot
         // save. No product code calls this channel.
