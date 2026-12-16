@@ -48,6 +48,17 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Impeller opt-out (issue #176): the Impeller GLES blit path
+             (BlitCopyBufferToTextureCommandGLES::Encode) SIGSEGVs on
+             OnePlus 8 Pro / Android 11 during map-snapshot toImage()
+             (Sentry STORYCAM-1, 2026-12-09 and 2026-12-16, the second
+             on the single-flight-mitigated build). Fall back to Skia
+             on Android until upstream fixes the GLES blit crash; see
+             docs/android-renderer.md. Do not remove without that fix
+             or a deliberate re-enable decision on #176. -->
+        <meta-data
+            android:name="io.flutter.embedding.android.EnableImpeller"
+            android:value="false" />
         <!-- Share sheet (issue #14): FileProvider serves the just-recorded
              video to the ACTION_SEND chooser. Recordings land in cacheDir
              (upstream dual_cameras_android writes dcr_*.mp4 there), so
