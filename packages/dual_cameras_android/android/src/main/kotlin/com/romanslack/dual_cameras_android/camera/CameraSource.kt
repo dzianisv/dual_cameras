@@ -30,6 +30,7 @@ class CameraSource(private val context: Context) {
     private val lifecycle = SimpleLifecycleOwner()
     private var provider: ProcessCameraProvider? = null
     private var boundCameras: List<Camera> = emptyList()
+    @Volatile private var released = false
 
     fun bind(
         backSurface: Surface,
@@ -40,6 +41,11 @@ class CameraSource(private val context: Context) {
     ) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
+            // release() may have run while the provider future was in
+            // flight (activity destroyed/relaunched before CameraX was
+            // ready, gate run 49797107318 attempt 2): never start the
+            // lifecycle or bind cameras for a released session.
+            if (released) return@addListener
             try {
                 val cameraProvider = future.get()
                 provider = cameraProvider
@@ -116,6 +122,7 @@ class CameraSource(private val context: Context) {
      * there); otherwise posts and waits, so this can never deadlock.
      */
     fun release() {
+        released = true
         val work = {
             try {
                 provider?.unbindAll()
@@ -283,7 +290,20 @@ class CameraSource(private val context: Context) {
         }
 
         fun stop() {
-            registry.currentState = Lifecycle.State.DESTROYED
+            // Gate run 49797107318 attempt 2: the activity was destroyed
+            // (relaunch on cold fresh install) before bind()'s async
+            // provider future called start(), so the registry was still
+            // INITIALIZED and moving straight to DESTROYED threw
+            // IllegalStateException, killing the process in
+            // onDetachedFromEngine. Nothing is bound before start(), so
+            // there is nothing to destroy; stay INITIALIZED. Idempotent:
+            // a second stop() after DESTROYED is also a no-op.
+            val state = registry.currentState
+            if (state != Lifecycle.State.INITIALIZED &&
+                state != Lifecycle.State.DESTROYED
+            ) {
+                registry.currentState = Lifecycle.State.DESTROYED
+            }
         }
     }
 }
