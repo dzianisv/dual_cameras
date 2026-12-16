@@ -1,4 +1,5 @@
 StoryCam — front and back camera recorder
 - Videos with captions or a map burned in now save to your gallery, so the gallery shows the finished video.
 - Background caption jobs now run one at a time, improving stability when several recordings finish close together.
+- The settings screen no longer refreshes constantly while it is open.
 - Same dual front+back recording, filters, and offline Russian/English captions.
