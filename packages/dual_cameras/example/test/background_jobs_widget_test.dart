@@ -227,33 +227,38 @@ void main() {
         state: 'running',
         stage: 'Transcribing on device',
         progress: progress);
-    jobs.jobs = [running(48)];
-    var rebuilds = 0;
     final previousDebugPrint = debugPrint;
-    debugPrint = (message, {wrapWidth}) {
-      if (message?.contains('[SHEET86] REBUILD') ?? false) rebuilds++;
-    };
-    addTearDown(() => debugPrint = previousDebugPrint);
-    await launch(tester);
-    await sheet(tester);
-    expect(find.text('Transcribing on device · 48%'), findsOneWidget);
-    rebuilds = 0;
-    for (var i = 0; i < 5; i++) {
+    try {
       jobs.jobs = [running(48)];
+      var rebuilds = 0;
+      debugPrint = (message, {wrapWidth}) {
+        if (message?.contains('[SHEET86] REBUILD') ?? false) rebuilds++;
+      };
+      await launch(tester);
+      await sheet(tester);
+      expect(find.text('Transcribing on device · 48%'), findsOneWidget);
+      rebuilds = 0;
+      for (var i = 0; i < 5; i++) {
+        jobs.jobs = [running(48)];
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+      }
+      expect(rebuilds, 0,
+          reason: 'unchanged polls must not rebuild the open sheet');
+      jobs.jobs = [running(49)];
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
+      expect(rebuilds, greaterThan(0),
+          reason: 'a real progress change still rebuilds the sheet');
+      expect(find.text('Transcribing on device · 49%'), findsOneWidget);
+      await tester.tap(find.text('Stop'));
+      await tester.pumpAndSettle();
+      expect(jobs.stopped, ['one']);
+    } finally {
+      // Restore in-body, not addTearDown: the framework checks
+      // foundation debug vars before tearDowns run.
+      debugPrint = previousDebugPrint;
     }
-    expect(rebuilds, 0,
-        reason: 'unchanged polls must not rebuild the open sheet');
-    jobs.jobs = [running(49)];
-    await tester.pump(const Duration(seconds: 1));
-    await tester.pumpAndSettle();
-    expect(rebuilds, greaterThan(0),
-        reason: 'a real progress change still rebuilds the sheet');
-    expect(find.text('Transcribing on device · 49%'), findsOneWidget);
-    await tester.tap(find.text('Stop'));
-    await tester.pumpAndSettle();
-    expect(jobs.stopped, ['one']);
   });
 
   testWidgets(
