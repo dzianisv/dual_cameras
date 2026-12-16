@@ -147,6 +147,23 @@ plainly that captions are Russian/English only — the dual-camera
 recording itself is language-neutral, and no Hindi caption claim is
 made anywhere.
 
+## Bahasa Indonesia — by search intent
+
+**Core (title + short description, id listing added 2026-12-16):**
+- kamera ganda, kamera depan belakang, rekam dua kamera sekaligus,
+  kamera depan dan belakang bersamaan
+
+**Use cases (full description):**
+- video reaksi, wawancara satu ponsel, podcast video, vlog
+  perjalanan, takarir otomatis, tanpa watermark, tanpa iklan
+
+**Why this set:** Indonesia is the next Android-dominant market
+(#139 discovery lever 13) after Hindi: EN/RU/ES/PT/HI surfaces are
+shipped and grading, impressions were cooling, and Indonesian users
+saw the English listing. The text states plainly that captions are
+Russian/English only — the dual-camera recording itself is
+language-neutral, and no Indonesian caption claim is made anywhere.
+
 ## Rules for using them
 
 - Never stuff: each keyword appears where a human would write it.
