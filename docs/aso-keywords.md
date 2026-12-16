@@ -20,6 +20,10 @@ listing text in `docs/play-listing.md`, not submitted separately.
   offline captions, karaoke captions, burn captions into video,
   Russian subtitles, English subtitles
 
+**Interview / conversation (blog article #11, 2026-12-16):**
+- record interview one phone, both sides of an interview, two person
+  video one phone, podcast video front and back camera
+
 **Creator / vlog (full description):**
 - vlog, video diary, story camera, no watermark, free video recorder
 
