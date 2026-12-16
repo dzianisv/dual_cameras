@@ -70,7 +70,10 @@ captions cluster («автосубтитры», «субтитры на виде
 website/blog/avtosubtitry-na-video.html. The Russian reaction /
 picture-in-picture cluster («видео реакция», «картинка в картинке»)
 is covered by the third Russian article (2026-12-15):
-website/blog/video-reaktsiya-kartinka-v-kartinke.html.
+website/blog/video-reaktsiya-kartinka-v-kartinke.html. The Russian sports /
+action cluster («видео с велопрогулки», «снимать себя и трассу»,
+«экшн видео селфи») is covered by the fourth Russian article
+(2026-12-15): website/blog/video-s-veloprogulki.html.
 
 ## Rules for using them
 
