@@ -129,6 +129,24 @@ that captions are Russian/English only — the dual-camera recording
 itself is language-neutral, and no Portuguese caption claim is made
 anywhere.
 
+## हिन्दी — by search intent
+
+**Core (title + short description, hi-IN listing added 2026-12-16):**
+- डुअल कैमरा, आगे पीछे कैमरा, दोनों कैमरे एक साथ, फ्रंट और बैक
+  कैमरा एक साथ
+
+**Use cases (full description):**
+- रिएक्शन वीडियो, एक फ़ोन से इंटरव्यू, वीडियो पॉडकास्ट, ट्रैवल व्लॉग,
+  ऑटो कैप्शन, बिना वॉटरमार्क, बिना विज्ञापन
+
+**Why this set:** Hindi (India) is the largest remaining Android
+market (#139 discovery lever 12) after Spanish and Portuguese:
+EN/RU/ES/PT surfaces are shipped and grading, impressions were
+cooling, and Hindi users saw the English listing. The text states
+plainly that captions are Russian/English only — the dual-camera
+recording itself is language-neutral, and no Hindi caption claim is
+made anywhere.
+
 ## Rules for using them
 
 - Never stuff: each keyword appears where a human would write it.
