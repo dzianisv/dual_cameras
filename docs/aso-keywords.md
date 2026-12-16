@@ -111,6 +111,24 @@ plainly that captions are Russian/English only — the dual-camera
 recording itself is language-neutral, and no Spanish caption claim is
 made anywhere.
 
+## Português — by search intent
+
+**Core (title + short description, pt-BR listing added 2026-12-16):**
+- câmera dupla, câmera frontal e traseira, gravar com as duas
+  câmeras, frontal e traseira juntas
+
+**Use cases (full description):**
+- vídeo de reação, entrevista com um celular, videopodcast, vlog de
+  viagem, legendas automáticas, sem marca d'água, sem anúncios
+
+**Why this set:** Portuguese (Brazil) is the next locale by Android
+market size (#139 discovery lever 11) after Spanish: EN/RU/ES
+surfaces are shipped and grading, impressions were cooling, and
+Portuguese users saw the English listing. The text states plainly
+that captions are Russian/English only — the dual-camera recording
+itself is language-neutral, and no Portuguese caption claim is made
+anywhere.
+
 ## Rules for using them
 
 - Never stuff: each keyword appears where a human would write it.
