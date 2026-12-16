@@ -9,6 +9,7 @@ import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/map/camera_settings.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:dual_cameras_platform_interface/dual_cameras_platform_interface.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -204,6 +205,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Stopping captions…'), findsOneWidget);
     expect(find.text('Stop'), findsNothing);
+  });
+
+  testWidgets(
+      'unchanged job polls do not rebuild the open sheet (SHEET86)',
+      (tester) async {
+    // Regression: the 1 s _refreshJobs poll published its list
+    // unconditionally, and _update bumps the _revision the Settings
+    // sheet listens to, so the open sheet rebuilt once a second
+    // (27 rebuilds in 30 s idle in the vc32 emulator gate, limit 3).
+    // Fresh-but-equal job instances (what the native list payload
+    // returns every poll) must not rebuild it; a real progress
+    // change still must, and Stop still works.
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    // Non-const on purpose: each call is a fresh instance, like the
+    // native payload, so only value equality can read as unchanged.
+    CaptionJob running(int progress) => CaptionJob(
+        id: 'one',
+        state: 'running',
+        stage: 'Transcribing on device',
+        progress: progress);
+    jobs.jobs = [running(48)];
+    var rebuilds = 0;
+    final previousDebugPrint = debugPrint;
+    debugPrint = (message, {wrapWidth}) {
+      if (message?.contains('[SHEET86] REBUILD') ?? false) rebuilds++;
+    };
+    addTearDown(() => debugPrint = previousDebugPrint);
+    await launch(tester);
+    await sheet(tester);
+    expect(find.text('Transcribing on device · 48%'), findsOneWidget);
+    rebuilds = 0;
+    for (var i = 0; i < 5; i++) {
+      jobs.jobs = [running(48)];
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+    }
+    expect(rebuilds, 0,
+        reason: 'unchanged polls must not rebuild the open sheet');
+    jobs.jobs = [running(49)];
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(rebuilds, greaterThan(0),
+        reason: 'a real progress change still rebuilds the sheet');
+    expect(find.text('Transcribing on device · 49%'), findsOneWidget);
+    await tester.tap(find.text('Stop'));
+    await tester.pumpAndSettle();
+    expect(jobs.stopped, ['one']);
   });
 
   testWidgets(

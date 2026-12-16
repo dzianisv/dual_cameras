@@ -73,6 +73,38 @@ void main() {
     expect(parse({}).mp4, '');
   });
 
+  test('CaptionJob has value equality across fresh instances (SHEET86)',
+      () {
+    // The 1 s job poll receives fresh instances from the native
+    // `list` payload every time; equal values must compare equal or
+    // the poll publishes an unchanged list and rebuilds the open
+    // Settings sheet once a second.
+    CaptionJob parse(Map<Object?, Object?> extra) => CaptionJob.fromMap({
+          'id': 'one',
+          'state': 'running',
+          'stage': 'Transcribing',
+          'progress': 48,
+          'mp4': '/source.mp4',
+          ...extra,
+        });
+    final a = parse({});
+    final b = parse({});
+    expect(identical(a, b), isFalse);
+    expect(a, b);
+    expect(a.hashCode, b.hashCode);
+    // Any field change is a real change the UI must publish.
+    expect(a, isNot(parse({'progress': 49})));
+    expect(a, isNot(parse({'stage': 'Adding map to video'})));
+    expect(a, isNot(parse({'state': 'cancelling'})));
+    expect(a, isNot(parse({'output': '/out.mp4'})));
+    expect(a, isNot(parse({'noSpeech': true})));
+    expect(a, isNot(parse({'mapOnly': true})));
+    expect(a, isNot(parse({'captionsOn': false})));
+    expect(a, isNot(parse({'error': 'boom'})));
+    expect(a, isNot(parse({'mp4': '/other.mp4'})));
+    expect(a, isNot(parse({'mapManifest': '{"dir":"/frames"}'})));
+  });
+
   test('list forwards a completed no-speech job from the native payload',
       () async {
     // Issue #139 native scheduler: the worker writes the runner's
