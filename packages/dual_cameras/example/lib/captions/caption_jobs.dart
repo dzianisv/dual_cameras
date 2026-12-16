@@ -134,6 +134,33 @@ class CaptionJob {
   /// noSpeech flag through, so the UI can tell a no-speech finish
   /// from a burn success. Dart defaults to false when absent.
   final bool noSpeech;
+  // Value equality over every field (SHEET86): the native `list`
+  // payload builds fresh CaptionJob instances on every 1 s poll, so
+  // identity comparison always reads as "changed" and the poll
+  // rebuilt the open Settings sheet once a second. With value
+  // equality the poll can drop an unchanged list. Every field is
+  // included, not only the visible ones, so no consumer (label,
+  // twin pointing, frames-dir guard) can miss a real change.
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CaptionJob &&
+          id == other.id &&
+          state == other.state &&
+          stage == other.stage &&
+          progress == other.progress &&
+          output == other.output &&
+          error == other.error &&
+          noSpeech == other.noSpeech &&
+          captionsOn == other.captionsOn &&
+          mapOnly == other.mapOnly &&
+          mp4 == other.mp4 &&
+          mapManifest == other.mapManifest;
+
+  @override
+  int get hashCode => Object.hash(id, state, stage, progress, output,
+      error, noSpeech, captionsOn, mapOnly, mp4, mapManifest);
+
   bool get canStop => state == 'queued' || state == 'running';
   bool get active => canStop || state == 'cancelling';
   bool get ready => state == 'succeeded' && output != null;

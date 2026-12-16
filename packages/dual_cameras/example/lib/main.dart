@@ -765,11 +765,25 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       // (restored from an earlier session) never prompts, and neither
       // do failed/cancelled/no-speech finishes.
       final previous = {for (final job in _backgroundJobs) job.id: job};
-      _update(() {
-        _backgroundJobs = jobs;
-        _notificationsEnabled = enabled;
-        _jobLoadError = null;
-      });
+      // SHEET86: publish only when something visible changed. This
+      // poll runs every second, and _update bumps _revision, which
+      // the open Settings sheet listens to — publishing an unchanged
+      // list rebuilt the whole sheet once a second for as long as it
+      // stayed open (27 rebuilds in 30 s idle in the vc32 gate).
+      // CaptionJob has value equality, so a fresh native list with
+      // the same jobs compares equal and is dropped here. The
+      // transition side effects below still run on the fresh list;
+      // with an unchanged list no transition can fire, and the
+      // frames-dir guard re-apply is idempotent.
+      if (!listEquals(_backgroundJobs, jobs) ||
+          _notificationsEnabled != enabled ||
+          _jobLoadError != null) {
+        _update(() {
+          _backgroundJobs = jobs;
+          _notificationsEnabled = enabled;
+          _jobLoadError = null;
+        });
+      }
       if (!mounted) return jobs;
       for (final job in jobs) {
         final wasActive = previous[job.id]?.active ?? false;
@@ -825,8 +839,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       }
       return jobs;
     } catch (_) {
-      _update(() => _jobLoadError =
-          'Could not load caption jobs. Reopen Captions to retry.');
+      // Same SHEET86 guard as the success path: a load that keeps
+      // failing every second must not rebuild the sheet every second
+      // with the same error string.
+      const message = 'Could not load caption jobs. Reopen Captions to retry.';
+      if (_jobLoadError != message) {
+        _update(() => _jobLoadError = message);
+      }
       return null;
     }
   }
