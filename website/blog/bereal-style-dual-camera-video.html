@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BeReal-style dual-camera video: front and back at once — StoryCam</title>
+<meta name="description" content="Like the BeReal idea — your face and what you are looking at in one shot — but as video: StoryCam records the front and back cameras at the same time into one portrait file, with on-device captions in Russian and English. Free on Android, no account, no feed.">
+<meta name="keywords" content="StoryCam, BeReal style video, front and back camera app like BeReal, dual camera video, record front and back camera at once, picture in picture video, both cameras at the same time, dual camera recorder Android, no watermark">
+<meta name="author" content="Den">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<meta name="theme-color" content="#027DFD">
+<link rel="canonical" href="https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html">
+<link rel="alternate" hreflang="en" href="https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html">
+
+<!-- Open Graph -->
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="StoryCam">
+<meta property="og:url" content="https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html">
+<meta property="og:title" content="BeReal-style dual-camera video: front and back at once">
+<meta property="og:description" content="Your face and the scene in one video file — front and back cameras at once, captions on the phone, no account and no feed. Free on Android.">
+<meta property="og:image" content="https://dzianisv.github.io/dual_cameras/assets/demo-front-primary.jpg">
+<meta property="og:image:width" content="1080">
+<meta property="og:image:height" content="1920">
+<meta property="og:image:alt" content="StoryCam dual-camera capture: one person full-frame with the other side in a circular inset.">
+<meta property="og:locale" content="en_US">
+<meta property="article:published_time" content="2026-12-16">
+<meta property="article:author" content="Den">
+
+<!-- Twitter / X -->
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="BeReal-style dual-camera video: front and back at once">
+<meta name="twitter:description" content="Front and back cameras at the same time, in one portrait video. On-device captions in Russian and English. Free on Android.">
+<meta name="twitter:image" content="https://dzianisv.github.io/dual_cameras/assets/demo-front-primary.jpg">
+<meta name="twitter:image:alt" content="StoryCam dual-camera capture with circular inset.">
+
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><rect width='24' height='24' rx='6' fill='%23027DFD'/><circle cx='9' cy='12' r='4.5' fill='white'/><circle cx='16' cy='9' r='2.5' fill='white'/></svg>">
+
+<!-- Structured data: BlogPosting, for Google rich results and AI answer engines. -->
+<script type="application/ld+json">
+{"@context": "https://schema.org", "@graph": [{"@context": "https://schema.org", "@type": "BlogPosting", "headline": "BeReal-style dual-camera video: front and back at once", "description": "Like the BeReal idea — your face and what you are looking at in one shot — but as video: StoryCam records the front and back cameras at the same time into one portrait file, with on-device captions in Russian and English. Free on Android, no account, no feed.", "url": "https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html", "datePublished": "2026-12-16", "author": {"@id": "https://github.com/dzianisv#person"}, "publisher": {"@type": "Organization", "name": "StoryCam"}, "inLanguage": "en", "isAccessibleForFree": true, "about": {"@type": "MobileApplication", "name": "StoryCam", "applicationCategory": "MultimediaApplication", "operatingSystem": "Android", "softwareVersion": "0.5.27", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "downloadUrl": "https://dzianisv.github.io/dual_cameras/latest.html", "installUrl": "https://play.google.com/store/apps/details?id=app.storycam"}}, {"@type": "Person", "@id": "https://github.com/dzianisv#person", "name": "Den", "sameAs": ["https://github.com/dzianisv"]}, {"@type": "BreadcrumbList", "@id": "https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html#breadcrumbs", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Dual Cameras", "item": "https://dzianisv.github.io/dual_cameras/"}, {"@type": "ListItem", "position": 2, "name": "StoryCam", "item": "https://dzianisv.github.io/dual_cameras/storycam.html"}, {"@type": "ListItem", "position": 3, "name": "BeReal-style dual-camera video: front and back at once", "item": "https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html"}]}]}
+</script>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+<style>
+  :root {
+    --bg: #ffffff; --ink: #0b0b0c; --muted: #5b626b; --faint: #8a909a;
+    --line: #ececef; --surface: #f7f8fa; --blue: #027DFD; --green: #3DDC84;
+    --maxw: 1120px; --radius: 16px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; overflow-x: hidden; }
+  body {
+    font-family: "Inter", -apple-system, "Segoe UI", Roboto, sans-serif;
+    color: var(--ink); background: var(--bg); line-height: 1.6;
+    overflow-x: hidden; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+
+  header {
+    position: sticky; top: 0; z-index: 50;
+    background: rgba(255,255,255,0.82);
+    backdrop-filter: saturate(180%) blur(12px);
+    border-bottom: 1px solid var(--line);
+  }
+  .nav { display: flex; align-items: center; justify-content: space-between; height: 64px; }
+  .brand { font-weight: 700; font-size: 15px; letter-spacing: -0.2px; display: flex; align-items: center; gap: 10px; }
+  .brand .mark { width: 26px; height: 26px; border-radius: 7px; background: var(--blue); position: relative; flex: none; }
+  .brand .mark::before { content:""; position:absolute; width:13px; height:13px; border-radius:50%; background:#fff; left:4px; top:6px; }
+  .brand .mark::after { content:""; position:absolute; width:8px; height:8px; border-radius:50%; background:#fff; right:4px; top:4px; }
+  .nav nav { display: flex; align-items: center; gap: 30px; }
+  .nav nav a { font-size: 14.5px; color: var(--muted); font-weight: 500; }
+  .nav nav a:hover { color: var(--ink); }
+  .btn {
+    display: inline-flex; align-items: center; gap: 9px; font-weight: 600; font-size: 14.5px;
+    padding: 10px 18px; border-radius: 10px; border: 1px solid var(--ink); background: var(--ink); color: #fff;
+    transition: transform .12s ease, opacity .12s ease;
+  }
+  .btn:hover { opacity: 0.88; }
+  .btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  .btn.ghost:hover { border-color: var(--ink); opacity: 1; }
+
+  article { max-width: 760px; margin: 0 auto; padding: 72px 24px 96px; }
+  .eyebrow {
+    font-size: 13px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase;
+    color: var(--blue); display: inline-flex; align-items: center; gap: 9px;
+  }
+  .eyebrow::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
+  article h1 {
+    font-size: clamp(34px, 5vw, 52px); font-weight: 800; letter-spacing: -1.8px; line-height: 1.05;
+    margin: 18px 0 0;
+  }
+  .byline { margin-top: 18px; color: var(--faint); font-size: 14.5px; }
+  .byline b { color: var(--muted); font-weight: 600; }
+  article p { color: #2a2e33; font-size: 18px; margin-top: 26px; line-height: 1.7; }
+  article p.lead { font-size: 21px; color: var(--muted); }
+  article h2 { font-size: 26px; font-weight: 800; letter-spacing: -0.8px; line-height: 1.15; margin: 56px 0 0; }
+  article ul, article ol { margin: 22px 0 0 22px; font-size: 18px; line-height: 1.7; color: #2a2e33; }
+  article ul li, article ol li { margin-top: 10px; }
+  article ul b, article ol b { color: var(--ink); }
+  article a.inline { color: var(--blue); font-weight: 600; }
+  article a.inline:hover { text-decoration: underline; }
+  figure { margin: 40px 0 0; }
+  figure img { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); }
+  figcaption { margin-top: 12px; color: var(--muted); font-size: 14.5px; line-height: 1.55; }
+  figcaption b { color: var(--ink); }
+  .fig-single { max-width: 340px; }
+  .fig-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .fig-pair figure { margin-top: 0; }
+  @media (max-width: 720px) { .fig-pair { grid-template-columns: 1fr; } }
+  .cta-box {
+    margin-top: 56px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 30px 32px;
+  }
+  .cta-box h2 { margin-top: 0; }
+  .cta-box p { margin-top: 12px; font-size: 16.5px; }
+  .cta { margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap; }
+  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  footer a:hover { color: var(--ink); }
+  @media (max-width: 720px) { .nav nav a.hide-sm { display: none; } article { padding-top: 52px; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="brand" href="../storycam.html"><span class="mark"></span>StoryCam</a>
+    <nav>
+      <a class="hide-sm" href="../storycam.html">App</a>
+      <a class="hide-sm" href="https://github.com/dzianisv/dual_cameras">GitHub</a>
+      <a class="btn" href="https://play.google.com/store/apps/details?id=app.storycam" target="_blank" rel="noopener">Get the app on Google Play — free</a>
+    </nav>
+  </div>
+</header>
+
+<article>
+  <span class="eyebrow">StoryCam — dual-camera video</span>
+  <h1>BeReal-style dual-camera video: front and back at once</h1>
+  <p class="byline">By <b>Den</b> · December 16, 2026</p>
+
+  <p class="lead">The BeReal idea is simple and good: one shot that shows your face and what you are looking at, at the same moment. But it is a photo, once a day, inside a friends feed. If what you actually want is that same front-and-back view as <b>video</b> — a clip you keep, caption, and share anywhere — that is what StoryCam records: both cameras at the same time, into one portrait file, with no account and no feed.</p>
+
+  <h2>What "BeReal-style" means here — and what it does not</h2>
+  <p>StoryCam is not affiliated with BeReal, and it does not copy the app: there is no daily prompt, no friends list, no feed, and nothing is posted anywhere by the app. What carries over is only the camera idea — front and back together, so the moment and your reaction to it are in the same frame. The difference is the medium: instead of one still photo, you get a video with sound, layouts you can switch live (picture-in-picture, circle, split), filters, and automatic captions burned in on the phone.</p>
+
+  <div class="fig-pair">
+    <figure>
+      <img src="../assets/demo-back-primary.jpg" alt="A real dual-camera shot: the back-camera view fills the frame with a circular inset of the person holding the phone." width="1080" height="1920" loading="lazy">
+      <figcaption><b>The scene full-frame, you in the circle.</b> The classic front-and-back framing: what you see, plus your face reacting to it.</figcaption>
+    </figure>
+    <figure>
+      <img src="../assets/demo-front-primary.jpg" alt="A real dual-camera shot: one person fills the frame, the other side of the scene in a circular inset at the top right." width="1080" height="1920" loading="lazy">
+      <figcaption><b>Swap live.</b> Make your face the main view and the scene the inset — the switch happens during the take, in the same file.</figcaption>
+    </figure>
+  </div>
+
+  <h2>How to record front and back at once</h2>
+  <ol>
+    <li><b>Open StoryCam.</b> The camera starts by itself and both previews appear: the back camera full-frame, the front camera in the inset. If your phone cannot run both cameras at once, the app says so and falls back to single-camera recording.</li>
+    <li><b>Pick a layout.</b> Circle or rounded inset for the BeReal-style look, split view when both sides deserve equal weight. Layouts and the main lens can switch while recording.</li>
+    <li><b>Record the moment.</b> A filter row sits above the record button if you want a grade; the live map corner can show where you are — it is burned into the saved video, and it can be switched off.</li>
+    <li><b>Stop, check, share.</b> Stopping shows the finished video with Open, Delete, and Share. With auto-captions on, the phone then transcribes the speech and burns captions into a copy — in the background, with progress and a Stop button in notifications, while you do something else. The original recording is always kept.</li>
+  </ol>
+
+  <h2>Captions and privacy: nothing leaves the phone</h2>
+  <p>Dual-camera clips are usually shared muted, in a feed, so captions decide whether anyone watches. StoryCam's captions run entirely on the device: the speech model (about 160 MB) downloads once on first use and is verified before it is trusted, and after that recording, transcription, and burn-in all happen offline. No account, no ads, no watermark, no upload. Captions work in Russian and English with automatic language detection — or a forced language for short clips — and karaoke highlighting follows the words as they are spoken. Silence stays silent: captions appear only where speech is detected. The one network note: if you keep the live map on, map tiles and the place name come from OpenStreetMap servers, which see the coordinates needed for that lookup; switch the map off and even that stops.</p>
+
+  <h2>Honest limits</h2>
+  <p>Dual-camera recording needs a phone that supports concurrent cameras — Pixel 6 and newer, Galaxy S22 and newer, and similar; other phones fall back to single-camera recording. Concurrent capture is capped at about 720p by the camera system, so this is not a 4K camera. There is no social network inside: no prompt, no friends, no streaks — if that is what you want, the original app does it and this one does not try. Captions cover Russian and English only, and automatic language detection is least reliable on single words. What you get instead: the front-and-back idea as a real video file that is yours, captioned on the phone, ready to send anywhere.</p>
+
+  <h2>When this is the right tool</h2>
+  <p>Use it for the clips a photo cannot hold: your face while the trail drops away, the room's reaction while you tell the story, a walk through a new city with you in the corner of it. Use it when you want the honest two-sided shot without joining another feed. The moment, and you in it — one take, one file.</p>
+
+  <div class="cta-box">
+    <h2>Get StoryCam — free</h2>
+    <p>StoryCam is live on Google Play (version 0.5.27, rolling out in stages), and the free APK is on GitHub. It needs an ARM64 Android phone with front-and-back camera support (Pixel 6 and newer, Galaxy S22 and newer work; other phones fall back to single-camera recording).</p>
+    <div class="cta">
+      <a class="btn" href="https://play.google.com/store/apps/details?id=app.storycam" target="_blank" rel="noopener">Get it on Google Play</a>
+      <a class="btn ghost" href="../latest.html">Download the APK</a>
+      <a class="btn ghost" href="../storycam.html">About the app</a>
+    </div>
+  </div>
+</article>
+
+<footer>
+  <div class="wrap">
+    <span>StoryCam — a free Android app by Den, built on the open-source <a href="https://github.com/dzianisv/dual_cameras">dual_cameras</a> plugin.</span>
+    <span><a href="../storycam.html">App</a> · <a href="travel-vlog-story.html">Why I built it</a> · <a href="dual-camera-recording-guide.html">Recording guide</a> · <a href="offline-captions-russian-english.html">Offline captions</a> · <a href="reaction-videos-front-back-camera.html">Reaction videos</a> · <a href="dual-camera-sports-action-video.html">Sports &amp; action</a> · <a href="record-interview-both-sides-one-phone.html">Interview videos</a> · <a href="bereal-style-dual-camera-video.html">BeReal-style video</a> · <a href="zapis-s-dvuh-kamer.html">Запись с двух камер (RU)</a> · <a href="avtosubtitry-na-video.html">Автосубтитры (RU)</a> · <a href="video-reaktsiya-kartinka-v-kartinke.html">Видео-реакция (RU)</a> · <a href="video-s-veloprogulki.html">Видео с велопрогулки (RU)</a> · <a href="videoblog-puteshestviy.html">Travel vlog (RU)</a> · <a href="intervyu-na-odin-telefon.html">Интервью на один телефон (RU)</a> · <a href="../privacy.html">Privacy</a> · <a href="https://github.com/dzianisv/dual_cameras">GitHub</a></span>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -11,7 +11,7 @@ listing text in `docs/play-listing.md`, not submitted separately.
 - dual camera, dual camera video, front and back camera, record both
   cameras, front and back at once
 
-**Reaction / social video (full description):**
+**Reaction / social video (full description + blog article #13):**
 - reaction video, BeReal style, picture in picture video, PiP video,
   split screen video, record yourself and the scene
 
@@ -36,7 +36,10 @@ listing text in `docs/play-listing.md`, not submitted separately.
 front and back camera at once") or for the use case ("reaction video",
 "BeReal style"). The caption terms are the differentiator: no other
 free dual-camera recorder burns on-device multilingual captions, and
-"Russian subtitles" has thin competition. "No watermark" and "free"
+"Russian subtitles" has thin competition. The BeReal-style cluster ("BeReal style video", "front and back
+camera app like BeReal") is covered by article #13 (2026-12-16):
+website/blog/bereal-style-dual-camera-video.html — honest
+differentiation, no affiliation, no feed. "No watermark" and "free"
 filter the comparison shoppers. The sports/action terms target the
 rider/runner who wants the trail and their face in one file without an
 action camera; the burned-in map and place name are the hook there.
