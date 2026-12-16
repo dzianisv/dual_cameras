@@ -18,7 +18,9 @@ conversion binding — title only, descriptions untouched. Dec 16 ASO
 iteration: with twelve SEO articles live, impressions cooling, and
 period conversion softening to 14.8%, the full descriptions now name
 shipped interview/podcast, sports/travel, and background-caption use
-cases already targeted by the site. Limits:
+cases already targeted by the site. Spanish (es-ES) listing added
+2026-12-16 (#139 discovery lever 10): new locale surface; the text
+states plainly that captions are Russian/English only. Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
@@ -137,3 +139,63 @@ Free, no account, no ads. Your videos stay on your phone.
   выбирайте язык вручную для коротких клипов.
 
 Бесплатно, без аккаунта, без рекламы. Ваши видео остаются на телефоне.
+
+---
+
+## Español
+
+**Título (22 caracteres):** StoryCam: doble cámara
+
+**Descripción corta (72 caracteres):**
+Graba frontal y trasera a la vez — subtítulos automáticos, sin anuncios.
+
+**Descripción completa:**
+
+Graba con la cámara frontal y la trasera al mismo tiempo — una toma,
+un vídeo. StoryCam es una grabadora de doble cámara para vídeos de
+reacción, entrevistas, vlogs de viaje y clips deportivos: los dos
+lados del momento juntos en un solo vídeo vertical, con subtítulos
+automáticos en ruso e inglés generados en el propio teléfono.
+
+QUÉ OBTIENES
+• Grabación frontal + trasera en un solo archivo — imagen en imagen,
+  círculo o pantalla dividida, cambio de cámara principal en directo
+• Mapa en vivo y nombre del lugar en una esquina mientras grabas —
+  se mueven contigo y quedan grabados en el vídeo guardado
+• Filtros en vivo y control de exposición mientras grabas, incluidos
+  los filtros de estilo videojuego Vice City y San Andreas
+• Subtítulos automáticos en el dispositivo — en ruso e inglés (todavía
+  no en español), con detección automática de idioma o idioma forzado
+  para clips cortos; el resaltado karaoke sigue las palabras al hablar
+• El silencio sigue en silencio: los subtítulos solo aparecen donde
+  hay voz
+• Subtítulos en segundo plano — termina de grabar y sal de la app;
+  el progreso y un botón de detener quedan en las notificaciones
+• Tu vídeo original siempre se conserva; la copia con subtítulos se
+  guarda en tu galería
+• Sin cuenta, sin anuncios, sin marca de agua
+
+PENSADO PARA
+• Entrevistas y videopodcasts — las dos personas en un vídeo de un
+  solo teléfono, con subtítulos para los clips que compartas
+• Ciclismo, running y viajes — tu cara, la carretera o el sendero y
+  el mapa en vivo en una sola toma
+• Vídeos de reacción — la escena y tu respuesta juntas, sin una
+  segunda cámara que sincronizar en un editor
+
+CÓMO FUNCIONA
+Los subtítulos se generan totalmente sin conexión, en tu teléfono. El
+modelo de subtítulos (~160 MB) se descarga una vez, en el primer uso,
+y se verifica antes de confiar en él. Después, todo — grabación,
+transcripción e incrustación de subtítulos — ocurre en el dispositivo.
+
+TEN EN CUENTA
+• La grabación con doble cámara necesita un teléfono compatible con
+  cámaras simultáneas (Pixel 6+, Galaxy S22+ y similares). StoryCam
+  comprueba tu teléfono y te avisa si no puede grabar con ambas a la vez.
+• La grabación simultánea está limitada a unos 720p por el sistema
+  de cámaras.
+• La detección automática de idioma es menos fiable con palabras
+  sueltas — usa el selector de idioma para clips cortos.
+
+Gratis, sin cuenta, sin anuncios. Tus vídeos se quedan en tu teléfono.
