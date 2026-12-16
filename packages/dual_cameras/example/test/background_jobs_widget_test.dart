@@ -9,7 +9,6 @@ import 'package:dual_cameras_example/main.dart';
 import 'package:dual_cameras_example/map/camera_settings.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
 import 'package:dual_cameras_platform_interface/dual_cameras_platform_interface.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
