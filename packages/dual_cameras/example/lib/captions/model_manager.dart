@@ -5,6 +5,7 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -23,9 +24,14 @@ class ModelDownloadException implements Exception {
   const ModelDownloadException(
     this.message, {
     this.failure = ModelDownloadFailure.download,
+    this.httpStatus,
   });
   final String message;
   final ModelDownloadFailure failure;
+
+  /// HTTP status that caused a server-class failure, for telemetry
+  /// (`model_download_failed.http_status`, issue #153); null otherwise.
+  final int? httpStatus;
 
   /// Short reason code for analytics (`model_download_failed.reason`).
   String get reasonCode => failure.name;
@@ -95,15 +101,36 @@ class ModelManager {
     this.prepareDeadline = const Duration(minutes: 20),
     Random? random,
     List<ModelFileSpec>? files,
+    Future<int?> Function(String path)? availableBytes,
   })  : _clientFactory = clientFactory ?? http.Client.new,
         _documentsDirectory =
             documentsDirectory ?? getApplicationDocumentsDirectory,
+        _availableBytes = availableBytes ?? _platformAvailableBytes,
         _random = random ?? Random(),
         _files = files ?? _defaultFiles(baseUrl, vadBaseUrl);
 
   final http.Client Function() _clientFactory;
   final Future<Directory> Function() _documentsDirectory;
+
+  /// Free bytes on the volume holding [path], for the storage
+  /// preflight in [_prepare]; null when unknown (the preflight then
+  /// fails open). Injectable for tests.
+  final Future<int?> Function(String path) _availableBytes;
   final Random _random;
+
+  /// Platform free-space probe (`dual_cameras_example/storage`,
+  /// StorageChannel.kt / AppDelegate.swift). Any error — no handler
+  /// (host tests, unregistered engine), a platform failure — returns
+  /// null so the preflight fails open and the download proceeds; a
+  /// broken probe must never block a download that would have worked.
+  static Future<int?> _platformAvailableBytes(String path) async {
+    try {
+      return await const MethodChannel('dual_cameras_example/storage')
+          .invokeMethod<int>('availableBytes', {'path': path});
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Override only for controlled download integration tests.
   final String baseUrl;
@@ -358,6 +385,7 @@ class ModelManager {
         if (!await _isComplete(file, spec)) missing.add(spec);
       }
       _log('prepare start; missing=[${missing.map((s) => s.key).join(',')}]');
+      await _preflightStorage(dir, missing);
       for (var i = 0; i < missing.length; i++) {
         _checkCancelled();
         _checkDeadline();
@@ -399,6 +427,39 @@ class ModelManager {
         'Speech model unavailable. Check your connection and retry.',
       );
     }
+  }
+
+  /// Storage preflight (issue #153): fail before the first request
+  /// when the volume clearly cannot hold the missing files, instead
+  /// of downloading most of a ~162 MB model into an ENOSPC. Only
+  /// bytes still to fetch count — banked `.part` progress is already
+  /// on disk and is never touched here. Runs only when every missing
+  /// file has a pinned size (an unpinned size makes the requirement
+  /// unknowable) and something remains to fetch; an unknown free
+  /// space (null probe) fails open.
+  Future<void> _preflightStorage(
+      Directory dir, List<ModelFileSpec> missing) async {
+    if (missing.isEmpty) return;
+    var requiredBytes = 0;
+    for (final spec in missing) {
+      final size = spec.size;
+      if (size == null) return;
+      final partial = File('${dir.path}/${spec.name}.part');
+      final banked = await partial.exists() ? await partial.length() : 0;
+      requiredBytes += max(0, size - banked);
+    }
+    if (requiredBytes <= 0) return;
+    final available = await _availableBytes(dir.path);
+    if (available == null || available >= requiredBytes) return;
+    String mb(int bytes) => (bytes / 1048576).toStringAsFixed(1);
+    _log('storage preflight failed: needs $requiredBytes bytes, '
+        '$available free');
+    throw ModelDownloadException(
+      'Not enough free storage for the speech model: needs about '
+      '${mb(requiredBytes)} MB, ${mb(available)} MB free. '
+      'Free up space and retry. Saved download progress is kept.',
+      failure: ModelDownloadFailure.storage,
+    );
   }
 
   Future<void> _downloadWithRetry(
@@ -630,6 +691,7 @@ class ModelManager {
             throw const ModelDownloadException(
               'Speech model server unavailable.',
               failure: ModelDownloadFailure.server,
+              httpStatus: 416,
             );
           }
           continue;
@@ -658,6 +720,7 @@ class ModelManager {
               throw const ModelDownloadException(
                 'Speech model server unavailable.',
                 failure: ModelDownloadFailure.server,
+                httpStatus: 206,
               );
             }
             continue;
@@ -680,6 +743,7 @@ class ModelManager {
               throw const ModelDownloadException(
                 'Speech model changed on the server. Check for an app update.',
                 failure: ModelDownloadFailure.server,
+                httpStatus: 200,
               );
             }
             continue;
@@ -709,9 +773,10 @@ class ModelManager {
             streamStart,
           );
         } else {
-          throw const ModelDownloadException(
+          throw ModelDownloadException(
             'Speech model server unavailable.',
             failure: ModelDownloadFailure.server,
+            httpStatus: response.statusCode,
           );
         }
 

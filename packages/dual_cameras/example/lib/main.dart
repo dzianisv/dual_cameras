@@ -1034,7 +1034,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         unawaited(_lastFailureStore.save(LastFailureKind.model, message));
         unawaited(_notifier.showFailed('$e'));
       }
-      Analytics.modelDownloadFailed(reason: _modelFailureReason(e));
+      Analytics.modelDownloadFailed(
+        reason: _modelFailureReason(e),
+        httpStatus: _modelManager.isCancelled
+            ? null
+            : (e is ModelDownloadException ? e.httpStatus : null),
+      );
       rethrow;
     }
   }

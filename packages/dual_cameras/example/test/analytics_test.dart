@@ -168,6 +168,18 @@ void main() {
     expect(seen.single.$2['captions_on'], isTrue);
   });
 
+  test('model_download_failed carries http_status only when provided',
+      () async {
+    await initForTest();
+    Analytics.modelDownloadFailed(reason: 'server', httpStatus: 503);
+    Analytics.modelDownloadFailed(reason: 'storage');
+    expect(eventsNamed('model_download_failed'), hasLength(2));
+    expect(seen[0].$2['reason'], 'server');
+    expect(seen[0].$2['http_status'], 503);
+    expect(seen[1].$2['reason'], 'storage');
+    expect(seen[1].$2.containsKey('http_status'), isFalse);
+  });
+
   test('app_open reports first_open once, then false', () async {
     await initForTest();
     await Analytics.appOpen();
