@@ -10,11 +10,12 @@ reads are the same API surface (edits.listings / edits.images /
 edits.tracks), so the live listing can be verified from GitHub
 Actions without a browser.
 
-Flow: compute the sha1 of the Sierra cards in --dir ->
+Flow: compute the sha1 of the cards in --dir (default: the
+bundle named by docs/play-assets/screenshots/CURRENT) ->
 edits.insert -> edits.listings.list (title + short/full
 description lengths per language) -> edits.images.list
 phoneScreenshots for en-US, ru-RU (count, ids, sha1s, urls; sha1
-order compared to the Sierra set) -> edits.tracks.get production
+order compared to the current bundle) -> edits.tracks.get production
 (release name, versionCodes, status, userFraction) ->
 edits.delete in a finally block. The edit is always discarded —
 edits.commit is never called and the live listing is never
@@ -24,11 +25,10 @@ printed, not fatal.
 
 Usage (service-account JSON via env, never via argv):
   PLAY_STORE_SERVICE_ACCOUNT_JSON='...' python3 tools/verify_play_listing.py \
-    --package app.storycam \
-    --dir docs/play-assets/screenshots/2026-12-02
+    --package app.storycam
 
 Exit 0 when both languages' live phone screenshots match the
-Sierra sha1 order; exit 4 on mismatch; exit 2 when the service
+current bundle's sha1 order; exit 4 on mismatch; exit 2 when the service
 account env or a card file is missing; exit 3 on an API error.
 Prints listing text, image ids, sha1s and urls (never any
 credential material).
@@ -109,6 +109,32 @@ def sha1_of(path):
     return h.hexdigest()
 
 
+def resolve_cards_dir(cli_dir):
+    """Cards dir: explicit --dir wins; otherwise the bundle named by
+    docs/play-assets/screenshots/CURRENT (the single source of truth
+    for which bundle is live — bump it in the same PR that pushes a
+    new bundle, so verify/update defaults can never go stale)."""
+    if cli_dir:
+        return Path(cli_dir)
+    screenshots = (Path(__file__).resolve().parent.parent
+                   / "docs" / "play-assets" / "screenshots")
+    pointer = screenshots / "CURRENT"
+    try:
+        name = pointer.read_text().strip()
+    except OSError:
+        print(f"missing bundle pointer: {pointer}", file=sys.stderr)
+        sys.exit(2)
+    if not name or "/" in name or name in (".", ".."):
+        print(f"invalid bundle name in {pointer}: {name!r}", file=sys.stderr)
+        sys.exit(2)
+    cards = screenshots / name
+    if not cards.is_dir():
+        print(f"bundle dir from {pointer} does not exist: {cards}",
+              file=sys.stderr)
+        sys.exit(2)
+    return cards
+
+
 def list_images(service, package, edit_id, language):
     resp = (
         service.edits()
@@ -123,24 +149,29 @@ def list_images(service, package, edit_id, language):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", default="app.storycam")
-    ap.add_argument("--dir", default="docs/play-assets/screenshots/2026-12-02")
+    ap.add_argument("--dir", default="",
+                    help="cards dir (default: bundle named by "
+                         "docs/play-assets/screenshots/CURRENT)")
     args = ap.parse_args()
 
-    from googleapiclient.errors import HttpError
-
-    creds = load_service_account()
-    service = build_service(creds)
+    cards_dir = resolve_cards_dir(args.dir)
+    print(f"cards dir: {cards_dir}")
 
     expected = {}
     for lang, suffix in LANGUAGES:
-        files = [Path(args.dir) / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
+        files = [cards_dir / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
         for f in files:
             if not f.is_file():
                 print(f"missing card file: {f}", file=sys.stderr)
                 sys.exit(2)
         expected[lang] = [sha1_of(f) for f in files]
-        print(f"local Sierra {lang}: " + ", ".join(
+        print(f"local bundle {lang}: " + ", ".join(
             f"{f.name}:{s[:12]}" for f, s in zip(files, expected[lang])))
+
+    from googleapiclient.errors import HttpError
+
+    creds = load_service_account()
+    service = build_service(creds)
 
     try:
         edit = service.edits().insert(
@@ -173,7 +204,7 @@ def main():
             match = got == expected[lang]
             all_match = all_match and match
             print(f"  {lang}: {len(imgs)} images, "
-                  f"sha1 order == Sierra set: {match}")
+                  f"sha1 order == current bundle: {match}")
             for i in imgs:
                 print(f"    {i.get('id')} sha1 {str(i.get('sha1'))[:12]} "
                       f"{i.get('url')}")
@@ -220,9 +251,10 @@ def main():
         sys.exit(3)
     if not all_match:
         print("MISMATCH: live phone screenshots differ from the "
-              "Sierra set", file=sys.stderr)
+              "current bundle", file=sys.stderr)
         sys.exit(4)
-    print("OK: live phone screenshots match the Sierra set (en-US + ru-RU)")
+    print("OK: live phone screenshots match the current bundle "
+          "(en-US + ru-RU)")
 
 
 if __name__ == "__main__":

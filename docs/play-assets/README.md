@@ -21,8 +21,14 @@ Every file here is a source or a reviewed copy — nothing is a mockup.
 ## Screenshots
 
 Play needs 2–8 phone screenshots, from real tested flows, never
-mockups. Status 2026-12-02: **rebuilt bundle in
-`screenshots/2026-12-02/`** (see its `README.md` + `CRITIC.md`):
+mockups. The live bundle is named by `screenshots/CURRENT` — the
+single source of truth the verify/update workflows default to; bump
+it in the same PR that pushes a new bundle. Status 2026-12-16:
+**current bundle in `screenshots/2026-12-16/`** (slot-3 copy for
+background caption jobs; slots 1, 2, 4, 5 byte-copies of the
+2026-12-02 bundle below — see its `README.md`). Earlier status
+2026-12-02: **rebuilt bundle in `screenshots/2026-12-02/`** (see
+its `README.md` + `CRITIC.md`):
 10 cards, 1080×1920, EN + RU; slots 1–5 are dual recording / live
 map / captions / filters / share, benefit headlines, hook-first per
 `docs/play-listing.md`. Slots 1, 2 and 4 were rebuilt with the app's

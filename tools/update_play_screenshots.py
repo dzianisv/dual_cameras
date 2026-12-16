@@ -18,8 +18,11 @@ discarded, proving the committed state by API readback.
 
 Usage (service-account JSON via env, never via argv):
   PLAY_STORE_SERVICE_ACCOUNT_JSON='...' python3 tools/update_play_screenshots.py \
-    --package app.storycam \
-    --dir docs/play-assets/screenshots/2026-12-02
+    --package app.storycam
+
+--dir defaults to the bundle named by
+docs/play-assets/screenshots/CURRENT (bump that pointer in the same
+PR that pushes a new bundle).
 
 Exit 0 only after commit + readback. Prints image ids, sha1s and
 urls (never any credential material).
@@ -57,6 +60,32 @@ def sha1_of(path):
     return h.hexdigest()
 
 
+def resolve_cards_dir(cli_dir):
+    """Cards dir: explicit --dir wins; otherwise the bundle named by
+    docs/play-assets/screenshots/CURRENT (the single source of truth
+    for which bundle is live — bump it in the same PR that pushes a
+    new bundle, so verify/update defaults can never go stale)."""
+    if cli_dir:
+        return Path(cli_dir)
+    screenshots = (Path(__file__).resolve().parent.parent
+                   / "docs" / "play-assets" / "screenshots")
+    pointer = screenshots / "CURRENT"
+    try:
+        name = pointer.read_text().strip()
+    except OSError:
+        print(f"missing bundle pointer: {pointer}", file=sys.stderr)
+        sys.exit(2)
+    if not name or "/" in name or name in (".", ".."):
+        print(f"invalid bundle name in {pointer}: {name!r}", file=sys.stderr)
+        sys.exit(2)
+    cards = screenshots / name
+    if not cards.is_dir():
+        print(f"bundle dir from {pointer} does not exist: {cards}",
+              file=sys.stderr)
+        sys.exit(2)
+    return cards
+
+
 def list_images(service, package, edit_id, language):
     resp = (
         service.edits()
@@ -71,19 +100,17 @@ def list_images(service, package, edit_id, language):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", default="app.storycam")
-    ap.add_argument("--dir", default="docs/play-assets/screenshots/2026-12-02")
+    ap.add_argument("--dir", default="",
+                    help="cards dir (default: bundle named by "
+                         "docs/play-assets/screenshots/CURRENT)")
     args = ap.parse_args()
 
-    from googleapiclient.discovery import build
-    from googleapiclient.errors import HttpError
-    from googleapiclient.http import MediaFileUpload
-
-    creds = load_service_account()
-    service = build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
+    cards_dir = resolve_cards_dir(args.dir)
+    print(f"cards dir: {cards_dir}")
 
     expected = {}
     for lang, suffix in LANGUAGES:
-        files = [Path(args.dir) / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
+        files = [cards_dir / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
         for f in files:
             if not f.is_file():
                 print(f"missing card file: {f}", file=sys.stderr)
@@ -91,6 +118,13 @@ def main():
         expected[lang] = [(str(f), sha1_of(f)) for f in files]
         print(f"{lang}: " + ", ".join(f"{f.name}:{s[:12]}" for f, s in
                                       [(Path(p), s) for p, s in expected[lang]]))
+
+    from googleapiclient.discovery import build
+    from googleapiclient.errors import HttpError
+    from googleapiclient.http import MediaFileUpload
+
+    creds = load_service_account()
+    service = build("androidpublisher", "v3", credentials=creds, cache_discovery=False)
 
     edit = service.edits().insert(packageName=args.package, body={}).execute()
     edit_id = edit["id"]
