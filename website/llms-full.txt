@@ -88,6 +88,7 @@ https://dzianisv.github.io/dual_cameras/privacy.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/reaction-videos-front-back-camera.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/dual-camera-sports-action-video.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/zapis-s-dvuh-kamer.html
+- Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/avtosubtitry-na-video.html
 - Source (plugin): https://github.com/dzianisv/dual_cameras
 - Upstream plugin: https://github.com/RomanSlack/dual_cameras
 - Plugin site: https://romanslack.com
