@@ -10,14 +10,15 @@ name: Verify Play listing
 # and production track, then discards the edit — nothing is
 # committed and the live listing is never changed. The job fails
 # (exit 4) when the live screenshot sha1 order differs from the
-# Sierra set in cards_dir.
+# current bundle (cards_dir, defaulting to the bundle named in
+# docs/play-assets/screenshots/CURRENT).
 on:
   workflow_dispatch:
     inputs:
       cards_dir:
-        description: "Directory with 01-05 EN/RU card PNGs"
+        description: "Directory with 01-05 EN/RU card PNGs (empty = bundle named in docs/play-assets/screenshots/CURRENT)"
         required: false
-        default: "docs/play-assets/screenshots/2026-12-02"
+        default: ""
 
 permissions:
   contents: read
