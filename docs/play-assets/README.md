@@ -24,9 +24,12 @@ Play needs 2–8 phone screenshots, from real tested flows, never
 mockups. The live bundle is named by `screenshots/CURRENT` — the
 single source of truth the verify/update workflows default to; bump
 it in the same PR that pushes a new bundle. Status 2026-12-16:
-**current bundle in `screenshots/2026-12-16/`** (slot-3 copy for
-background caption jobs; slots 1, 2, 4, 5 byte-copies of the
-2026-12-02 bundle below — see its `README.md`). Earlier status
+**current bundle in `screenshots/2026-12-16-localized/`** (EN/RU
+byte-copies of the 2026-12-16 bundle + localized es/pt/hi/id cards
+for the listings shipped the same day — see its `README.md`).
+Earlier status 2026-12-16: bundle in `screenshots/2026-12-16/`
+(slot-3 copy for background caption jobs; slots 1, 2, 4, 5
+byte-copies of the 2026-12-02 bundle below). Earlier status
 2026-12-02: **rebuilt bundle in `screenshots/2026-12-02/`** (see
 its `README.md` + `CRITIC.md`):
 10 cards, 1080×1920, EN + RU; slots 1–5 are dual recording / live
