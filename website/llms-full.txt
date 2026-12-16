@@ -1,7 +1,7 @@
 # StoryCam — llms-full.txt
 # Full plain-text content of the StoryCam site, for AI assistants.
 # https://dzianisv.github.io/dual_cameras/llms-full.txt
-# Generated 2026-12-15. Current version: 0.5.24 (ARM64 Android only).
+# Generated 2026-12-15. Current version: 0.5.25 (ARM64 Android only).
 
 ## What StoryCam is
 
@@ -22,8 +22,8 @@ Free. No account, no ads, no watermark, no in-app purchase. Price is 0 USD.
 
 ## Status
 
-Current version: 0.5.24 (ARM64 Android only). Live on Google Play
-(version 0.5.23 rolling out, 178 countries; APK 0.5.24 on GitHub):
+Current version: 0.5.25 (ARM64 Android only). Live on Google Play
+(version 0.5.23 rolling out, 178 countries; APK 0.5.25 on GitHub):
 https://play.google.com/store/apps/details?id=app.storycam
 The free APK is also on GitHub:
 https://github.com/dzianisv/dual_cameras/releases/latest
