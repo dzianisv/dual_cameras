@@ -136,6 +136,11 @@ jobs:
           grep -q "android.permission.RECORD_AUDIO" badging.txt
           grep -q "android.permission.INTERNET" badging.txt
           grep -q "application-label:'StoryCam'" badging.txt
+          # Impeller opt-out guard (issue #176): the merged manifest
+          # must carry EnableImpeller=false, or the GLES blit crash
+          # (STORYCAM-1) returns. See docs/android-renderer.md.
+          "$AAPT2" dump xmltree "$APK" AndroidManifest.xml > manifest.txt
+          grep -A 2 'io.flutter.embedding.android.EnableImpeller' manifest.txt | grep -q 'value.*=false' 
           APP_VERSION=$(sed -n 's/^version: //p' pubspec.yaml)
           grep -q "versionCode='${APP_VERSION#*+}'" badging.txt
           grep -q "versionName='${APP_VERSION%+*}'" badging.txt
