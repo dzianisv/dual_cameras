@@ -67,7 +67,10 @@ caption queries. Covered by the first Russian article
 (2026-12-15): website/blog/zapis-s-dvuh-kamer.html. The Russian
 captions cluster («автосубтитры», «субтитры на видео», «субтитры
 офлайн») is covered by the second Russian article (2026-12-15):
-website/blog/avtosubtitry-na-video.html.
+website/blog/avtosubtitry-na-video.html. The Russian reaction /
+picture-in-picture cluster («видео реакция», «картинка в картинке»)
+is covered by the third Russian article (2026-12-15):
+website/blog/video-reaktsiya-kartinka-v-kartinke.html.
 
 ## Rules for using them
 
