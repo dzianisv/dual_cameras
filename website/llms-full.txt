@@ -91,6 +91,7 @@ https://dzianisv.github.io/dual_cameras/privacy.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/how-to-record-front-and-back-cameras-android.html
 - Blog post (Spanish): https://dzianisv.github.io/dual_cameras/blog/grabar-camara-frontal-y-trasera-a-la-vez-android.html
+- Blog post (Portuguese): https://dzianisv.github.io/dual_cameras/blog/gravar-camera-frontal-e-traseira-ao-mesmo-tempo-android.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/zapis-s-dvuh-kamer.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/avtosubtitry-na-video.html
 - Blog post (Russian): https://dzianisv.github.io/dual_cameras/blog/video-reaktsiya-kartinka-v-kartinke.html
