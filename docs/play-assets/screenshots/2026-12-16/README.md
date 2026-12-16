@@ -12,7 +12,8 @@ Console read; issue #139):
 - RU: «Записали. Ушли. / Субтитры готовы.» — sub «Фоновые задачи,
   прогресс и Стоп»
 
-Visual unchanged: the genuine captions-sheet capture from the
-2026-12-02 bundle. Layout/brand identical (same card builder).
+Visual unchanged: extracted pixel-exact from the live 2026-12-02
+slot-3 card phone frame (verified max pixel diff 0); slots 1/2/4/5
+blob-identical to the 2026-12-02 bundle. Layout/brand identical (same card builder).
 Push route: update-play-screenshots workflow with
 cards_dir=docs/play-assets/screenshots/2026-12-16.
