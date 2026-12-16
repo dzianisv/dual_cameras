@@ -20,7 +20,7 @@ listing text in `docs/play-listing.md`, not submitted separately.
   offline captions, karaoke captions, burn captions into video,
   Russian subtitles, English subtitles
 
-**Interview / conversation (blog article #11, 2026-12-16):**
+**Interview / conversation (full description + blog article #11):**
 - record interview one phone, both sides of an interview, two person
   video one phone, podcast video front and back camera
 
@@ -55,16 +55,16 @@ action camera; the burned-in map and place name are the hook there.
 - субтитры, автосубтитры, автоматические субтитры, русские субтитры,
   субтитры на видео, субтитры на русском, субтитры офлайн
 
-**Creator / vlog:**
+**Creator / vlog (full description):**
 - влог, видеоблог, видеоблог путешествий, влог в путешествии,
   видео для семьи из путешествия, снимать себя и город одновременно,
   без водяных знаков, бесплатно
 
-**Interview / conversation (blog article #12, 2026-12-16):**
+**Interview / conversation (full description + blog article #12):**
 - интервью на один телефон, снимать интервью с двух камер, оба
   собеседника в одном видео, видео подкаст на телефон
 
-**Sports / action:**
+**Sports / action (full description + blog):**
 - видео с двух камер спорт, экшн видео селфи, снимать себя и трассу,
   видео с велопрогулки, лицо и трасса в одном видео
 

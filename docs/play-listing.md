@@ -1,6 +1,6 @@
 # StoryCam — Google Play listing text
 
-Draft for the Play Console listing. Every claim matches the v0.5.23
+Source for the Play Console listing. Every claim matches the v0.5.27
 build — nothing invented. Short descriptions refreshed 2026-12-02
 (monthly ASO refresh): the no-ads / no-watermark differentiator moved
 into the short description after the Dec 2 competitor check
@@ -14,7 +14,11 @@ both full descriptions omitted the documented caption phrases
 "субтитры на видео"). Titles changed 2026-12-04 (#117): the old
 titles lacked the "Front & Back" core search phrase (ranked gap #2,
 Dec 2 settle 7350661358), and the Dec 4 funnel grade found
-conversion binding — title only, descriptions untouched. Limits:
+conversion binding — title only, descriptions untouched. Dec 16 ASO
+iteration: with twelve SEO articles live, impressions cooling, and
+period conversion softening to 14.8%, the full descriptions now name
+shipped interview/podcast, sports/travel, and background-caption use
+cases already targeted by the site. Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
@@ -30,24 +34,35 @@ Film front & back at once — auto captions on-device, no ads, no watermark.
 **Full description:**
 
 Record the front and back cameras at the same time — one take, one
-video. StoryCam is a dual-camera recorder for vlogs and reaction
-videos: your reaction and the scene, together in a single portrait
-video, with on-device captions in Russian and English.
+video. StoryCam is a dual-camera recorder for reaction videos,
+interviews, travel vlogs, and sports clips: both sides of the moment,
+together in a single portrait video, with on-device captions in
+Russian and English.
 
 WHAT YOU GET
 • Front + back recording in one file — picture-in-picture, circle, or
   split layout, live swap of the main lens
-• Live map in the corner while you record — it moves with you and is
-  burned into the saved video
+• Live map and place name in the corner while you record — they move
+  with you and are burned into the saved video
 • Live filters and exposure control while you record, including
   game-look filters Vice City and San Andreas
 • Auto captions on-device — subtitles in Russian and English with
   automatic language detection, or force a language for short clips;
   karaoke highlighting follows the words as they are spoken
 • Silence stays silent: captions only appear where speech is detected
+• Background caption jobs — finish recording and leave the app;
+  progress and a Stop button stay in notifications
 • Your original video is always kept; the captioned copy is saved to
   your gallery
 • No account, no ads, no watermark
+
+MADE FOR
+• Interviews and video podcasts — both people in one phone video,
+  with captions for the clips you share
+• Cycling, running, and travel — your face, the road or trail, and
+  the live map in one take
+• Reaction videos — the scene and your response together, with no
+  second camera to sync in an editor
 
 HOW IT WORKS
 Captions run fully offline, entirely on your phone. The caption model (~160 MB)
@@ -77,24 +92,34 @@ Free, no account, no ads. Your videos stay on your phone.
 **Полное описание:**
 
 Снимайте передней и задней камерами одновременно — один дубль, одно
-видео. StoryCam — это запись с двух камер сразу для влогов и
-видео-реакций: ваша реакция и то, что происходит вокруг, в одном
-вертикальном видео, с субтитрами на русском и английском прямо на
-устройстве.
+видео. StoryCam — это запись с двух камер сразу для видео-реакций,
+интервью, travel-влогов и спортивных клипов: обе стороны момента в
+одном вертикальном видео, с субтитрами на русском и английском прямо
+на устройстве.
 
 ЧТО ВЫ ПОЛУЧАЕТЕ
 • Запись с двух камер в одном файле — картинка в картинке, круг или
   разделение экрана, переключение основной камеры на лету
-• Живая карта в углу во время записи — она движется за вами и
-  записывается прямо в сохранённое видео
+• Живая карта и название места в углу во время записи — они движутся
+  за вами и записываются прямо в сохранённое видео
 • Живые фильтры и управление экспозицией во время записи, включая
   игровые фильтры Vice City и San Andreas
 • Автосубтитры на устройстве — субтитры на видео на русском и
   английском; автоматическое определение языка или принудительный
   выбор языка для коротких клипов; подсветка караоке следует за словами
 • Тишина остаётся тишиной: субтитры появляются только там, где есть речь
+• Фоновые субтитры — закончите запись и выйдите из приложения;
+  прогресс и кнопка «Стоп» останутся в уведомлениях
 • Оригинальное видео всегда сохраняется; копия с субтитрами — в галерее
 • Без аккаунта, без рекламы, без водяных знаков
+
+ДЛЯ ЧЕГО
+• Интервью и видеоподкасты — оба собеседника в одном видео с
+  телефона, с субтитрами для коротких клипов
+• Велосипед, бег и путешествия — ваше лицо, дорога или трасса и
+  живая карта в одном дубле
+• Видео-реакции — сцена и ваша реакция вместе, без второй камеры и
+  синхронизации в редакторе
 
 КАК ЭТО РАБОТАЕТ
 Автосубтитры создаются полностью на вашем телефоне — офлайн. Модель (~160 МБ)
