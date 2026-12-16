@@ -14,7 +14,7 @@ Flow: compute the sha1 of the cards in --dir (default: the
 bundle named by docs/play-assets/screenshots/CURRENT) ->
 edits.insert -> edits.listings.list (title + short/full
 description lengths per language) -> edits.images.list
-phoneScreenshots for en-US, ru-RU (count, ids, sha1s, urls; sha1
+phoneScreenshots for en-US, ru-RU, es-ES, pt-BR, hi-IN, id (count, ids, sha1s, urls; sha1
 order compared to the current bundle) -> edits.tracks.get production
 (release name, versionCodes, status, userFraction) ->
 edits.delete in a finally block. The edit is always discarded —
@@ -42,7 +42,8 @@ import sys
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
-LANGUAGES = [("en-US", "en"), ("ru-RU", "ru")]
+LANGUAGES = [("en-US", "en"), ("ru-RU", "ru"), ("es-ES", "es"),
+             ("pt-BR", "pt"), ("hi-IN", "hi"), ("id", "id")]
 
 
 def load_service_account():
@@ -254,7 +255,7 @@ def main():
               "current bundle", file=sys.stderr)
         sys.exit(4)
     print("OK: live phone screenshots match the current bundle "
-          "(en-US + ru-RU)")
+          "(en-US + ru-RU + es-ES + pt-BR + hi-IN + id)")
 
 
 if __name__ == "__main__":

@@ -8,7 +8,7 @@ password is stale by owner decision — never reset, never ask. The
 service account already publishes releases for this app; listing
 images are the same API surface (edits.images).
 
-Flow: edits.insert -> per language (en-US, ru-RU): list current
+Flow: edits.insert -> per language (en-US, ru-RU, es-ES, pt-BR, hi-IN, id): list current
 phoneScreenshots, delete all, upload the 5 cards in order, list
 again -> edits.validate -> edits.commit (sends for review; if a
 review is already in progress Play may reject the commit — the
@@ -36,7 +36,8 @@ import sys
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
-LANGUAGES = [("en-US", "en"), ("ru-RU", "ru")]
+LANGUAGES = [("en-US", "en"), ("ru-RU", "ru"), ("es-ES", "es"),
+             ("pt-BR", "pt"), ("hi-IN", "hi"), ("id", "id")]
 
 
 def load_service_account():
