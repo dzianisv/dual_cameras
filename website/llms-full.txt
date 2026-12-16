@@ -82,6 +82,7 @@ https://dzianisv.github.io/dual_cameras/privacy.html
 - StoryCam on Google Play: https://play.google.com/store/apps/details?id=app.storycam
 - Latest APK: https://dzianisv.github.io/dual_cameras/latest.html
 - Releases: https://github.com/dzianisv/dual_cameras/releases
+- Blog index (all guides, six languages; captions in Russian and English only): https://dzianisv.github.io/dual_cameras/blog/
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/travel-vlog-story.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/dual-camera-recording-guide.html
 - Blog post: https://dzianisv.github.io/dual_cameras/blog/offline-captions-russian-english.html
