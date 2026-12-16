@@ -36,6 +36,7 @@ Dual Cameras fills a real gap: as of 2026 no other Flutter plugin records a comp
 - Blog: reaction videos — your face and the scene in one take: https://dzianisv.github.io/dual_cameras/blog/reaction-videos-front-back-camera.html
 - Blog: sports and action videos — the trail and your face in one take: https://dzianisv.github.io/dual_cameras/blog/dual-camera-sports-action-video.html
 - Blog (Russian): запись с двух камер одновременно — фронтальная и задняя в одном видео: https://dzianisv.github.io/dual_cameras/blog/zapis-s-dvuh-kamer.html
+- Blog (Russian): автосубтитры на видео офлайн — русские субтитры прямо на телефоне: https://dzianisv.github.io/dual_cameras/blog/avtosubtitry-na-video.html
 
 ## Links
 - Full content in one plain-text file: https://dzianisv.github.io/dual_cameras/llms-full.txt

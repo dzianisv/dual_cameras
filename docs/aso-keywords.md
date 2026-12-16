@@ -64,7 +64,10 @@ ones, and the app's Russian caption support is a real, verified
 feature — this is the cheapest ranking ground StoryCam has. "Субтитры
 на видео" and "автосубтитры" are the two highest-intent Russian
 caption queries. Covered by the first Russian article
-(2026-12-15): website/blog/zapis-s-dvuh-kamer.html.
+(2026-12-15): website/blog/zapis-s-dvuh-kamer.html. The Russian
+captions cluster («автосубтитры», «субтитры на видео», «субтитры
+офлайн») is covered by the second Russian article (2026-12-15):
+website/blog/avtosubtitry-na-video.html.
 
 ## Rules for using them
 
