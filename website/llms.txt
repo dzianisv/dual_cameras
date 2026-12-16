@@ -41,6 +41,7 @@ Dual Cameras fills a real gap: as of 2026 no other Flutter plugin records a comp
 - Blog (Russian): видео-реакция — ваше лицо и сцена в одном дубле, картинка в картинке без монтажа: https://dzianisv.github.io/dual_cameras/blog/video-reaktsiya-kartinka-v-kartinke.html
 - Blog (Russian): видео с велопрогулки — трасса и ваше лицо в одном дубле, карта и название места в ролике: https://dzianisv.github.io/dual_cameras/blog/video-s-veloprogulki.html
 - Blog (Russian): видеоблог путешествий — вы и город в одном видео, карта и название места в ролике: https://dzianisv.github.io/dual_cameras/blog/videoblog-puteshestviy.html
+- Blog (Russian): интервью на один телефон — оба собеседника в одном видео, автоматические субтитры: https://dzianisv.github.io/dual_cameras/blog/intervyu-na-odin-telefon.html
 
 ## Links
 - Full content in one plain-text file: https://dzianisv.github.io/dual_cameras/llms-full.txt
