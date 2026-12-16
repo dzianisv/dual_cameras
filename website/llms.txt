@@ -30,6 +30,7 @@ Dual Cameras fills a real gap: as of 2026 no other Flutter plugin records a comp
 - Requirements: ARM64 Android phone with concurrent-camera support (e.g. Pixel 6+ / Galaxy S22+); falls back to single-camera recording otherwise.
 - Captions: Auto-detect, or force Русский / English. Karaoke highlighting. Silence and noise produce no captions. Single short words are the hardest case for auto-detection — force a language for short clips.
 - Page: https://dzianisv.github.io/dual_cameras/storycam.html
+- Blog index (all guides in English, Russian, Spanish, Portuguese, Indonesian, and Hindi in Roman script; captions in Russian and English only): https://dzianisv.github.io/dual_cameras/blog/
 - Blog: why I built it — traveling and vlogging for family: https://dzianisv.github.io/dual_cameras/blog/travel-vlog-story.html
 - Blog: how to record the front and back camera at the same time: https://dzianisv.github.io/dual_cameras/blog/dual-camera-recording-guide.html
 - Blog: automatic captions on your videos, offline, in Russian and English: https://dzianisv.github.io/dual_cameras/blog/offline-captions-russian-english.html
