@@ -42,9 +42,10 @@
 
 **StoryCam** is a free Android app (this fork's example app) that records the front and back cameras at the same time into one portrait video, with live filters and on-device captions in Russian and English. Captions run entirely on the phone with Whisper — no account, no cloud, no audio upload.
 
+- **Google Play:** [play.google.com/store/apps/details?id=app.storycam](https://play.google.com/store/apps/details?id=app.storycam) — free, no ads, no watermark
 - **App page:** [dzianisv.github.io/dual_cameras/storycam.html](https://dzianisv.github.io/dual_cameras/storycam.html)
 - **Releases (APK download):** [github.com/dzianisv/dual_cameras/releases](https://github.com/dzianisv/dual_cameras/releases)
-- **Status:** sideload only for now — Google Play submission in preparation.
+- **Status:** live on Google Play (0.5.27, staged rollout at 20%). On-device captions are Russian and English only.
 
 ---
 
