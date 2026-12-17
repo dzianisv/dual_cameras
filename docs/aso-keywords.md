@@ -164,6 +164,24 @@ saw the English listing. The text states plainly that captions are
 Russian/English only — the dual-camera recording itself is
 language-neutral, and no Indonesian caption claim is made anywhere.
 
+## Deutsch — by search intent
+
+**Core (title + short description, de-DE listing added 2026-12-16):**
+- Doppelkamera, Front- und Rückkamera gleichzeitig, zwei Kameras
+  gleichzeitig aufnehmen, Dual-Kamera
+
+**Use cases (full description):**
+- Reaktionsvideo, Interview mit einem Handy, Video-Podcast,
+  Reise-Vlog, automatische Untertitel, ohne Wasserzeichen, ohne
+  Werbung
+
+**Why this set:** Germany is the next large Play market (#139
+discovery lever 24) after Indonesian: EN/RU/ES/PT/HI/ID surfaces are
+shipped and grading, impressions were cooling, and German users saw
+the English listing. The text states plainly that captions are
+Russian/English only — the dual-camera recording itself is
+language-neutral, and no German caption claim is made anywhere.
+
 ## Rules for using them
 
 - Never stuff: each keyword appears where a human would write it.

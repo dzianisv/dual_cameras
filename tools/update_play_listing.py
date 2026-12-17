@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Push StoryCam's Play listing text (title, short + full description,
-en-US + ru-RU + es-ES + pt-BR + hi-IN + id) from docs/play-listing.md via the Android
+en-US + ru-RU + es-ES + pt-BR + hi-IN + id + de-DE) from docs/play-listing.md via the Android
 Publisher API (service account), no Console UI session needed.
 
 Why this exists: the cloud-browser Play Console session signs out
@@ -13,7 +13,7 @@ limits (title <= 30, short <= 80, full <= 4000 chars) and fails
 before any API call if the text does not fit.
 
 Flow: parse + validate -> edits.insert -> per language (en-US,
-ru-RU, es-ES, pt-BR, hi-IN, id): listings.update -> edits.validate -> edits.commit (sends
+ru-RU, es-ES, pt-BR, hi-IN, id, de-DE): listings.update -> edits.validate -> edits.commit (sends
 for review; if a review is already in progress Play may reject the
 commit — the exact error is printed, the edit is discarded, and a
 later retry is safe). After a successful commit, a fresh edit lists
@@ -41,7 +41,7 @@ import sys
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
-LANGUAGES = ["en-US", "ru-RU", "es-ES", "pt-BR", "hi-IN", "id"]
+LANGUAGES = ["en-US", "ru-RU", "es-ES", "pt-BR", "hi-IN", "id", "de-DE"]
 
 # Per-language markers in docs/play-listing.md:
 # (title marker, short marker, full marker). Each full description
@@ -55,6 +55,8 @@ SECTIONS = {
     "pt-BR": ("**Título (pt-BR", "**Descrição curta", "**Descrição completa:**"),
     "hi-IN": ("**शीर्षक (hi-IN", "**संक्षिप्त विवरण", "**पूर्ण विवरण:**"),
     "id": ("**Judul (id", "**Deskripsi singkat", "**Deskripsi lengkap:**"),
+    "de-DE": ("**Titel (de-DE", "**Kurzbeschreibung",
+              "**Vollständige Beschreibung:**"),
 }
 
 
