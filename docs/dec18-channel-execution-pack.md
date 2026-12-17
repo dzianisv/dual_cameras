@@ -21,8 +21,8 @@ research pass. **Do not execute before the Dec 18+ grade is recorded on
   pull request, or their Add App workflow (`.github/workflows/add-app.yml`).
 - Not yet listed: code search in that repo returns 0 hits for both
   `StoryCam` and `dual_cameras`.
-- `categories/multi_media.md` now has 87 app rows (85 at lever 27 — the
-  list is growing; re-check neighbours at execution). Sorted
+- `categories/multi_media.md` has 85 app rows (re-check neighbours at
+  execution). Sorted
   alphabetically; StoryCam's slot today is after **StickerCamera** and
   before **StreamsPlayer**.
 - Eligibility: dzianisv/dual_cameras is public, MIT-licensed, Dart
