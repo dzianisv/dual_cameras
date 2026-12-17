@@ -1,5 +1,14 @@
 # Google Play readiness — StoryCam
 
+> **Superseded 2026-12-17 (lever 38, issue #139).** This was a
+> 2026-11-15 pre-submission audit and no longer describes the app:
+> StoryCam is **live on Google Play** (0.5.27, staged rollout at 20%),
+> production-signed, with the listing, content rating, and Data Safety
+> form submitted. The "not ready to submit / sideload-only v0.5.9 /
+> Den-only gates" status below is history, kept for the record — do
+> not act on it. Current state lives in `docs/play-listing.md` and
+> issue #139.
+
 Status: **not ready to submit — preparation done, two Den-only gates
 remain** (production signing keystore; content-rating questionnaire +
 Data Safety form), plus an optional Sentry DSN and an optional PostHog

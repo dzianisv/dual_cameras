@@ -1,5 +1,14 @@
 # StoryCam — Google Play Data Safety answers (DRAFT)
 
+> **Superseded 2026-12-17 (lever 38, issue #139).** Drafted 2026-11-14
+> for v0.5.4, before submission. The shipped Play build is **not** the
+> "no Sentry DSN, no PostHog key" build described below: Sentry crash
+> reporting is build-enabled and PostHog analytics has carried a key
+> since 0.5.17, so the "collects no data" answer below would be wrong
+> if reused. The Data Safety form was submitted with the live listing;
+> re-derive answers from the current build and `website/privacy.html`
+> before any future form edit. History kept below — do not submit it.
+
 Drafted 2026-11-14 from the v0.5.4 source (`app.storycam`, versionCode 9).
 Every answer below is grounded in code that was read, not assumed.
 **Do not submit this as-is** — Den answers the form in Play Console;

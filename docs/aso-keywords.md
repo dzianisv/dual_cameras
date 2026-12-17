@@ -35,7 +35,7 @@ listing text in `docs/play-listing.md`, not submitted separately.
 **Why this set:** people search either for the capability ("record
 front and back camera at once") or for the use case ("reaction video",
 "BeReal style"). The caption terms are the differentiator: no other
-free dual-camera recorder burns on-device multilingual captions, and
+free dual-camera recorder burns on-device captions (Russian and English only), and
 "Russian subtitles" has thin competition. The BeReal-style cluster ("BeReal style video", "front and back
 camera app like BeReal") is covered by article #13 (2026-12-16):
 website/blog/bereal-style-dual-camera-video.html — honest
