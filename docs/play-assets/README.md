@@ -26,7 +26,8 @@ single source of truth the verify/update workflows default to; bump
 it in the same PR that pushes a new bundle. Status 2026-12-16:
 **current bundle in `screenshots/2026-12-16-localized/`** (EN/RU
 byte-copies of the 2026-12-16 bundle + localized es/pt/hi/id cards
-for the listings shipped the same day — see its `README.md`).
+for the listings shipped the same day, German de cards added
+2026-12-16 for the de-DE listing — see its `README.md`).
 Earlier status 2026-12-16: bundle in `screenshots/2026-12-16/`
 (slot-3 copy for background caption jobs; slots 1, 2, 4, 5
 byte-copies of the 2026-12-02 bundle below). Earlier status
