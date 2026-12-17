@@ -8,8 +8,11 @@ repo/releases, Play listing) were not repeated. No new SEO article/locale/listin
 
 ## Clean
 
-- Meta/OG/Twitter/JSON-LD on all four pages current: version 0.5.27, captions Russian/English
-  only, Play installUrl, no aggregateRating/download claims.
+- storycam.html and blog hub: meta/OG/Twitter/JSON-LD current (version 0.5.27, captions
+  Russian/English only, Play installUrl, no aggregateRating/download claims). Root index.html:
+  meta/OG/Twitter/JSON-LD current for the plugin (no installUrl; StoryCam section links Play).
+  privacy.html: title/description/canonical only — no OG/Twitter/JSON-LD/favicon, which is
+  acceptable for a policy page; its description is current.
 - og:image assets exist: assets/banner.png (root), assets/demo-back-primary.jpg (storycam.html).
 - Canonicals correct on root, storycam.html, privacy.html, blog hub.
 - latest.html redirects to the v0.5.27 APK and links Google Play.
