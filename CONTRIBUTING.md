@@ -2,9 +2,9 @@
 
 StoryCam is the Android app in `packages/dual_cameras/example/` (repo:
 `dzianisv/dual_cameras`). It records the front and back cameras together
-and adds on-device multilingual captions. The app is built and tested by
-GitHub Actions — this machine has no Flutter/Android SDK, so never try to
-run `flutter` or Gradle locally; push a branch and let CI build it.
+and adds on-device captions in Russian and English only. The app is
+built and tested by GitHub Actions; if you do not have a Flutter/Android
+setup, push a branch and let CI build it.
 
 ## Reporting a bug
 
