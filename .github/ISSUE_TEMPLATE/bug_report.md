@@ -15,7 +15,7 @@ assignees: ''
 3.
 
 ## App and device
-- StoryCam version (see the release tag, e.g. v0.5.3):
+- StoryCam version (Play listing or release tag, e.g. 0.5.27):
 - Android version:
 - Device model:
 - Captions on or off?
