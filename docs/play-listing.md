@@ -29,7 +29,10 @@ Android market; captions Russian/English only, stated plainly
 including the short description. Indonesian (id) listing added
 2026-12-16 (#139 discovery lever 13): next Android-dominant market
 after Hindi; captions Russian/English only, stated plainly
-including the short description. Limits:
+including the short description. German (de-DE) listing added
+2026-12-16 (#139 discovery lever 24): next large Play market after
+Indonesian; captions Russian/English only, stated plainly including
+the short description. Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
@@ -386,3 +389,67 @@ Perlu diperhatikan
   gunakan pilihan bahasa untuk klip pendek.
 
 Gratis, tanpa akun, tanpa iklan. Video Anda tetap di ponsel Anda.
+
+---
+
+## Deutsch
+
+**Titel (de-DE, 22 Zeichen):** StoryCam: Doppelkamera
+
+**Kurzbeschreibung (72 Zeichen):**
+Beide Kameras gleichzeitig — Untertitel Russisch/Englisch, ohne Werbung.
+
+**Vollständige Beschreibung:**
+
+Front- und Rückkamera gleichzeitig aufnehmen — ein Take, ein Video.
+StoryCam ist eine Doppelkamera-App für Reaktionsvideos, Interviews,
+Reise-Vlogs und Sportclips: beide Seiten des Moments in einem
+vertikalen Video, mit Untertiteln auf Russisch und Englisch, die
+direkt auf Ihrem Handy entstehen.
+
+Was Sie bekommen
+• Front- + Rückkamera in einer Datei — Bild-in-Bild, Kreis oder
+  Split-Layout, Hauptkamera live wechseln
+• Live-Karte und Ortsname in der Ecke während der Aufnahme — bewegt
+  sich mit Ihnen und wird ins gespeicherte Video eingebrannt
+• Live-Filter und Belichtungssteuerung während der Aufnahme,
+  darunter die Spiel-Filter Vice City und San Andreas
+• Automatische Untertitel auf dem Gerät — auf Russisch und Englisch
+  (noch nicht auf Deutsch), mit automatischer Spracherkennung oder
+  Sprachauswahl für kurze Clips; Karaoke-Hervorhebung folgt den
+  gesprochenen Wörtern
+• Stille bleibt still: Untertitel erscheinen nur, wo gesprochen wird
+• Untertitel-Jobs im Hintergrund — Aufnahme beenden und die App
+  verlassen; Fortschritt und Stopp-Button bleiben in der
+  Benachrichtigung
+• Ihr Originalvideo ist immer sicher; die Kopie mit Untertiteln
+  landet in der Galerie
+• Kein Konto, keine Werbung, kein Wasserzeichen
+
+Gemacht für
+• Interviews und Video-Podcasts — zwei Personen in einem
+  Handy-Video, mit Untertiteln für teilbare Clips
+• Radfahren, Laufen und Reisen — Ihr Gesicht, die Straße oder der
+  Trail und die Live-Karte in einem Take
+• Reaktionsvideos — Szene und Ihre Reaktion nebeneinander, ohne
+  zweite Kamera, die im Editor synchronisiert werden müsste
+
+So funktioniert es
+Die Untertitel entstehen komplett offline, auf Ihrem Handy. Das
+Untertitel-Modell (~160 MB) wird bei der ersten Verwendung einmal
+heruntergeladen und vor dem Einsatz geprüft. Danach passiert alles
+— Aufnahme, Transkription, Einbrennen der Untertitel — auf dem
+Gerät.
+
+Bitte beachten
+• Doppelkamera-Aufnahmen brauchen ein Handy, das beide Kameras
+  gleichzeitig unterstützt (Pixel 6+, Galaxy S22+ und ähnliche).
+  StoryCam prüft Ihr Handy und sagt Ihnen, wenn es beide nicht
+  gleichzeitig betreiben kann.
+• Gleichzeitige Aufnahmen sind vom Kamerasystem auf etwa 720p
+  begrenzt.
+• Automatische Spracherkennung ist bei einzelnen Wörtern am
+  unzuverlässigsten — nutzen Sie für kurze Clips die Sprachauswahl.
+
+Kostenlos, kein Konto, keine Werbung. Ihre Videos bleiben auf Ihrem
+Handy.
