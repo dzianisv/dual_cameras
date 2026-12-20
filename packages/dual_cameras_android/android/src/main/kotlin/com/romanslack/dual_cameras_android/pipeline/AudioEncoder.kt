@@ -16,15 +16,23 @@ import androidx.annotation.RequiresPermission
  * Mic capture ([AudioRecord]) -> AAC ([MediaCodec]) on its own thread.
  *
  * The crux is A/V sync (ARCHITECTURE.md §5): audio PTS is derived from
- * `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` minus the shared [startNanos]
- * — the SAME CLOCK_MONOTONIC base the GL thread uses to stamp video frames — so
- * the two tracks line up. PTS is clamped monotonic per track.
+ * `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` minus the shared startNanos
+ * epoch — the SAME CLOCK_MONOTONIC base the GL thread uses to stamp video
+ * frames — so the two tracks line up. PTS is clamped monotonic per track.
+ *
+ * Setup is split in two so the epoch can be taken AFTER the expensive
+ * part: [prepare] creates/configures/starts the codec and builds the
+ * [AudioRecord] (no capture yet); [begin] receives the epoch, starts
+ * capture and the read loop. Taking the epoch before setup offsets
+ * both tracks by the setup duration (~0.5-1 s) and the first video
+ * frame sits frozen for that long in players.
  */
 class AudioEncoder(
     private val muxer: Muxer,
-    private val startNanos: Long,
     private val sampleRate: Int = 48_000,
 ) {
+    // Shared A/V epoch, set by begin() before capture starts.
+    private var startNanos = 0L
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
     private val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
@@ -50,8 +58,12 @@ class AudioEncoder(
     private var anchorNanos = 0L
     private var totalFramesRead = 0L
 
+    /**
+     * Expensive setup half: configure/start the codec and build the
+     * [AudioRecord]. Capture does NOT start here — see [begin].
+     */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    fun start() {
+    fun prepare() {
         val format = MediaFormat.createAudioFormat(
             MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1,
         ).apply {
@@ -82,12 +94,25 @@ class AudioEncoder(
                 MediaRecorder.AudioSource.CAMCORDER,
                 sampleRate, channelConfig, audioFormat, readSize * 2,
             )
-            record?.startRecording()
-            running = true
-            thread = Thread(::loop, "dcr-audio").apply { start() }
+            // Capture starts in begin(), after the caller takes the
+            // shared A/V epoch — not here, or the first audio PTS
+            // would include the remaining setup time.
         } finally {
             setupWatchdog.disarm()
         }
+    }
+
+    /**
+     * Cheap half, called immediately after the caller takes the shared
+     * A/V epoch: latch it, start capture, start the read loop. The
+     * first chunk's PTS is then ~0, matching the first video frame.
+     */
+    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
+    fun begin(epochNanos: Long) {
+        startNanos = epochNanos
+        record?.startRecording()
+        running = true
+        thread = Thread(::loop, "dcr-audio").apply { start() }
     }
 
     private fun loop() {

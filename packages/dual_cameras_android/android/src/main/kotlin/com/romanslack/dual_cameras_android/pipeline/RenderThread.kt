@@ -171,7 +171,12 @@ class RenderThread(
                 return@post
             }
             outputPath = path
-            startNanos = System.nanoTime()
+            // NOTE: startNanos (the shared A/V epoch) is deliberately NOT
+            // set here. Encoder setup below runs on this GL thread and
+            // takes ~0.5-1 s; an epoch taken before it makes the first
+            // video frame's PTS ~1 s, so players hold that frame frozen
+            // for the first second. The epoch is taken after setup,
+            // just before recording flips on (see below).
             // Encoder setup failure containment (issue #139): setup
             // can now fail legibly instead of wedging (bounded
             // creation timeout, setup-watchdog force-release). A
@@ -202,10 +207,21 @@ class RenderThread(
                 v.start()
                 if (recordAudio) {
                     @Suppress("MissingPermission")
-                    val a = AudioEncoder(m, startNanos)
+                    val a = AudioEncoder(m)
                     aenc = a
-                    a.start()
+                    // Expensive half (codec configure/start, AudioRecord
+                    // construction) runs BEFORE the epoch; capture itself
+                    // starts in begin(), after it.
+                    a.prepare()
                 }
+                // Shared A/V epoch: taken only now, with both encoders
+                // built and started, so the first video frame and the
+                // first audio chunk both land at PTS ~0 instead of
+                // ~setup-duration. Moving this earlier (or moving only
+                // the video side) either freezes the first frame or
+                // breaks A/V sync by the setup time.
+                startNanos = System.nanoTime()
+                aenc?.begin(startNanos)
                 encoderSurface = encSurface
                 videoEncoder = v
                 audioEncoder = aenc
@@ -383,9 +399,14 @@ class RenderThread(
                 // System.nanoTime()-startNanos, so the video frame uses the same
                 // (the camera SurfaceTexture clock is a different base on some
                 // devices — e.g. ~38h offset on Pixel 8).
-                egl.setPresentationTime(surface, System.nanoTime() - startNanos)
+                val ptsNanos = System.nanoTime() - startNanos
+                egl.setPresentationTime(surface, ptsNanos)
                 egl.swapBuffers(surface)
-                if (encoderFrameCount == 0L) Log.i(TAG, "first ENCODER frame written")
+                if (encoderFrameCount == 0L) {
+                    // Proof line for the first-frame freeze: this PTS
+                    // must be ~0-50 ms, not ~500-1000 ms.
+                    Log.i(TAG, "first ENCODER frame written ptsMs=${ptsNanos / 1_000_000}")
+                }
                 encoderFrameCount++
             }
         }
