@@ -1868,7 +1868,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       file = await _brandSavedMediaPath(
           await _cameraCommand(_controller.stopRecording));
       _lastFile = file;
-      await Gal.putVideo(file);
+      await Gal.putVideo(file, album: 'StoryCam'); // lever 54: branded gallery album
       // Only after a successful save: on a Gal failure _lastVideo stays
       // null, so no thumbnail appears next to a save-failed status.
       _lastVideo = file;
@@ -2508,7 +2508,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         mapManifest: mapManifest,
       );
       if (!mounted || _captionAborted(generation)) return;
-      await Gal.putVideo(burned);
+      await Gal.putVideo(burned, album: 'StoryCam');
       if (!mounted || _captionAborted(generation)) return;
       burnedOk = true;
       _update(() {
@@ -3135,7 +3135,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         final file = await _brandSavedMediaPath(
             await _cameraCommand(_controller.takePhoto));
         _lastFile = file;
-        await Gal.putImage(file);
+        await Gal.putImage(file, album: 'StoryCam');
         _update(() => _status = 'Photo saved to gallery');
       }, 'Photo');
 

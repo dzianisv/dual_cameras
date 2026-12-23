@@ -208,7 +208,7 @@ Future<void> runCaptionJob({
       // never appear on the recorded video. A save failure throws
       // into the job's catch below, so the job fails honestly
       // instead of reporting success for a video nobody can see.
-      await Gal.putVideo(output);
+      await Gal.putVideo(output, album: 'StoryCam'); // lever 54
       logStage('burned video saved to gallery');
       if (manifest != null) {
         debugPrint('[MAPBURN] DONE original=$mp4 burned=$output '

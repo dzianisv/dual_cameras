@@ -116,12 +116,14 @@ void main() {
   const testKey = 'phc_test_analytics_key';
   late List<(String, Map<String, Object>)> seen;
   late List<String> galSaved;
+  late List<Object?> galAlbums;
   bool galFailPutVideo = false;
 
   setUp(() {
     Analytics.resetForTest();
     seen = [];
     galSaved = [];
+    galAlbums = [];
     galFailPutVideo = false;
     // Mock the `gal` channel (MethodChannelGal): `requestPermission`
     // grants, `putVideo` records the saved path. The background
@@ -137,6 +139,7 @@ void main() {
               code: 'save_failed', message: 'gallery unavailable');
         }
         galSaved.add((call.arguments as Map)['path'] as String);
+        galAlbums.add((call.arguments as Map)['album']);
         return null;
       }
       return null;
@@ -260,6 +263,7 @@ void main() {
     expect(calls.last.arguments['noSpeech'], isFalse);
     // Issue #49 flip fix: the burn is saved to the gallery.
     expect(galSaved, ['/tmp/fake-captioned.mp4']);
+    expect(galAlbums, ['StoryCam']); // lever 54: branded album
   });
 
   test('background job emits nothing without a key', () async {
