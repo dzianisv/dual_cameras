@@ -473,6 +473,7 @@ void main() {
   // request and the status check from this map.
   final permissions = <int, int>{1: 1, 7: 1};
   final galleryCalls = <String>[];
+  final galleryAlbums = <Object?>[];
 
   setUp(() {
     previousPlatform = DualCamerasPlatform.instance;
@@ -481,6 +482,7 @@ void main() {
     DualCamerasPlatform.instance = fake;
     permissions.updateAll((key, value) => 1);
     galleryCalls.clear();
+    galleryAlbums.clear();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('flutter.baseflow.com/permissions/methods'),
@@ -523,6 +525,8 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('gal'), (call) async {
       galleryCalls.add(call.method);
+      galleryAlbums.add(
+          call.arguments is Map ? (call.arguments as Map)['album'] : null);
       return null;
     });
   });
@@ -673,6 +677,7 @@ void main() {
     await tester.tap(find.byTooltip('Stop recording'));
     await tester.pump();
     expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    expect(galleryAlbums, ['StoryCam']); // lever 54: branded album
     expect(model.calls, 1);
     await tester.tap(find.byTooltip('Start recording'));
     await tester.pump();
