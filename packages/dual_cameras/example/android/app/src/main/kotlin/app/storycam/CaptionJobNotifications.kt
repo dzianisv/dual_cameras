@@ -58,7 +58,7 @@ object CaptionJobNotifications {
         ensureChannel(context)
         val progress = record.progress.coerceIn(0, 100)
         return NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_storycam)
             // Stage 4 Finding 4: a map-only job's progress
             // notification names the map burn (foreground titles it
             // "Adding map to video"), never captions — including a
@@ -95,7 +95,7 @@ object CaptionJobNotifications {
             else -> "Captions ready" to "Open StoryCam to watch or share."
         }
         postTerminal(context, record, title, text,
-            android.R.drawable.stat_sys_download_done)
+            R.drawable.ic_stat_storycam)
     }
 
     fun notifyFailed(context: Context, record: CaptionJobStore.Record) {
@@ -113,7 +113,7 @@ object CaptionJobNotifications {
                 "Captioning failed"
             },
             "Original video kept.${record.error?.let { " $it" } ?: ""}",
-            android.R.drawable.stat_notify_error,
+            R.drawable.ic_stat_storycam,
         )
     }
 
