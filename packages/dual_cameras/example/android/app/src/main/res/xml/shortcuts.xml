@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Static launcher app shortcuts (issue #139, lever 50): long-pressing
+     the StoryCam launcher icon offers "Record", which opens the app's
+     main (recording) screen. Static shortcuts need no runtime code and
+     are available on API 25+ launchers that support app shortcuts. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="record"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_record_short"
+        android:shortcutLongLabel="@string/shortcut_record_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.storycam"
+            android:targetClass="app.storycam.MainActivity" />
+    </shortcut>
+</shortcuts>
