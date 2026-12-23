@@ -14,6 +14,12 @@ abstract class ReviewPrompt {
   /// Ask Play to show the in-app review dialog. Play throttles display
   /// silently; returning only means the request was issued.
   Future<void> requestReview();
+
+  /// Open the Play listing so the user can rate manually (lever 45).
+  /// Unlike [requestReview] this is not quota-throttled, so it is the
+  /// right call behind an explicit "Rate StoryCam" button. Android
+  /// only in the UI: iOS needs an App Store id we do not have.
+  Future<void> openStoreListing();
 }
 
 /// Production [ReviewPrompt]: the [InAppReview] singleton, never called
@@ -29,4 +35,7 @@ class InAppReviewPrompt implements ReviewPrompt {
 
   @override
   Future<void> requestReview() => _review.requestReview();
+
+  @override
+  Future<void> openStoreListing() => _review.openStoreListing();
 }
