@@ -3,4 +3,7 @@
     <!-- Launcher app shortcut labels (issue #139, lever 50). -->
     <string name="shortcut_record_short">Record</string>
     <string name="shortcut_record_long">Record front &amp; back</string>
+    <!-- Home-screen app widget (issue #139, lever 55). -->
+    <string name="widget_label">Record front &amp; back</string>
+    <string name="widget_description">Open StoryCam to record front and back cameras at once</string>
 </resources>

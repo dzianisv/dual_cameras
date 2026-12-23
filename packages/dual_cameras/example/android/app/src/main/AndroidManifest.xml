@@ -92,6 +92,21 @@
                 <action android:name="app.storycam.action.STOP_CAPTION_JOB" />
             </intent-filter>
         </receiver>
+        <!-- Home-screen app widget (issue #139, lever 55): pinned
+             "Record front & back" tile opening MainActivity.
+             Exported false — only the system AppWidgetManager
+             delivers APPWIDGET_UPDATE to it. -->
+        <receiver
+            android:name=".StoryCamWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/storycam_widget_info" />
+        </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
