@@ -2,7 +2,7 @@
 
 > **Superseded 2026-12-17 (lever 38, issue #139).** This was a
 > 2026-11-15 pre-submission audit and no longer describes the app:
-> StoryCam is **live on Google Play** (0.5.27, staged rollout at 20%),
+> StoryCam is **live on Google Play** (0.5.28, staged rollout at 20%),
 > production-signed, with the listing, content rating, and Data Safety
 > form submitted. The "not ready to submit / sideload-only v0.5.9 /
 > Den-only gates" status below is history, kept for the record — do
