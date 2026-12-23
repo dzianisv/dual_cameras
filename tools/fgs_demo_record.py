@@ -23,16 +23,18 @@ show the dataSync foreground service doing its job, so this script:
      "No speech detected" — film that shade, but do NOT finish:
      finishing on the first terminal would stop the recording
      before the burn leg completes. Finish only on the burn leg's
-     completion: "Captions ready" present with no progress
-     notification active. ("Captions ready" can only be the burn
-     leg's success, and the worker posts the terminal before
-     cancelling the foreground notification, so requiring no
-     active progress record on the same poll already excludes the
-     same-episode overlap. An earlier revision also required a
-     progress-absent-then-present episode after the first
-     terminal; run 48303855809 proved that window can fall
-     entirely inside a shade_show block, leaving the terminal
-     beat unarmed although the job completed.) Then expand the
+     completion: "Captions ready" present. ("Captions ready" can
+     only be the burn leg's success — the terminal posts only on
+     completion — so ready alone is the proof. An earlier revision
+     also required no active progress record on the same poll;
+     run 51311582843 proved progress text can linger in the
+     `dumpsys notification` dump after the job ends, leaving
+     saw_terminal False although both jobs succeeded. Another
+     earlier revision required a progress-absent-then-present
+     episode after the first terminal; run 48303855809 proved
+     that window can fall entirely inside a shade_show block,
+     leaving the terminal beat unarmed although the job
+     completed.) Then expand the
      shade, relaunch, record 25 s more, stop. The backgrounded
      beat runs twice: once during the first progress episode and
      again during the burn leg's progress, so the declaration
@@ -252,7 +254,14 @@ def main():
             )
             if progress:
                 saw_progress = True
-            if ready and not strict_progress:
+            # "Captions ready" posts only when the burn job completes,
+            # so ready alone proves the terminal beat. Requiring no
+            # strict_progress text as well raced the dump: progress
+            # text can linger in `dumpsys notification` after the job
+            # ends (run 51311582843: ready present, strict_progress
+            # still true at the final poll, saw_terminal stayed False
+            # although both jobs succeeded).
+            if ready:
                 saw_terminal = True
             log("stop file seen; finishing")
             break
@@ -310,7 +319,12 @@ def main():
             relaunch_app()
             log("app relaunched; burn job still running")
 
-        if ready and not strict_progress and not saw_terminal:
+        # Ready alone is the terminal proof (see stop-file poll):
+        # strict_progress text can linger in the dump after the burn
+        # job completes. Burn beats above are checked first in the
+        # same poll, so the backgrounded-burn beat still films before
+        # this terminal beat when both become true together.
+        if ready and not saw_terminal:
             saw_terminal = True
             terminal_at = time.time()
             log("burn-leg terminal (Captions ready) seen; showing shade")
