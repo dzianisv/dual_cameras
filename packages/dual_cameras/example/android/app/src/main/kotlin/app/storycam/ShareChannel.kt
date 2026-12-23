@@ -37,7 +37,8 @@ import java.io.File
  *
  * FileProvider roots (res/xml/file_paths.xml) are cache-path + files-path.
  * Recordings land in cacheDir (upstream dual_cameras_android writes
- * `File(ctx.cacheDir, "dcr_*.mp4")`), so the shared/deleted file is
+ * `dcr_*.mp4` there; lever 52 renames to `StoryCam_*.mp4` in the
+ * same directory before the gallery save), so the shared/deleted file is
  * inside a declared root. The root check below logs the canonical path
  * against both roots and fails loudly with a channel error instead of
  * letting FileProvider throw IllegalArgumentException — a share failing
@@ -366,12 +367,12 @@ object ShareChannel {
      * basename, RELATIVE_PATH = Movies/, and copies the bytes verbatim —
      * so the row's SIZE equals the file's length. If a same-named video
      * already sat in Movies/, Gal retries with a numeric suffix
-     * (dcr_x1.mp4, dcr_x2.mp4), so the exact-name lookup can miss: the
-     * fallback matches stem + digits + extension and still requires the
-     * SIZE match, so a stranger's row (same name, different bytes) is
-     * never deleted. Cache files are dcr_<nanoTime>.mp4, so a same-name
-     * row is near-impossible in practice; the SIZE filter is the
-     * belt-and-braces.
+     * (StoryCam_x1.mp4, StoryCam_x2.mp4), so the exact-name lookup
+     * can miss: the fallback matches stem + digits + extension and
+     * still requires the SIZE match, so a stranger's row (same name,
+     * different bytes) is never deleted. Lever 52 names carry
+     * millisecond timestamps, so a same-name row is near-impossible
+     * in practice; the SIZE filter is the belt-and-braces.
      */
     private fun findGalleryRow(activity: Activity, file: File): GalleryRow {
         val name = file.name
@@ -438,7 +439,7 @@ object ShareChannel {
         }
         // Prefer a SIZE match — Gal copies the bytes verbatim. With no
         // file to measure, or no SIZE match, fall back to the single
-        // exact-name row (a dcr_<nanoTime> name is unique per recording)
+        // exact-name row (a StoryCam_<timestamp> name is unique per take)
         // or, failing that, the latest row: never guess between several
         // same-name rows.
         val sizeMatched = if (length != null) {

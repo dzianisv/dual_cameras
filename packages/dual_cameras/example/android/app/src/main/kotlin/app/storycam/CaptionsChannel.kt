@@ -14,10 +14,15 @@ import java.util.concurrent.Executors
  * example app (kept out of the dual_cameras plugin packages on purpose).
  *
  * - `extractAudio {mp4}` -> absolute path of a 16 kHz mono WAV.
- * - `burnCaptions {mp4, words, mapManifest?}` -> absolute path of the
- *   burned .mp4 (`words` = JSON array of {"text","start","end"} in
- *   seconds; `mapManifest` = issue #49 map manifest JSON, or absent/null
- *   when the map was off — a map-only pass sends `words` = "[]").
+ * - `burnCaptions {mp4, words, mapManifest?, outputSuffix?}` ->
+ *   absolute path of the burned .mp4 (`words` = JSON array of
+ *   {"text","start","end"} in seconds; `mapManifest` = issue #49
+ *   map manifest JSON, or absent/null when the map was off — a
+ *   map-only pass sends `words` = "[]"). Lever 52: when the source
+ *   carries the app's branded `StoryCam_*` name, the output derives
+ *   from its stem plus `_captions`/`_map`, so the gallery copy is
+ *   attributable and honestly labeled; other sources keep the
+ *   legacy `cap_*_captioned.mp4` name.
  *
  * Heavy work runs on a background thread; results post back on the main
  * thread as the MethodChannel contract requires.
@@ -59,12 +64,32 @@ object CaptionsChannel {
                     ?: throw IllegalArgumentException("mp4 required")
                 val words = call.argument<String>("words") ?: "[]"
                 val mapManifest = call.argument<String>("mapManifest")
-                val out = File(context.cacheDir,
-                    "cap_${System.nanoTime()}_captioned.mp4").absolutePath
+                val suffix = call.argument<String>("outputSuffix")
+                    ?.takeIf { it == "captions" || it == "map" }
+                    ?: if (words == "[]") "map" else "captions"
+                val sourceStem = File(mp4).nameWithoutExtension
+                val out = if (sourceStem.startsWith("StoryCam_")) {
+                    uniqueFile(
+                        context.cacheDir, "${sourceStem}_$suffix", ".mp4")
+                } else {
+                    File(context.cacheDir,
+                        "cap_${System.nanoTime()}_captioned.mp4")
+                }.absolutePath
                 CaptionBurner.burn(mp4, words, mapManifest, out)
             }
             else -> result.notImplemented()
         }
+    }
+
+    /** First non-existing `<stem><ext>`, `<stem>_2<ext>`, ... in [dir]. */
+    private fun uniqueFile(dir: File, stem: String, ext: String): File {
+        var candidate = File(dir, "$stem$ext")
+        var suffix = 2
+        while (candidate.exists()) {
+            candidate = File(dir, "${stem}_$suffix$ext")
+            suffix++
+        }
+        return candidate
     }
 
     private fun runBg(
