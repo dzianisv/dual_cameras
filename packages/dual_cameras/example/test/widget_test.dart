@@ -2785,6 +2785,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('lever52: dcr_ recording is saved under a StoryCam name',
+      (tester) async {
+    // Real plugin-shaped cache file: stopRecording returns a
+    // dcr_<nanoTime>.mp4 path; the app must rename it to
+    // StoryCam_<timestamp>.mp4 before the gallery save, and Share
+    // must attach the renamed file.
+    final dir = Directory.systemTemp.createTempSync('storycam-lever52-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final raw = File('${dir.path}/dcr_123456789.mp4')
+      ..writeAsStringSync('fake-video');
+    fake.stopFiles.add(raw.path);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/thumbnail'),
+            (call) async => base64Decode(
+                'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='));
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/thumbnail'), null));
+    final shareCalls = mockShareChannel();
+    await openCamera(tester, cameraSettingsStore: captionsOffStore());
+    await recordAndStop(tester);
+    expect(raw.existsSync(), isFalse);
+    final renamed = dir
+        .listSync()
+        .whereType<File>()
+        .where((f) => RegExp(r'StoryCam_\d{8}_\d{6}_\d{3}\.mp4$')
+            .hasMatch(f.path))
+        .toList();
+    expect(renamed, hasLength(1));
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    await tester.tap(find.byKey(const Key('last-video-thumbnail')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('last-video-menu-share')));
+    await tester.pumpAndSettle();
+    expect(shareCalls.length, 1);
+    expect((shareCalls.single.$2 as Map)['path'], renamed.single.path);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('last-video menu Delete removes the video and the thumbnail',
       (tester) async {
     final shareCalls = mockShareChannel(deleteResult: {

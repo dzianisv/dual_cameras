@@ -74,6 +74,43 @@ Future<void> main() async {
 @pragma('vm:entry-point')
 Future<void> captionJobMain() => runCaptionJob();
 
+/// Lever 52: give saved media a branded, readable file name.
+///
+/// The generic dual_cameras plugin returns cache files named
+/// `dcr_<nanoTime>.mp4/.jpg`; Gal uses the basename as the gallery
+/// DISPLAY_NAME, so that internal name is what users see in the
+/// gallery, share sheet, downloads, and uploads. Rename app-side
+/// (the plugin contract stays generic) to
+/// `StoryCam_YYYYMMDD_HHmmss_SSS.<ext>` in the same directory
+/// before the Gal save. Best effort and never throws: any failure
+/// returns the original path, so the save-first flow (issue #87)
+/// still saves exactly the file the plugin produced. Non-`dcr_`
+/// names are left untouched.
+Future<String> _brandSavedMediaPath(String path) async {
+  try {
+    final slash = path.lastIndexOf('/');
+    final dir = slash >= 0 ? path.substring(0, slash) : '.';
+    final name = slash >= 0 ? path.substring(slash + 1) : path;
+    if (!name.startsWith('dcr_')) return path;
+    final dot = name.lastIndexOf('.');
+    final ext = dot > 0 ? name.substring(dot) : '';
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final stamp = '${now.year}${two(now.month)}${two(now.day)}_'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}_'
+        '${now.millisecond.toString().padLeft(3, '0')}';
+    var candidate = '$dir/StoryCam_$stamp$ext';
+    var suffix = 2;
+    while (await File(candidate).exists()) {
+      candidate = '$dir/StoryCam_${stamp}_$suffix$ext';
+      suffix++;
+    }
+    return (await File(path).rename(candidate)).path;
+  } catch (_) {
+    return path;
+  }
+}
+
 /// The only camera-controller fields the Settings sheet reads (issue
 /// #86): isRecording / isInitialized / errorMessage. The sheet's
 /// contents closure receives this instead of the full
@@ -1825,7 +1862,11 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       // (0.5.15, issue #87). The manifest is only consumed by the burn
       // gate below, after the save, so finalizing it after the save
       // changes no behaviour when nothing throws.
-      file = await _cameraCommand(_controller.stopRecording);
+      // Lever 52: branded gallery name; the rename helper never
+      // throws and falls back to the plugin path, so save-first
+      // (issue #87) still holds.
+      file = await _brandSavedMediaPath(
+          await _cameraCommand(_controller.stopRecording));
       _lastFile = file;
       await Gal.putVideo(file);
       // Only after a successful save: on a Gal failure _lastVideo stays
@@ -3056,7 +3097,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _photo() => _guard(() async {
-        final file = await _cameraCommand(_controller.takePhoto);
+        final file = await _brandSavedMediaPath(
+            await _cameraCommand(_controller.takePhoto));
         _lastFile = file;
         await Gal.putImage(file);
         _update(() => _status = 'Photo saved to gallery');

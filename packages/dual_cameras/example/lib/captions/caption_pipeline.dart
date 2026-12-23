@@ -38,6 +38,10 @@ class CaptionPipeline {
       {
         'mp4': mp4Path,
         'words': wordsJson,
+        // Lever 52: honest burned-file name suffix — a map-only
+        // burn (no words) must not land in the gallery labeled
+        // as captioned (N-G parity with the notifications).
+        'outputSuffix': words.isNotEmpty ? 'captions' : 'map',
         'mapManifest':
             mapManifest == null ? null : jsonEncode(mapManifest.toJson()),
       },
