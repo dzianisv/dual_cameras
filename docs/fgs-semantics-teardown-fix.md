@@ -44,13 +44,21 @@ failed next even if the test had passed.
 ## Fix
 
 - `integration_test/fgs_demo_test.dart`: after the final dwell,
-  bounded wait (120 s, pumping) for
-  `SemanticsBinding.instance.semanticsEnabled` to go false;
-  evidence records `semanticsWaitSeconds` and
-  `semanticsEnabledAtEnd`. The external accessibility client is
-  legitimate (it films the shade); the test lets it release instead
-  of racing it. If it never releases, the teardown assertion still
-  fires and the evidence says why.
+  bounded wait (180 s, pumping) for the platform semantics flag
+  (`platformDispatcher.semanticsEnabled`) to stay false for a
+  sustained 15 s; evidence records `semanticsWaitSeconds` and
+  `platformSemanticsEnabledAtEnd`. The wait keys on the platform
+  flag, not `SemanticsBinding.semanticsEnabled`: `testWidgets`
+  holds its own `ensureSemantics()` handle for the whole body
+  (`semanticsEnabled` defaults true), so the binding flag can never
+  read false inside the test (Stage 4 FAIL on PR #245 head 6415b8c,
+  comment 7993043945). The sustained window stops a between-beats
+  toggle-off from exiting the wait before the recorder's
+  terminal-beat dump re-enables semantics inside the teardown
+  window. The external accessibility client is legitimate (it films
+  the shade); the test lets it release instead of racing it. If it
+  never releases, the teardown assertion still fires and the
+  evidence says why.
 - `tools/fgs_demo_record.py`: "Captions ready" alone proves burn
   completion (terminal posts only on completion), so the terminal
   beat and the stop-file final poll no longer require absence of
