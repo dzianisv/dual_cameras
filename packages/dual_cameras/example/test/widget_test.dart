@@ -2833,7 +2833,20 @@ void main() {
             const MethodChannel('dual_cameras_example/thumbnail'), null));
     final shareCalls = mockShareChannel();
     await openCamera(tester, cameraSettingsStore: captionsOffStore());
-    await recordAndStop(tester);
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Stop recording'));
+    // Renaming the dcr_ file does real dart:io I/O, which only
+    // completes on the real event loop — flush it with runAsync turns
+    // until the rename and gallery save have landed, then settle.
+    for (var i = 0;
+        (raw.existsSync() || !galleryCalls.contains('putVideo')) && i < 50;
+        i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
     expect(raw.existsSync(), isFalse);
     final renamed = dir
         .listSync()
