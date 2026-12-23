@@ -35,9 +35,11 @@ once-per-version gate (`captions/review_prompt_gate.dart`): gate check
 → availability (false = skip without marking) → request → mark prompted
 for that version. The mark was written after the request was issued,
 so a silent Play no-show burned that version's only chance. 0.5.21
-(issue #139) changed the trigger, not the existence: gate removed,
-request moved from save to burn success (background variant) so the
-ask lands after the enhanced video exists.
+(issue #139) changed the trigger, not the existence: gate removed and
+the foreground request moved from save to burn success, so the ask
+lands after the enhanced video exists; the background variant still
+requested at save in 0.5.21 and moved to the observed burn-success
+transition by 0.5.27.
 
 ## Field denominator (PostHog 744409, 60d, read 2026-12-23)
 
@@ -54,10 +56,11 @@ the old trigger requested. So under the old trigger exactly 2 field
 users ever qualified, on 0.5.20: at most 2 review requests issued
 (once-per-version gate), each subject to Play's silent quota. Under
 the current trigger (0.5.21+), 0 field users have qualified: the only
-prompt-bearing-build user (0.5.27) opened the app twice and never
+current-trigger-build user (0.5.27) opened the app twice and never
 recorded; `captions_done` has 0 play-source events. The 20% staged
 rollout keeps most installs on 0.5.20, whose prompt can fire at most
-once per user and already has for the only 2 who qualified.
+once per user — and at most twice in total for the only 2 who
+qualified, if Play was available on those devices.
 
 ## Verdict
 
