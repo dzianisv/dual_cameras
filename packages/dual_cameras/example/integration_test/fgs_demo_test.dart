@@ -340,17 +340,37 @@ void main() {
         // The external client is legitimate; wait bounded for it to
         // release instead of racing it. If it never releases, the
         // teardown assertion still fires and the evidence says why.
+        // Wait on the PLATFORM flag, not SemanticsBinding's:
+        // testWidgets holds its own ensureSemantics() handle for the
+        // whole body (semanticsEnabled defaults true), so
+        // SemanticsBinding.semanticsEnabled can never read false
+        // here. platformDispatcher.semanticsEnabled is exactly the
+        // external client's state. Require it false sustained for
+        // 15 s: the recorder dumps once per shade beat, and a
+        // between-beats toggle-off must not exit the wait before
+        // the terminal-beat dump re-enables semantics inside the
+        // teardown window.
         final DateTime semanticsWaitStart = DateTime.now();
-        while (SemanticsBinding.instance.semanticsEnabled &&
-            DateTime.now().difference(semanticsWaitStart) <
-                const Duration(seconds: 120)) {
+        DateTime? platformSemanticsOffSince;
+        while (DateTime.now().difference(semanticsWaitStart) <
+            const Duration(seconds: 180)) {
+          if (SemanticsBinding
+              .instance.platformDispatcher.semanticsEnabled) {
+            platformSemanticsOffSince = null;
+          } else {
+            platformSemanticsOffSince ??= DateTime.now();
+            if (DateTime.now().difference(platformSemanticsOffSince) >=
+                const Duration(seconds: 15)) {
+              break;
+            }
+          }
           await tester.pump(const Duration(milliseconds: 100));
           await Future<void>.delayed(const Duration(milliseconds: 500));
         }
         evidence['semanticsWaitSeconds'] =
             DateTime.now().difference(semanticsWaitStart).inSeconds;
-        evidence['semanticsEnabledAtEnd'] =
-            SemanticsBinding.instance.semanticsEnabled;
+        evidence['platformSemanticsEnabledAtEnd'] = SemanticsBinding
+            .instance.platformDispatcher.semanticsEnabled;
       } catch (e) {
         // Any failure — camera/settings setup included, not just the
         // legs — writes the proof file (with whatever legs completed
