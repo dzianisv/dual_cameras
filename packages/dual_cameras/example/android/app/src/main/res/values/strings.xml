@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Launcher app shortcut labels (issue #139, lever 50). -->
+    <string name="shortcut_record_short">Record</string>
+    <string name="shortcut_record_long">Record front &amp; back</string>
+</resources>
