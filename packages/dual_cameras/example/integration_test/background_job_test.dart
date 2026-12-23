@@ -158,6 +158,9 @@ class _CountingReviewPrompt implements ReviewPrompt {
   Future<void> requestReview() async {
     requests++;
   }
+
+  @override
+  Future<void> openStoreListing() async {}
 }
 
 void main() {
