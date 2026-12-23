@@ -1974,6 +1974,36 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Manual rate path (lever 45): the automatic prompt above is
+  /// silently quota-throttled, so Settings carries an explicit
+  /// "Rate StoryCam" button that opens the Play listing. Failure
+  /// (no Play Store) sets status instead of crashing.
+  Future<void> _rateStoryCam() async {
+    try {
+      await _reviewPrompt.openStoreListing();
+    } catch (e) {
+      _error = '$e';
+      _update(() {
+        _status = 'Could not open Google Play. See settings for details.';
+      });
+    }
+  }
+
+  /// Share the app itself from Settings (lever 45): text-only share
+  /// with the Play link + install referrer, for recommending
+  /// StoryCam without a video handy. Android only (the share channel
+  /// is native Android; iOS hides Share by precedent).
+  Future<void> _shareStoryCam() async {
+    try {
+      await _shareChannel.invokeMethod<void>('shareApp');
+    } catch (e) {
+      _error = '$e';
+      _update(() {
+        _status = 'Could not open share sheet. See settings for details.';
+      });
+    }
+  }
+
   /// Share the just-recorded video (issue #14). Idempotent: _lastVideo is
   /// never consumed — a second tap re-opens the sheet with the same file;
   /// it is replaced only by the next _stop(). The caption pipeline is
@@ -2921,6 +2951,38 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
                 subtitle: Text(_evLabel(_ev)),
                 children: [IgnorePointer(ignoring: _busy, child: _evRow())],
               ),
+          ],
+          // About StoryCam (lever 45): the sheet had no manual rate
+          // or share-the-app path — the automatic review prompt is
+          // quota-throttled (lever 40: at most 2 requests ever) and
+          // reviews are still 0. Android only: openStoreListing on
+          // iOS needs an App Store id we do not have, and the share
+          // channel is native Android (iOS hides Share, §6).
+          if (!Platform.isIOS) ...[
+            const Padding(
+              padding: EdgeInsets.only(top: 16, bottom: 4),
+              child: Text('About StoryCam',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+            ),
+            const Text(
+                'Front & back camera at once. Captions run on-device '
+                'in Russian and English. Free, no ads, no watermark.',
+                style: TextStyle(fontSize: 12)),
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  key: const Key('rate-storycam'),
+                  onPressed: () => unawaited(_rateStoryCam()),
+                  child: const Text('Rate StoryCam'),
+                ),
+                TextButton(
+                  key: const Key('share-storycam'),
+                  onPressed: () => unawaited(_shareStoryCam()),
+                  child: const Text('Share StoryCam'),
+                ),
+              ],
+            ),
           ],
           ExpansionTile(
             // Stable key, same hazard as the Exposure tile above (I5):

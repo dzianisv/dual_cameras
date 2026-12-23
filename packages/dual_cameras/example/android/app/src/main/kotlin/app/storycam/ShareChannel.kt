@@ -55,6 +55,16 @@ object ShareChannel {
         "Recorded with StoryCam — front & back camera at once: " +
             "https://play.google.com/store/apps/details?id=app.storycam" +
             "&referrer=utm_source%3Dshare%26utm_medium%3Dvideo"
+
+    // Lever 45: text-only app share from Settings ("Share StoryCam"),
+    // for recommending the app without a video handy. Same referrer
+    // scheme as lever 42/43 so installs stay attributable
+    // (utm_source=share, utm_medium=app vs video).
+    const val SHARE_APP_TEXT =
+        "StoryCam — front & back camera at once, captions on-device, " +
+            "no ads, no watermark: " +
+            "https://play.google.com/store/apps/details?id=app.storycam" +
+            "&referrer=utm_source%3Dshare%26utm_medium%3Dapp"
     private const val TAG = "Share"
     private const val DELETE_REQUEST_CODE = 9101
 
@@ -68,6 +78,7 @@ object ShareChannel {
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "shareVideo" -> shareVideo(activity, call, result)
+            "shareApp" -> shareApp(activity, result)
             "deleteVideo" -> deleteVideo(activity, call, result)
             else -> result.notImplemented()
         }
@@ -161,6 +172,21 @@ object ShareChannel {
             result.success(null)
         } catch (t: Throwable) {
             Log.e(TAG, "share failed for $path", t)
+            result.error(
+                "share_failed", t.message ?: t.javaClass.simpleName, null)
+        }
+    }
+
+    private fun shareApp(activity: Activity, result: MethodChannel.Result) {
+        try {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, SHARE_APP_TEXT)
+            }
+            activity.startActivity(Intent.createChooser(intent, "Share StoryCam"))
+            result.success(null)
+        } catch (t: Throwable) {
+            Log.e(TAG, "share app failed", t)
             result.error(
                 "share_failed", t.message ?: t.javaClass.simpleName, null)
         }

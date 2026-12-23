@@ -183,6 +183,7 @@ class FakeReviewPrompt implements ReviewPrompt {
   bool available = true;
   int availabilityChecks = 0;
   int requests = 0;
+  int storeListings = 0;
 
   @override
   Future<bool> isAvailable() async {
@@ -193,6 +194,11 @@ class FakeReviewPrompt implements ReviewPrompt {
   @override
   Future<void> requestReview() async {
     requests++;
+  }
+
+  @override
+  Future<void> openStoreListing() async {
+    storeListings++;
   }
 }
 
@@ -1895,6 +1901,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(review.requests, 0);
     expect(review.availabilityChecks, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  // Lever 45: Settings carries a manual Rate / Share StoryCam path —
+  // the automatic prompt is quota-throttled and reviews are still 0.
+  testWidgets('T1b settings About block rates and shares the app',
+      (tester) async {
+    final review = FakeReviewPrompt();
+    final shareCalls = <String>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/share'), (call) async {
+      shareCalls.add(call.method);
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding.instance
+        .defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('dual_cameras_example/share'), null));
+    await openCamera(tester, reviewPrompt: review);
+    await tester.tap(find.byTooltip('Camera settings'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+        find.byKey(const Key('rate-storycam')), 100,
+        scrollable: find
+            .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable))
+            .last);
+    await tester.pumpAndSettle();
+    expect(find.text('About StoryCam'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('rate-storycam')));
+    await tester.pumpAndSettle();
+    expect(review.storeListings, 1);
+    expect(review.requests, 0);
+    await tester.tap(find.byKey(const Key('share-storycam')));
+    await tester.pumpAndSettle();
+    expect(shareCalls, ['shareApp']);
     expect(tester.takeException(), isNull);
   });
 
