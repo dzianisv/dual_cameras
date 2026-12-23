@@ -46,6 +46,14 @@ file after share text is stripped (lever 43) — and it said nothing.
   suffix with a SIZE proof, so renamed files delete exactly as
   before; comments that hard-coded `dcr_` assumptions were updated
   (ShareChannel, AndroidManifest, file_paths.xml).
+- `tools/longrec_check.py` pull gate updated: it hard-coded
+  `dcr_*.mp4` and failed smoke 51409378446 on the renamed file
+  (MediaStore gate had already passed on
+  `StoryCam_20261223_190445_016.mp4`, burn output
+  `..._map.mp4` — live proof of the rename). It now pulls the
+  newest original (`StoryCam_<timestamp>.mp4` or legacy
+  `dcr_*.mp4`), explicitly excluding `_captions`/`_map` twins,
+  which may still be encoding at pull time.
 - Existing widget tests extended (no new test files): a real
   `dcr_*.mp4` temp file through record/stop must be renamed to
   `StoryCam_<timestamp>.mp4`, saved once, and shared under the new

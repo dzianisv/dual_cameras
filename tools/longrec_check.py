@@ -26,7 +26,8 @@ Checks, in order (exit 1 on the first failure, exit 0 = PASS):
      NOT the pulled file alone.
   3. No ANR / FATAL / 'not responding' line in logcat mentions
      app.storycam (the #81 lock shape).
-  4. With --pull: the newest dcr_*.mp4 is pulled from the device cache
+  4. With --pull: the newest original recording (StoryCam_<timestamp>.mp4,
+     lever 52; legacy dcr_*.mp4) is pulled from the device cache
      and ffprobe-verified (duration >= --min-duration-secs, size > 0) —
      the file is listed AND playable.
 
@@ -215,7 +216,7 @@ def main() -> int:
                     "stop_snapshot_gate)")
     ap.add_argument("--label", default="long")
     ap.add_argument("--pull", action="store_true",
-                    help="also pull the newest dcr_*.mp4 and ffprobe it")
+                    help="also pull the newest original recording and ffprobe it")
     ap.add_argument("--skip-stop-line", action="store_true",
                     help="skip the [MAPBURN] STOP-line gate (check 1). "
                     "Only for legs where the app is launched by "
@@ -372,9 +373,16 @@ def main() -> int:
     if args.pull:
         local_name = f"longrec-take-{args.label}.mp4"
         r = run(["adb", "shell",
-                 "ls -t /data/data/app.storycam/cache/dcr_*.mp4"])
+                 "ls -t /data/data/app.storycam/cache/StoryCam_*.mp4 "
+                 "/data/data/app.storycam/cache/dcr_*.mp4"])
+        # Originals only (lever 52): the burned twin
+        # (StoryCam_..._captions.mp4 / _map.mp4) may still be
+        # encoding when this runs, so it must never be the pull
+        # target. Legacy dcr_*.mp4 stays accepted for old builds.
+        original_re = re.compile(
+            r"/(StoryCam_\d{8}_\d{6}_\d{3}(_\d+)?|dcr_[^/]+)\.mp4$")
         newest = [x.strip() for x in (r.stdout or "").splitlines()
-                  if x.strip().endswith(".mp4")]
+                  if original_re.search(x.strip())]
         # An adb transport failure also yields an empty listing,
         # but the listing never ran (issue #155 R13): the absence
         # headline below is reserved for a listing that actually
@@ -406,7 +414,8 @@ def main() -> int:
                         "broken, the save is unproven, "
                         "not disproven")
         if not newest:
-            return fail("no dcr_*.mp4 in the device app cache to pull")
+            return fail("no original recording (StoryCam_*.mp4 / dcr_*.mp4) "
+                        "in the device app cache to pull")
         note(f"device cache newest: {newest[0]}")
         if not pull(newest[0], local_name):
             return fail(f"could not pull {newest[0]}")
