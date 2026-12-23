@@ -2045,6 +2045,23 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     }
   }
 
+  /// Open one of the two hardcoded trust links from Settings
+  /// (lever 53): the privacy policy, or the GitHub issues page for
+  /// reporting a problem (a GitHub account is required there — no
+  /// support email is claimed). The native side allowlists exactly
+  /// these two URLs. Failure (no browser) sets status instead of
+  /// crashing, same pattern as _shareStoryCam.
+  Future<void> _openTrustLink(String url) async {
+    try {
+      await _shareChannel.invokeMethod<void>('openUrl', {'url': url});
+    } catch (e) {
+      _error = '$e';
+      _update(() {
+        _status = 'Could not open link. See settings for details.';
+      });
+    }
+  }
+
   /// Share the just-recorded video (issue #14). Idempotent: _lastVideo is
   /// never consumed — a second tap re-opens the sheet with the same file;
   /// it is replaced only by the next _stop(). The caption pipeline is
@@ -3021,6 +3038,24 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
                   key: const Key('share-storycam'),
                   onPressed: () => unawaited(_shareStoryCam()),
                   child: const Text('Share StoryCam'),
+                ),
+                TextButton(
+                  key: const Key('privacy-policy'),
+                  onPressed: () => unawaited(_openTrustLink(
+                      'https://dzianisv.github.io/dual_cameras/privacy.html')),
+                  child: const Text('Privacy policy'),
+                ),
+                TextButton(
+                  key: const Key('report-problem'),
+                  onPressed: () => unawaited(_openTrustLink(
+                      'https://github.com/dzianisv/dual_cameras/issues')),
+                  child: const Text('Report a problem'),
+                ),
+                TextButton(
+                  key: const Key('open-source-licenses'),
+                  onPressed: () => showLicensePage(
+                      context: context, applicationName: 'StoryCam'),
+                  child: const Text('Open-source licenses'),
                 ),
               ],
             ),
