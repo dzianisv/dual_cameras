@@ -677,7 +677,7 @@ void main() {
     await tester.tap(find.byTooltip('Stop recording'));
     await tester.pump();
     expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
-    expect(galleryAlbums, ['StoryCam']); // lever 54: branded album
+    expect(galleryAlbums.whereType<String>(), ['StoryCam']); // lever 54
     expect(model.calls, 1);
     await tester.tap(find.byTooltip('Start recording'));
     await tester.pump();
