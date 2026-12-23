@@ -45,4 +45,5 @@ Ships in the next release cut after 0.5.28 (vc35, production staged
 Any new share site must put `ShareChannel.SHARE_TEXT` on the intent
 (or record why not here). Grep check:
 `grep -rn EXTRA_TEXT packages/dual_cameras/example/android` should
-return both share sites plus the constant definition.
+return both share sites; `grep -rn SHARE_TEXT` adds the constant
+definition in `ShareChannel.kt`.
