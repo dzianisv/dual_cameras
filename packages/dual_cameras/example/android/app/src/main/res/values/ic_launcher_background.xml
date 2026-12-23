@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Sampled from the icon art corners (docs/play-assets/storycam-icon-512.png). -->
+    <color name="ic_launcher_background">#0D0B35</color>
+</resources>
