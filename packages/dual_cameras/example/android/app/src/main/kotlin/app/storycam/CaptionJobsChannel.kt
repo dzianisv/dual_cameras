@@ -376,6 +376,7 @@ object CaptionJobsChannel {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeFor(file)
                 putExtra(Intent.EXTRA_STREAM, contentUri(activity, file))
+                putExtra(Intent.EXTRA_TEXT, ShareChannel.SHARE_TEXT)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             activity.startActivity(Intent.createChooser(intent, "Share video"))

@@ -45,6 +45,16 @@ import java.io.File
  */
 object ShareChannel {
     const val NAME = "dual_cameras_example/share"
+
+    // Lever 43: editable attribution line on every share intent. The
+    // video itself stays watermark-free; targets that show text let
+    // the user edit or delete this before sending. The referrer makes
+    // share-driven installs attributable in Play Console
+    // (utm_source=share), like the website CTA referrers (lever 42).
+    const val SHARE_TEXT =
+        "Recorded with StoryCam — front & back camera at once: " +
+            "https://play.google.com/store/apps/details?id=app.storycam" +
+            "&referrer=utm_source%3Dshare%26utm_medium%3Dvideo"
     private const val TAG = "Share"
     private const val DELETE_REQUEST_CODE = 9101
 
@@ -144,6 +154,7 @@ object ShareChannel {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mime
                 putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_TEXT, SHARE_TEXT)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             activity.startActivity(Intent.createChooser(intent, "Share video"))
