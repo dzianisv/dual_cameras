@@ -1193,6 +1193,7 @@ void main() {
     permissions[1] = 4; // camera: PermissionStatus.permanentlyDenied
     permissions[7] = 4; // microphone: permanentlyDenied
     var cameraMicRequests = 0;
+    var settingsOpened = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('flutter.baseflow.com/permissions/methods'),
@@ -1207,6 +1208,10 @@ void main() {
       if (call.method == 'checkPermissionStatus') {
         return permissions[call.arguments as int] ?? 0;
       }
+      if (call.method == 'openAppSettings') {
+        settingsOpened++;
+        return true;
+      }
       return null;
     });
     await tester.pumpWidget(DemoApp(modelManager: model, backgroundCaptions: false));
@@ -1216,6 +1221,21 @@ void main() {
         findsOneWidget);
     expect(find.byTooltip('Open camera'), findsOneWidget);
     expect(find.byType(Texture), findsNothing);
+    // Lever 44: the tap opens device settings instead of re-prompting or
+    // dead-ending on the same status.
+    await tester.tap(find.byTooltip('Open camera'));
+    await tester.pumpAndSettle();
+    expect(settingsOpened, 1);
+    expect(cameraMicRequests, 0);
+    // Granted in settings while backgrounded: resume opens the camera
+    // with no further tap.
+    permissions[1] = 1;
+    permissions[7] = 1;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Ready to tell your story'), findsOneWidget);
+    expect(find.byType(Texture), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

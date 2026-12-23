@@ -205,6 +205,9 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   final DualCameraController _controller = DualCameraController();
   CameraCapabilities? _caps;
   String _status = 'Checking camera support…';
+  // Lever 44: camera/mic permanently denied — the capture button opens
+  // device settings instead of re-running a start that cannot prompt.
+  bool _permissionPermanentlyDenied = false;
   String? _error;
   bool _busy = false;
   Future<void>? _cameraOperation;
@@ -647,7 +650,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         }
         if (_wasBackgrounded) {
           _wasBackgrounded = false;
-          unawaited(_resumeCamera());
+          if (_controller.value.isInitialized) {
+            unawaited(_resumeCamera());
+          } else if (_caps?.isSupported == true && !_busy) {
+            // Lever 44: never opened (e.g. permission granted in device
+            // settings while backgrounded) — open now instead of leaving
+            // the empty preview until a manual tap.
+            unawaited(_start());
+          }
         }
         break;
       case AppLifecycleState.inactive:
@@ -1114,8 +1124,11 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         if (!cameraStatus.isGranted || !micStatus.isGranted) {
           if (cameraStatus.isPermanentlyDenied ||
               micStatus.isPermanentlyDenied) {
-            _update(() => _status =
-                'Camera and microphone access required. Allow access in device settings, then try again.');
+            _update(() {
+              _permissionPermanentlyDenied = true;
+              _status =
+                  'Camera and microphone access required. Tap Open camera to allow access in device settings.';
+            });
             return;
           }
           final granted =
@@ -1125,10 +1138,19 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           micStatus = granted[Permission.microphone] ?? micStatus;
         }
         if (!cameraStatus.isGranted || !micStatus.isGranted) {
-          _update(() => _status =
-              'Camera and microphone access required. Allow access in device settings, then try again.');
+          // A denial can turn permanent in the request itself (second
+          // denial): route the next tap to settings, same as above.
+          final permanent = cameraStatus.isPermanentlyDenied ||
+              micStatus.isPermanentlyDenied;
+          _update(() {
+            _permissionPermanentlyDenied = permanent;
+            _status = permanent
+                ? 'Camera and microphone access required. Tap Open camera to allow access in device settings.'
+                : 'Camera and microphone access required. Tap Open camera to try again.';
+          });
           return;
         }
+        _permissionPermanentlyDenied = false;
         await _cameraCommand(() => _controller.initialize(
             layout: _layout(), resolution: _settings.videoQuality));
         if (!mounted) return;
@@ -3020,7 +3042,9 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           onCapture: value.isInitialized
               ? _record
               : (_caps?.isSupported ?? false)
-                  ? _start
+                  ? (_permissionPermanentlyDenied
+                      ? () => unawaited(openAppSettings())
+                      : _start)
                   : null,
           onPhoto: ready ? _photo : null,
           onSwap: ready ? _swapPrimary : null,
