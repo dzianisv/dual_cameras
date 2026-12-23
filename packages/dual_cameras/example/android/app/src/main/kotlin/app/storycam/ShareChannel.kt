@@ -2,6 +2,7 @@ package app.storycam
 
 import android.app.Activity
 import android.app.RecoverableSecurityException
+import android.content.ActivityNotFoundException
 import android.content.ContentUris
 import android.content.Intent
 import android.net.Uri
@@ -23,6 +24,9 @@ import java.io.File
  *   the `video` wildcard when the extension is not .mp4), EXTRA_STREAM
  *   = FileProvider content URI, FLAG_GRANT_READ_URI_PERMISSION, wrapped
  *   in Intent.createChooser.
+ * - `openUrl {url}` -> fires ACTION_VIEW for exactly two hardcoded
+ *   trust links (lever 53: privacy policy, GitHub issues); any other
+ *   URL is rejected, so this never becomes a general URL opener.
  * - `deleteVideo {path}` -> deletes the cache file AND the gallery row
  *   Gal saved for it (issue #50): the gallery row is resolved by
  *   MediaStore DISPLAY_NAME lookup (see findGalleryRow, A-F1) and
@@ -67,6 +71,14 @@ object ShareChannel {
             "https://play.google.com/store/apps/details?id=app.storycam" +
             "&referrer=utm_source%3Dshare%26utm_medium%3Dapp"
     private const val TAG = "Share"
+
+    // Lever 53: the only URLs openUrl will ever open. Hardcoded
+    // allowlist — the Dart side passes the same two literals, and
+    // anything else is rejected natively.
+    private val ALLOWED_URLS = setOf(
+        "https://dzianisv.github.io/dual_cameras/privacy.html",
+        "https://github.com/dzianisv/dual_cameras/issues",
+    )
     private const val DELETE_REQUEST_CODE = 9101
 
     // Pending delete awaiting the system confirmation (issue #50): the
@@ -80,6 +92,7 @@ object ShareChannel {
         when (call.method) {
             "shareVideo" -> shareVideo(activity, call, result)
             "shareApp" -> shareApp(activity, result)
+            "openUrl" -> openUrl(activity, call, result)
             "deleteVideo" -> deleteVideo(activity, call, result)
             else -> result.notImplemented()
         }
@@ -190,6 +203,25 @@ object ShareChannel {
             Log.e(TAG, "share app failed", t)
             result.error(
                 "share_failed", t.message ?: t.javaClass.simpleName, null)
+        }
+    }
+
+    private fun openUrl(
+        activity: Activity,
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
+        val url = call.argument<String>("url")
+        if (url == null || url !in ALLOWED_URLS) {
+            return result.error("open_failed", "url not allowed: $url", null)
+        }
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            result.success(null)
+        } catch (e: ActivityNotFoundException) {
+            Log.e(TAG, "open url failed for $url", e)
+            result.error(
+                "open_failed", e.message ?: e.javaClass.simpleName, null)
         }
     }
 

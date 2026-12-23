@@ -1906,14 +1906,18 @@ void main() {
 
   // Lever 45: Settings carries a manual Rate / Share StoryCam path —
   // the automatic prompt is quota-throttled and reviews are still 0.
+  // Lever 53: the same About block carries the trust links — privacy
+  // policy, report a problem (GitHub issues), open-source licenses.
   testWidgets('T1b settings About block rates and shares the app',
       (tester) async {
     final review = FakeReviewPrompt();
     final shareCalls = <String>[];
+    final shareArguments = <Object?>[];
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('dual_cameras_example/share'), (call) async {
       shareCalls.add(call.method);
+      shareArguments.add(call.arguments);
       return null;
     });
     addTearDown(() => TestDefaultBinaryMessengerBinding.instance
@@ -1939,6 +1943,28 @@ void main() {
     await tester.tap(find.byKey(const Key('share-storycam')));
     await tester.pumpAndSettle();
     expect(shareCalls, ['shareApp']);
+    await tester.ensureVisible(find.byKey(const Key('privacy-policy')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('privacy-policy')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('report-problem')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('report-problem')));
+    await tester.pumpAndSettle();
+    expect(shareCalls, ['shareApp', 'openUrl', 'openUrl']);
+    expect(shareArguments, [
+      null,
+      {'url': 'https://dzianisv.github.io/dual_cameras/privacy.html'},
+      {'url': 'https://github.com/dzianisv/dual_cameras/issues'},
+    ]);
+    await tester.ensureVisible(find.byKey(const Key('open-source-licenses')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('open-source-licenses')));
+    // Not pumpAndSettle: LicensePage loads the registry async and may
+    // show an indeterminate indicator while it does.
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byType(LicensePage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
