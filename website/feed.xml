@@ -1,0 +1,187 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
+  <title>StoryCam guides</title>
+  <subtitle>Guides for recording the front and back cameras at the same time on Android, with on-device captions in Russian and English only. StoryCam is free, with no ads and no watermark.</subtitle>
+  <link href="https://dzianisv.github.io/dual_cameras/blog/" rel="alternate" type="text/html"/>
+  <link href="https://dzianisv.github.io/dual_cameras/feed.xml" rel="self" type="application/atom+xml"/>
+  <id>https://dzianisv.github.io/dual_cameras/feed.xml</id>
+  <updated>2026-12-16T00:00:00Z</updated>
+  <author><name>Den</name><uri>https://github.com/dzianisv</uri></author>
+  <icon>https://dzianisv.github.io/dual_cameras/assets/icon-192.png</icon>
+  <entry>
+    <title xml:lang="ru">Видеоблог путешествий: вы и город в одном видео — влог с двух камер</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/videoblog-puteshestviy.html" rel="alternate" type="text/html" hreflang="ru"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/videoblog-puteshestviy.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="ru">Как снимать видеоблог путешествий без монтажа: StoryCam пишет фронтальную и заднюю камеру одновременно — город на весь экран, ваше лицо круглой вставкой, карта и название места вжигаются в ролик, субтитры собираются на телефоне. Бесплатно, без водяных знаков.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Record both sides of an interview with one phone</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/record-interview-both-sides-one-phone.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/record-interview-both-sides-one-phone.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="en">Two people, one phone between them: StoryCam records the front and back cameras at the same time, so the question and the answer land in one portrait video — with automatic captions in Russian and English, burned in on the phone. Free on Android.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="id">Cara merekam dengan kamera depan dan belakang sekaligus di Android</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/merekam-kamera-depan-dan-belakang-bersamaan-android.html" rel="alternate" type="text/html" hreflang="id"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/merekam-kamera-depan-dan-belakang-bersamaan-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="id">Langkah demi langkah di Android: periksa apakah ponsel mendukung kamera bersamaan, pasang StoryCam (gratis, tanpa iklan dan watermark), pilih tata letak, lalu rekam kamera depan dan belakang menjadi satu video potret — dengan takarir di perangkat hanya dalam bahasa Rusia dan Inggris.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="ru">Интервью на один телефон: оба собеседника в одном видео</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/intervyu-na-odin-telefon.html" rel="alternate" type="text/html" hreflang="ru"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/intervyu-na-odin-telefon.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="ru">Два человека и один телефон между ними: StoryCam пишет фронтальную и заднюю камеру одновременно, поэтому вопрос и ответ оказываются в одном вертикальном видео — с автоматическими субтитрами на русском и английском, прямо на телефоне. Бесплатно на Android.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">How to record with front and back cameras at the same time on Android</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/how-to-record-front-and-back-cameras-android.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/how-to-record-front-and-back-cameras-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="en">Step by step on Android: check your phone supports concurrent cameras, install StoryCam (free, no ads or watermark), pick a layout, and record front and back cameras into one portrait video — with on-device captions in Russian and English only.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="pt-BR">Como gravar com a câmera frontal e a traseira ao mesmo tempo no Android</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/gravar-camera-frontal-e-traseira-ao-mesmo-tempo-android.html" rel="alternate" type="text/html" hreflang="pt-BR"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/gravar-camera-frontal-e-traseira-ao-mesmo-tempo-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="pt-BR">Passo a passo no Android: confira se o seu celular aceita câmeras simultâneas, instale o StoryCam (grátis, sem anúncios e sem marca d'água), escolha um layout e grave a câmera frontal e a traseira em um só vídeo vertical, com legendas no aparelho apenas em russo e inglês, ainda não em português.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="es">Cómo grabar con la cámara frontal y trasera a la vez en Android</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/grabar-camara-frontal-y-trasera-a-la-vez-android.html" rel="alternate" type="text/html" hreflang="es"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/grabar-camara-frontal-y-trasera-a-la-vez-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="es">Paso a paso en Android: comprueba que tu teléfono admite cámaras simultáneas, instala StoryCam (gratis, sin anuncios ni marca de agua), elige un diseño y graba la cámara frontal y la trasera en un solo vídeo vertical, con subtítulos en el dispositivo solo en ruso e inglés, todavía no en español.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="de">Front- und Rückkamera gleichzeitig aufnehmen auf Android</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/front-und-rueckkamera-gleichzeitig-aufnehmen-android.html" rel="alternate" type="text/html" hreflang="de"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/front-und-rueckkamera-gleichzeitig-aufnehmen-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="de">Schritt für Schritt auf Android: prüfen, ob das Handy gleichzeitige Kameras unterstützt, StoryCam installieren (kostenlos, ohne Werbung und Wasserzeichen), Layout wählen und Front- und Rückkamera in ein Hochformat-Video aufnehmen — mit Untertiteln auf dem Gerät nur auf Russisch und Englisch.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="hi-Latn-IN">Front aur back camera ek saath record kaise karein Android par</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/front-aur-back-camera-ek-saath-record-kaise-karein-android.html" rel="alternate" type="text/html" hreflang="hi-Latn-IN"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/front-aur-back-camera-ek-saath-record-kaise-karein-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="hi-Latn-IN">Step by step Android guide: check karein ki phone concurrent cameras support karta hai ya nahi, StoryCam install karein (free, no ads, no watermark), layout choose karein, aur front + back camera ko ek portrait video mein record karein. On-device captions sirf Russian aur English mein hain, Hindi mein nahi.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Record front and back cameras for TikTok, Reels, and Shorts on Android</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/dual-camera-video-tiktok-reels-shorts-android.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/dual-camera-video-tiktok-reels-shorts-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="en">Record your face and the scene in one vertical Android video for TikTok, Reels, or Shorts: dual-camera layouts, captions burned in on the phone in Russian and English only, no watermark. Free.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Does your phone support front and back cameras at the same time?</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/dual-camera-compatibility-check-android.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/dual-camera-compatibility-check-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="en">Check in one minute whether your Android phone can record front and back cameras at the same time, why only one camera shows, and what single-camera fallback means. Captions in Russian and English only.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">BeReal-style dual-camera video: front and back at once</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/bereal-style-dual-camera-video.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="en">Like the BeReal idea — your face and what you are looking at in one shot — but as video: StoryCam records the front and back cameras at the same time into one portrait file, with on-device captions in Russian and English. Free on Android, no account, no feed.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Add a map to your video on Android: live map and place name, burned in</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/add-map-to-video-android.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/add-map-to-video-android.html</id>
+    <published>2026-12-16T00:00:00Z</published>
+    <updated>2026-12-16T00:00:00Z</updated>
+    <summary xml:lang="en">Record front and back cameras on Android with a live map corner and place name burned into the finished video — no GPX import, no editor. Captions in Russian and English only.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="ru">Запись с двух камер одновременно: фронтальная и задняя в одном видео</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/zapis-s-dvuh-kamer.html" rel="alternate" type="text/html" hreflang="ru"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/zapis-s-dvuh-kamer.html</id>
+    <published>2026-12-15T00:00:00Z</published>
+    <updated>2026-12-15T00:00:00Z</updated>
+    <summary xml:lang="ru">Как снимать фронтальной и задней камерой одновременно в одно видео: StoryCam записывает обе камеры сразу, добавляет автосубтитры на русском прямо на телефоне и карту места. Бесплатно, без водяных знаков, на Android.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="ru">Видео с велопрогулки: трасса и ваше лицо в одном дубле — экшн-видео с двух камер</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/video-s-veloprogulki.html" rel="alternate" type="text/html" hreflang="ru"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/video-s-veloprogulki.html</id>
+    <published>2026-12-15T00:00:00Z</published>
+    <updated>2026-12-15T00:00:00Z</updated>
+    <summary xml:lang="ru">Как снять видео с велопрогулки или пробежки без экшн-камеры: StoryCam пишет фронтальную и заднюю камеру одновременно — трасса на весь экран, ваше лицо круглой вставкой, карта и название места вжигаются в ролик. Бесплатно, без водяных знаков.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="ru">Видео-реакция: ваше лицо и сцена в одном дубле — картинка в картинке без монтажа</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/video-reaktsiya-kartinka-v-kartinke.html" rel="alternate" type="text/html" hreflang="ru"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/video-reaktsiya-kartinka-v-kartinke.html</id>
+    <published>2026-12-15T00:00:00Z</published>
+    <updated>2026-12-15T00:00:00Z</updated>
+    <summary xml:lang="ru">Как снять видео-реакцию без второго телефона и монтажного приложения: StoryCam пишет фронтальную и заднюю камеру одновременно — ваше лицо круглой вставкой поверх сцены, в одном вертикальном видео. Бесплатно, без водяных знаков.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="ru">Автосубтитры на видео офлайн: русские субтитры прямо на телефоне</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/avtosubtitry-na-video.html" rel="alternate" type="text/html" hreflang="ru"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/avtosubtitry-na-video.html</id>
+    <published>2026-12-15T00:00:00Z</published>
+    <updated>2026-12-15T00:00:00Z</updated>
+    <summary xml:lang="ru">Как добавить субтитры на видео без загрузки в облако: StoryCam распознаёт русскую и английскую речь моделью Whisper прямо на телефоне и вжигает автосубтитры в ролик. Офлайн, без аккаунта, бесплатно, без водяных знаков.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Sports and action videos: the trail and your face in one take</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/dual-camera-sports-action-video.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/dual-camera-sports-action-video.html</id>
+    <published>2026-12-09T00:00:00Z</published>
+    <updated>2026-12-09T00:00:00Z</updated>
+    <summary xml:lang="en">Film the ride and your face at the same time: StoryCam records the front and back cameras into one portrait video, with a live map and place name burned in. No action camera, no second phone, no editing. Free on Android.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Reaction videos: your face and the scene in one take</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/reaction-videos-front-back-camera.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/reaction-videos-front-back-camera.html</id>
+    <published>2026-12-02T00:00:00Z</published>
+    <updated>2026-12-02T00:00:00Z</updated>
+    <summary xml:lang="en">Film a reaction video without a second phone or an editing app: StoryCam records your face and the scene at the same time into one portrait video, with live filters and on-device captions. Free on Android.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">Automatic captions on your videos, offline — in Russian and English</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/offline-captions-russian-english.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/offline-captions-russian-english.html</id>
+    <published>2026-11-24T00:00:00Z</published>
+    <updated>2026-11-24T00:00:00Z</updated>
+    <summary xml:lang="en">Add subtitles to your videos without uploading them anywhere: StoryCam burns on-device captions in Russian and English into the video, with karaoke highlighting, no account, no internet needed after the one-time model download. Free on Android.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">I went traveling and wanted to vlog for my family — so I built the camera app I needed</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/travel-vlog-story.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/travel-vlog-story.html</id>
+    <published>2026-11-16T00:00:00Z</published>
+    <updated>2026-11-16T00:00:00Z</updated>
+    <summary xml:lang="en">I was traveling and wanted to send my family videos where they could see my face and the place at the same time. No free camera app recorded the front and back cameras together, so I built StoryCam — free on Android, with on-device captions in Russian and English.</summary>
+  </entry>
+  <entry>
+    <title xml:lang="en">How to record the front and back camera at the same time</title>
+    <link href="https://dzianisv.github.io/dual_cameras/blog/dual-camera-recording-guide.html" rel="alternate" type="text/html" hreflang="en"/>
+    <id>https://dzianisv.github.io/dual_cameras/blog/dual-camera-recording-guide.html</id>
+    <published>2026-11-16T00:00:00Z</published>
+    <updated>2026-11-16T00:00:00Z</updated>
+    <summary xml:lang="en">Record the front and back cameras at the same time into one video with StoryCam: pick a layout, tap to swap, add a filter, captions in Russian and English, and a map burned into the video. Free on Android.</summary>
+  </entry>
+</feed>
