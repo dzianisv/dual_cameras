@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
@@ -56,6 +57,19 @@ class MainActivity : FlutterActivity() {
         ).setMethodCallHandler { call, result ->
             StorageChannel.handle(call, result)
         }
+        // Play in-app update, flexible only (lever 63): consent +
+        // background download via UpdateChannel; install states stream
+        // on the event channel.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            UpdateChannel.NAME,
+        ).setMethodCallHandler { call, result ->
+            UpdateChannel.handle(this, call, result)
+        }
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            UpdateChannel.EVENTS_NAME,
+        ).setStreamHandler(UpdateChannel.streamHandler)
         // Test-only probe for the camera-flow instrumentation test
         // (issue #79, Track B step 2): MediaStore query + screenshot
         // save. No product code calls this channel.
@@ -79,5 +93,15 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
         ShareChannel.onActivityResult(this, requestCode, resultCode)
+        // Play update consent dialog (lever 63): resolves the pending
+        // startFlexible result with accepted/declined/failed.
+        UpdateChannel.onActivityResult(requestCode, resultCode)
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        // Lever 63: unregister the Play install-state listener and drop
+        // pending update callbacks before the engine goes away.
+        UpdateChannel.detach()
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 }
