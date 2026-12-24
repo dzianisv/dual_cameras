@@ -101,3 +101,27 @@ Play state stated as 0.5.28 staged 20%. No SEO article/locale;
 pcqpcq/fluttergems channels stay held (Total impressions
 ~188/day, above the 131–174/day cooling band). Tools/docs
 only — no app code, no release cut; test-count delta 0.
+
+## Live readback (2026-12-24)
+
+Verify run 51616314155 on the PR branch (head `8ce0fb6`),
+SUCCESS. Live values:
+
+- `contactEmail: 'vibeteaichnologies@gmail.com'` — correct.
+- `contactPhone: ''` — empty (optional, left as is).
+- `contactWebsite: ''` — **empty: proven gap.** The listing
+  shows no website link at the trust-check moment.
+- `defaultLanguage: 'en-US'` — correct.
+- Promo video: absent in all 7 locales (`video=-`).
+- Same run: screenshots match bundle in 7 locales, production
+  0.5.28 vc35 inProgress userFraction 0.2, reviews 0.
+
+Fix executed under the Stage 2 binding conditions:
+`tools/update_play_listing.py --details-only
+--contact-website https://dzianisv.github.io/dual_cameras/`
+(GET-merge-preserve of email/phone/defaultLanguage, validate,
+commit, readback asserting website set and other fields
+unchanged), dispatched via the gated `mode=details` input on
+`update-play-listing.yml` (default `listings` behavior
+unchanged). Readback result recorded in the verdict comment
+on #139.
