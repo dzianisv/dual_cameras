@@ -1748,7 +1748,7 @@ void main() {
     ]) {
       expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
     }
-    ui.SemanticsData dataOf(String label) =>
+    dataOf(String label) =>
         tester.getSemantics(find.bySemanticsLabel(label)).getSemanticsData();
     final map = dataOf('Map');
     expect(map.flagsCollection.isButton, isTrue);
