@@ -94,7 +94,7 @@ Scheme (lever 45 guard): `utm_source` = surface, `utm_medium` = variant,
 
 | Surface | utm_source | utm_medium | utm_campaign | Evidence |
 |---|---|---|---|---|
-| Website Play CTA anchors | `website` | `cta` | page slug (below) | lever 42; `website/index.html`, `website/storycam.html`, `website/blog/*.html`, `website/privacy.html` (`privacy`), `website/latest.html` (`latest`), `website/blog/index.html` (`blog-hub`) |
+| Website Play CTA anchors | `website` | `cta` | page slug (below) | lever 42; `website/index.html`, `website/storycam.html`, `website/blog/*.html`, `website/privacy.html` (`privacy`), `website/latest.html` (`latest`), `website/blog/index.html` (`blog-hub`), `website/404.html` (`404`) |
 | Website Web Share button | `website` | `share` | `home` / `storycam` | lever 61; `data-share-storycam` in `website/index.html` / `website/storycam.html`, `website/assets/share.js` |
 | Desktop QR code | `website` | `qr` | `home` | lever 59; `website/assets/play-qr.png` |
 | Shared-video text | `share` | `video` | — (absent) | lever 43; `ShareChannel.SHARE_TEXT` |
@@ -104,8 +104,8 @@ Closed value sets at base:
 
 - `utm_source` ∈ {`website`, `share`}
 - `utm_medium` ∈ {`cta`, `share`, `qr`, `video`, `app`}
-- `utm_campaign` ∈ 27 page slugs: `home`, `storycam`, `privacy`,
-  `blog-hub`, `latest`, and the 22 blog slugs `add-map-to-video-android`,
+- `utm_campaign` ∈ 28 page slugs: `home`, `storycam`, `privacy`,
+  `blog-hub`, `latest`, `404`, and the 22 blog slugs `add-map-to-video-android`,
   `avtosubtitry-na-video`, `bereal-style-dual-camera-video`,
   `dual-camera-compatibility-check-android`, `dual-camera-recording-guide`,
   `dual-camera-sports-action-video`,
@@ -202,9 +202,15 @@ mirroring `UpdateChannel.kt`. No pub dependency.
 
 - `Analytics.init()` gains no new await on the startup path. After the
   existing initializer + version/install-source resolution, init:
-  1. Loads persisted state once; if campaign fields are persisted, sets
-     the in-memory campaign properties immediately — so every event from
-     the first frame onward carries them on all later launches.
+  1. Loads persisted state once; persisted campaign fields are
+     **re-validated against the §Privacy allowlists on load** before
+     anything attaches them — a hand-edited, restored, or older-build
+     state file can never inject a non-allowlisted value into an event
+     or back into persisted state. Valid fields set the in-memory
+     campaign properties immediately, so every event from the first
+     frame onward carries them on all later launches; invalid fields
+     are dropped in memory and scrubbed from the state file on the next
+     main-isolate save.
   2. If resolution is still needed (below), starts it **unawaited** and
      stores the future in a static `_referrerResolution` for `appOpen`
      to await.
@@ -223,8 +229,10 @@ mirroring `UpdateChannel.kt`. No pub dependency.
   under cap, and this isolate is allowed to resolve (next bullet).
 - Background isolate: `runCaptionJob` calls
   `Analytics.init(resolveInstallReferrer: false)`. Init still loads
-  persisted campaign fields (so background `captions_done` carries them)
-  but never touches the channel — the headless engine has no
+  persisted campaign fields — re-validated on load exactly as in the
+  main isolate, dropped in memory if non-allowlisted, never written
+  back from here — so background `captions_done` carries them, but
+  never touches the channel — the headless engine has no
   `MainActivity` registration and would only get `MissingPluginException`.
   The background isolate never writes referrer state, so it cannot race
   the main isolate's writes.
@@ -281,7 +289,13 @@ Semantics:
 - Transient (`service_unavailable`, `service_disconnected`,
   `developer_error`, `timeout`, `error`, channel exception): no terminal
   status; retry next launch until `attempts` reaches **5**, then persist
-  `status: unavailable`, terminal. `developer_error` counts as transient
+  `status: unavailable`, terminal. Crash hole closed explicitly: the
+  attempt count is persisted *before* the channel call, so a crash on
+  the 5th attempt leaves `attempts: 5` with no terminal status — on
+  init, `attempts >= 5` with no persisted terminal status is itself
+  terminal: persist `status: unavailable`, report `unavailable` (never
+  `pending` forever), and make no channel call. The same init check
+  covers any state file that arrives at/over cap without a status. `developer_error` counts as transient
   so a fixed build gets fresh attempts only via the remaining budget —
   deliberate: it should never occur, and if it does, 5 launches of data
   loss beats an infinite retry.
@@ -304,10 +318,13 @@ Semantics:
 Only allowlisted `utm_source` / `utm_medium` / `utm_campaign` values may
 persist or leave the device. Raw referrer, click/install timestamps,
 click IDs (`gclid` etc.), and arbitrary parameters never persist, never
-leave, never log. Sanitization runs **twice**: natively before crossing
+leave, never log. Sanitization runs **three times**: natively before crossing
 the channel (raw string never leaves the Kotlin object), and again in
 Dart before persistence (authoritative for what is stored/sent; also what
-the Dart tests pin down). Both sides implement this exact table; a change
+the Dart tests pin down), and a third time in Dart on every state-file
+load before persisted fields attach to events or are saved again —
+persisted state is untrusted input (hand edits, backup restore,
+future/older builds). Both sides implement this exact table; a change
 to one without the other is a defect.
 
 - Native parse: referrer longer than 512 chars → drop all fields
@@ -323,8 +340,9 @@ to one without the other is a defect.
 - Validation (both sides, identical):
   - `utm_source` ∈ {`website`, `share`}
   - `utm_medium` ∈ {`cta`, `share`, `qr`, `video`, `app`}
-  - `utm_campaign` ∈ the 27-slug closed set above **and** matches
-    `^[a-z0-9][a-z0-9-]{0,63}$` (max 64; longest real slug is 58).
+  - `utm_campaign` ∈ the 28-slug closed set above **and** matches
+    `^[a-z0-9][a-z0-9-]{0,63}$` (max 64; longest real slug is 58;
+    digit-first is allowed so the live `404` campaign validates).
     Closed set is the privacy boundary — a future blog slug or channel
     (e.g. held pcqpcq/fluttergems tags) is dropped until the allowlist is
     extended in the same change that starts emitting the tag. That
@@ -333,7 +351,7 @@ to one without the other is a defect.
     keys from the channel result; status strings outside the known set
     are treated as transient `error`.
 - Consequence: PostHog cardinality is bounded by construction
-  (2 × 5 × 27 worst case, far fewer real combinations), values are
+  (2 × 5 × 28 worst case, far fewer real combinations), values are
   our own published tags, and no user-supplied string can reach PostHog
   or disk through this path. A hand-crafted referrer (anyone can build a
   tagged Play link) can only claim one of our own buckets — acceptable
@@ -394,7 +412,10 @@ so form, policy, and build agree (lever-38 rule).
 3. Sideload / iOS / no-key build → no channel call, no state change
    beyond today's behavior; no-key build still writes no state file.
 4. Transient failure → status `pending`, retry next launch, terminal
-   `unavailable` after 5 attempts; `feature_not_supported` → terminal
+   `unavailable` after 5 attempts — including a crash after the 5th
+   attempt was persisted but before its result was (init over
+   `attempts >= 5` with no terminal status persists/reports
+   `unavailable`, no channel call); `feature_not_supported` → terminal
    `unsupported` after 1.
 5. Malicious/malformed referrer (extra params, click IDs, duplicates,
    double-encoding, oversized, unknown source/medium/campaign) → only
@@ -426,14 +447,18 @@ count at +4.
    only allowlisted fields in events **and** in the persisted
    `analytics_state.json` bytes (assert the raw file contains no dropped
    value).
-2. **Persistence + terminal semantics** (AC1, AC2, AC4): attributed
+2. **Persistence + terminal semantics** (AC1, AC2, AC4, AC5): attributed
    resolution persists; fresh `resetForTest` + init over same state dir
    attaches campaign without calling the resolver again;
-   `organic_or_untagged` and `unsupported` likewise terminal.
+   `organic_or_untagged` and `unsupported` likewise terminal. A
+   hand-edited state file carrying non-allowlisted campaign values
+   attaches none of them on load and the next save scrubs them.
 3. **Retry cap** (AC4): transient statuses across simulated launches
    increment attempts, `app_open` status `pending`, 5th failure →
    `unavailable` and resolver not called on the 6th launch; attempt
-   count survives a resolver that throws / times out.
+   count survives a resolver that throws / times out. Crash case: init
+   over a pre-seeded state file with `attempts: 5` and no terminal
+   status persists/reports `unavailable` and never calls the resolver.
 4. **Precedence + all-events + background shape** (AC1, AC6): caller
    properties attempting to spoof reserved keys lose; campaign fields
    present on representative events incl. `model_download_failed`;
