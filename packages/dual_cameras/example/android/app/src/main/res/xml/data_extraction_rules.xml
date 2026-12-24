@@ -11,7 +11,7 @@
      on a new phone. Exclude only the model from cloud backup; it
      re-downloads on first use, hash-verified.
 
-     No <device-transfer> section: the platform default transfers
+     No device-transfer section: the platform default transfers
      everything device-to-device, model included, so a new phone
      skips the 162 MB re-download. Recordings are not in the data
      dir (gallery + cache), so nothing user-created is affected. -->
