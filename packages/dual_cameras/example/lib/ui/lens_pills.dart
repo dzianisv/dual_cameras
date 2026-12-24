@@ -36,7 +36,16 @@ class LensPills extends StatelessWidget {
           for (final lens in lenses)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: GestureDetector(
+              // Lever 72: selected was white-pill visual only; expose
+              // button role, selected state, and tap action to TalkBack.
+              child: Semantics(
+                container: true,
+                button: true,
+                selected: selectedRatio == lens.ratio,
+                label: '${lens.label} lens',
+                onTap: () => onSelected(lens.ratio),
+                child: ExcludeSemantics(
+                  child: GestureDetector(
                 key: ValueKey('lens-${lens.label}'),
                 onTap: () => onSelected(lens.ratio),
                 behavior: HitTestBehavior.opaque,
@@ -61,6 +70,8 @@ class LensPills extends StatelessWidget {
                           : FontWeight.w500,
                       fontSize: 15,
                     ),
+                  ),
+                ),
                   ),
                 ),
               ),
