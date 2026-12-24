@@ -19,5 +19,13 @@
   "background_color": "#0D0B35",
   "start_url": ".",
   "scope": ".",
-  "display": "minimal-ui"
+  "display": "minimal-ui",
+  "prefer_related_applications": true,
+  "related_applications": [
+    {
+      "platform": "play",
+      "id": "app.storycam",
+      "url": "https://play.google.com/store/apps/details?id=app.storycam"
+    }
+  ]
 }

@@ -193,6 +193,7 @@
   .btn svg { width: 17px; height: 17px; fill: currentColor; }
   .btn.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
   .btn.ghost:hover { border-color: var(--ink); opacity: 1; }
+  .btn[hidden] { display: none; }
   .ghlink {
     display: inline-flex; align-items: center; gap: 8px; font-size: 14.5px; font-weight: 600;
     color: var(--ink); padding: 8px 14px; border: 1px solid var(--line); border-radius: 9px;
@@ -564,6 +565,7 @@ cam.<span class="f">swapPrimary</span>();              <span class="c">// flip l
     </div>
     <div class="cta" style="margin-top:0">
       <a class="btn" href="https://play.google.com/store/apps/details?id=app.storycam&amp;referrer=utm_source%3Dwebsite%26utm_medium%3Dcta%26utm_campaign%3Dhome" target="_blank" rel="noopener">Get StoryCam on Google Play</a>
+      <button class="btn ghost" type="button" data-install-prompt hidden style="font-family:inherit;cursor:pointer">Install StoryCam</button>
       <a class="btn ghost" href="storycam.html">StoryCam app page</a>
       <a class="btn ghost" href="https://github.com/dzianisv/dual_cameras/releases" target="_blank" rel="noopener">Download APK on GitHub</a>
     </div>
@@ -644,5 +646,6 @@ cam.<span class="f">swapPrimary</span>();              <span class="c">// flip l
     } catch (e) {}
   });
 </script>
+<script src="assets/install-prompt.js" defer></script>
 </body>
 </html>
