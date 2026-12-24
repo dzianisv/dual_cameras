@@ -15,6 +15,7 @@ import 'package:dual_cameras_example/map/camera_settings.dart';
 import 'package:dual_cameras_example/map/map_location.dart';
 import 'package:dual_cameras_example/map/place_name.dart';
 import 'package:dual_cameras_example/review_prompt.dart';
+import 'package:dual_cameras_example/update_prompt.dart';
 import 'package:dual_cameras_example/ui/filter_slider.dart';
 import 'package:dual_cameras_example/ui/map_circle.dart';
 import 'package:dual_cameras_platform_interface/dual_cameras_platform_interface.dart';
@@ -201,6 +202,72 @@ class FakeReviewPrompt implements ReviewPrompt {
     storeListings++;
   }
 }
+
+/// Lever 63: Play in-app update behind the facade seam. Defaults to
+/// "no update"; tests set [checkResult]/[startOutcome] and count
+/// calls, and drive install states through [emit].
+class FakeUpdatePrompt implements UpdatePrompt {
+  UpdateCheck checkResult = const UpdateCheck(
+    availability: UpdateAvailability.notAvailable,
+    flexibleAllowed: false,
+    availableVersionCode: 0,
+    priority: 0,
+    installStatus: UpdateInstallStatus.unknown,
+  );
+  Object? checkError;
+  Completer<UpdateCheck>? checkGate;
+  UpdateStartOutcome startOutcome = UpdateStartOutcome.accepted;
+  bool completeResult = true;
+  int checks = 0;
+  int starts = 0;
+  int completes = 0;
+  final _states = StreamController<UpdateInstallStatus>.broadcast();
+
+  void emit(UpdateInstallStatus status) => _states.add(status);
+
+  @override
+  bool get isSupported => true;
+
+  @override
+  Future<UpdateCheck> check() async {
+    checks++;
+    final gate = checkGate;
+    if (gate != null) return gate.future;
+    final error = checkError;
+    if (error != null) throw error;
+    return checkResult;
+  }
+
+  @override
+  Future<UpdateStartOutcome> startFlexible() async {
+    starts++;
+    return startOutcome;
+  }
+
+  @override
+  Future<bool> completeUpdate() async {
+    completes++;
+    return completeResult;
+  }
+
+  @override
+  Stream<UpdateInstallStatus> get installStates => _states.stream;
+}
+
+/// An available flexible update for [version] (lever 63 tests).
+UpdateCheck availableUpdate({
+  int version = 36,
+  int priority = 0,
+  UpdateAvailability availability = UpdateAvailability.available,
+  UpdateInstallStatus installStatus = UpdateInstallStatus.unknown,
+}) =>
+    UpdateCheck(
+      availability: availability,
+      flexibleAllowed: true,
+      availableVersionCode: version,
+      priority: priority,
+      installStatus: installStatus,
+    );
 
 class FakeCamera extends DualCamerasPlatform with MockPlatformInterfaceMixin {
   final eventController = StreamController<DualCameraEvent>.broadcast();
@@ -545,6 +612,8 @@ void main() {
       CameraSettingsStore? cameraSettingsStore,
       PlaceNameService? placeNameService,
       ReviewPrompt? reviewPrompt,
+      UpdatePrompt? updatePrompt,
+      UpdatePromptStore? updatePromptStore,
       Future<void> Function(File file)? deleteFile,
       Transcriber? transcriber}) async {
     await tester.pumpWidget(DemoApp(
@@ -555,6 +624,8 @@ void main() {
         mapLocationService: mapLocationService,
         placeNameService: placeNameService,
         reviewPrompt: reviewPrompt,
+        updatePrompt: updatePrompt,
+        updatePromptStore: updatePromptStore,
         deleteFile: deleteFile,
         transcriber: transcriber));
     await tester.pumpAndSettle();
@@ -3249,6 +3320,297 @@ void main() {
         findsOneWidget);
     expect(find.byKey(const Key('last-video-thumbnail')), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  // Lever 63: Play in-app update, flexible only. The fake facade
+  // counts checks/starts/completes; the throttle store is seeded in a
+  // temp documents directory, same as captionsOffStore().
+  ({UpdatePromptStore store, Directory dir}) updateStore(
+      [UpdatePromptState? seed]) {
+    final dir = Directory.systemTemp.createTempSync('storycam-update-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    if (seed != null) {
+      File('${dir.path}/update_prompt_state.json')
+          .writeAsStringSync(jsonEncode(seed.toJson()));
+    }
+    return (
+      store: UpdatePromptStore(documentsDirectory: () async => dir),
+      dir: dir
+    );
+  }
+
+  String? updateStateFile(Directory dir) {
+    final file = File('${dir.path}/update_prompt_state.json');
+    return file.existsSync() ? file.readAsStringSync() : null;
+  }
+
+  UpdatePromptState promptedAgo(int version, Duration ago) =>
+      UpdatePromptState(
+        lastPromptedVersionCode: version,
+        lastPromptAtMs:
+            DateTime.now().subtract(ago).millisecondsSinceEpoch,
+      );
+
+  testWidgets('lever63 available update prompts once and writes throttle',
+      (tester) async {
+    final update = FakeUpdatePrompt()..checkResult = availableUpdate();
+    final seeded = updateStore();
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 1);
+    expect(find.text('Ready to tell your story'), findsOneWidget);
+    final written = UpdatePromptState.fromJson(
+        jsonDecode(updateStateFile(seeded.dir)!));
+    expect(written?.lastPromptedVersionCode, 36);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('lever63 same version prompted yesterday is throttled',
+      (tester) async {
+    final update = FakeUpdatePrompt()..checkResult = availableUpdate();
+    final seeded = updateStore(promptedAgo(36, const Duration(days: 1)));
+    final before = updateStateFile(seeded.dir);
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 0);
+    expect(updateStateFile(seeded.dir), before);
+  });
+
+  testWidgets('lever63 same version re-prompts after a week',
+      (tester) async {
+    final update = FakeUpdatePrompt()..checkResult = availableUpdate();
+    final seeded = updateStore(promptedAgo(36, const Duration(days: 8)));
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 1);
+  });
+
+  testWidgets('lever63 new version inside the 3-day floor is throttled',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate(version: 37);
+    final seeded = updateStore(promptedAgo(36, const Duration(days: 1)));
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 0);
+  });
+
+  testWidgets('lever63 priority 4 bypasses the 3-day floor only',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate(version: 37, priority: 4);
+    final seeded = updateStore(promptedAgo(36, const Duration(days: 1)));
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 1);
+  });
+
+  testWidgets('lever63 declined prompt writes the throttle store',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate()
+      ..startOutcome = UpdateStartOutcome.declined;
+    final seeded = updateStore();
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 1);
+    expect(updateStateFile(seeded.dir), isNotNull);
+  });
+
+  testWidgets('lever63 failed-to-show prompt does not burn the slot',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate()
+      ..startOutcome = UpdateStartOutcome.failed;
+    final seeded = updateStore();
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 1);
+    expect(updateStateFile(seeded.dir), isNull);
+    expect(find.text('Ready to tell your story'), findsOneWidget);
+  });
+
+  testWidgets('lever63 in-progress download never re-consents',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate(
+        availability: UpdateAvailability.inProgress,
+        installStatus: UpdateInstallStatus.downloading,
+      );
+    final seeded = updateStore();
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 0);
+    expect(updateStateFile(seeded.dir), isNull);
+  });
+
+  testWidgets('lever63 check failure is a no-op and the core loop saves',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkError = StateError('no Play Store');
+    final seeded = updateStore();
+    await openCamera(tester,
+        cameraSettingsStore: captionsOffStore(),
+        updatePrompt: update,
+        updatePromptStore: seeded.store);
+    expect(update.starts, 0);
+    expect(updateStateFile(seeded.dir), isNull);
+    await recordAndStop(tester);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('lever63 consent prompt defers until recording stops',
+      (tester) async {
+    final gate = Completer<UpdateCheck>();
+    final update = FakeUpdatePrompt()..checkGate = gate;
+    final seeded = updateStore();
+    await openCamera(tester,
+        cameraSettingsStore: captionsOffStore(),
+        updatePrompt: update,
+        updatePromptStore: seeded.store);
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Stop recording'), findsOneWidget);
+    // The check resolves mid-recording: no consent dialog now.
+    update.checkGate = null;
+    update.checkResult = availableUpdate();
+    gate.complete(availableUpdate());
+    await tester.pump();
+    await tester.pump();
+    expect(update.starts, 0);
+    // Stop + save completes: the deferred prompt fires from the
+    // _perform finally, after the pending-record check.
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    expect(update.starts, 1);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+  });
+
+  testWidgets('lever63 downloaded update offers indefinite restart prompt',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate(
+        availability: UpdateAvailability.inProgress,
+        installStatus: UpdateInstallStatus.downloaded,
+      );
+    final seeded = updateStore();
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    expect(update.starts, 0);
+    final bar = tester.widget<SnackBar>(find.byType(SnackBar));
+    expect(bar.duration, const Duration(days: 365));
+    expect(bar.behavior, SnackBarBehavior.floating);
+    expect(bar.margin, const EdgeInsets.fromLTRB(16, 0, 16, 252));
+    expect(bar.showCloseIcon, isTrue);
+    expect(find.text('Update downloaded — restart to finish installing.'),
+        findsOneWidget);
+    await tester.tap(find.text('Restart'));
+    await tester.pumpAndSettle();
+    expect(update.completes, 1);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('lever63 restart prompt defers while recording',
+      (tester) async {
+    final update = FakeUpdatePrompt();
+    final seeded = updateStore();
+    await openCamera(tester,
+        cameraSettingsStore: captionsOffStore(),
+        updatePrompt: update,
+        updatePromptStore: seeded.store);
+    await tester.tap(find.byTooltip('Start recording'));
+    await tester.pumpAndSettle();
+    update.checkResult = availableUpdate(
+      availability: UpdateAvailability.inProgress,
+      installStatus: UpdateInstallStatus.downloaded,
+    );
+    update.emit(UpdateInstallStatus.downloaded);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(SnackBar), findsNothing);
+    await tester.tap(find.byTooltip('Stop recording'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsOneWidget);
+    // Dismiss explicitly: the indefinite bar must not strand a timer.
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(update.completes, 0);
+  });
+
+  testWidgets('lever63 failed completeUpdate re-offers on resume',
+      (tester) async {
+    final update = FakeUpdatePrompt()
+      ..checkResult = availableUpdate(
+        availability: UpdateAvailability.inProgress,
+        installStatus: UpdateInstallStatus.downloaded,
+      )
+      ..completeResult = false;
+    final seeded = updateStore();
+    await openCamera(tester,
+        updatePrompt: update, updatePromptStore: seeded.store);
+    await tester.tap(find.text('Restart'));
+    await tester.pumpAndSettle();
+    expect(update.completes, 1);
+    expect(find.byType(SnackBar), findsNothing);
+    tester.binding
+        .handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    tester.binding
+        .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close));
+    await tester.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  // Lever 63 store/throttle units: corrupt file, clock skew, and the
+  // priority bypass boundary (floor only, never the weekly interval).
+  test('lever63 throttle store and eligibility edge cases', () async {
+    final dir = Directory.systemTemp.createTempSync('storycam-update-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final store = UpdatePromptStore(documentsDirectory: () async => dir);
+    expect(await store.load(), isNull);
+    File('${dir.path}/update_prompt_state.json')
+        .writeAsStringSync('not json {');
+    expect(await store.load(), isNull);
+    const state =
+        UpdatePromptState(lastPromptedVersionCode: 36, lastPromptAtMs: 123);
+    await store.save(state);
+    final loaded = await store.load();
+    expect(loaded?.lastPromptedVersionCode, 36);
+    expect(loaded?.lastPromptAtMs, 123);
+
+    final now = DateTime.now();
+    // Future timestamp (clock skew): eligible, not suppressed.
+    expect(
+      updatePromptEligible(
+        check: availableUpdate(),
+        state: UpdatePromptState(
+          lastPromptedVersionCode: 36,
+          lastPromptAtMs:
+              now.add(const Duration(days: 30)).millisecondsSinceEpoch,
+        ),
+        now: now,
+      ),
+      isTrue,
+    );
+    // Priority >= 4 does not bypass the same-version weekly interval.
+    expect(
+      updatePromptEligible(
+        check: availableUpdate(priority: 5),
+        state: promptedAgo(36, const Duration(days: 1)),
+        now: now,
+      ),
+      isFalse,
+    );
+    // Never prompted: eligible.
+    expect(
+      updatePromptEligible(check: availableUpdate(), state: null, now: now),
+      isTrue,
+    );
   });
 
   // Lever 57 guard: the ~162 MB caption model must stay out of cloud
