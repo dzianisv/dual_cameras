@@ -14,13 +14,15 @@ Flow: compute the sha1 of the cards in --dir (default: the
 bundle named by docs/play-assets/screenshots/CURRENT) ->
 edits.insert -> edits.listings.list (title + short/full
 description lengths and promo-video presence per language) ->
-edits.details.get (contact email/phone/website + default
-language, lever 69, informational) -> edits.images.list
+edits.images.list
 phoneScreenshots for en-US, ru-RU, es-ES, pt-BR, hi-IN, id, de-DE (count, ids, sha1s, urls; sha1
 order compared to the current bundle) -> edits.images.list icon +
 featureGraphic per language (lever 68, informational) ->
 edits.tracks.get production
 (release name, versionCodes, status, userFraction) ->
+edits.details.get (contact email/phone/website + default
+language, lever 69, informational, after the gating
+evidence) ->
 edits.delete in a finally block. The edit is always discarded —
 edits.commit is never called and the live listing is never
 changed. After the discard, reviews.list (maxResults=10) prints
