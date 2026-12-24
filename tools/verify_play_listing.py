@@ -13,7 +13,9 @@ Actions without a browser.
 Flow: compute the sha1 of the cards in --dir (default: the
 bundle named by docs/play-assets/screenshots/CURRENT) ->
 edits.insert -> edits.listings.list (title + short/full
-description lengths per language) -> edits.images.list
+description lengths and promo-video presence per language) ->
+edits.details.get (contact email/phone/website + default
+language, lever 69, informational) -> edits.images.list
 phoneScreenshots for en-US, ru-RU, es-ES, pt-BR, hi-IN, id, de-DE (count, ids, sha1s, urls; sha1
 order compared to the current bundle) -> edits.images.list icon +
 featureGraphic per language (lever 68, informational) ->
@@ -199,8 +201,10 @@ def main():
             title = lst.get("title") or ""
             short = lst.get("shortDescription") or ""
             full = lst.get("fullDescription") or ""
+            video = lst.get("video") or "-"
             print(f"  {lang}: title[{len(title)}] {title!r} "
-                  f"short[{len(short)}] full[{len(full)}]")
+                  f"short[{len(short)}] full[{len(full)}] "
+                  f"video={video}")
 
         print("\nPHONE SCREENSHOTS")
         for lang, _ in LANGUAGES:
@@ -243,6 +247,22 @@ def main():
                   f"versionCodes={rel.get('versionCodes')} "
                   f"status={rel.get('status')} "
                   f"userFraction={rel.get('userFraction')}")
+
+        # Lever 69: listing contact details, read after the
+        # gating evidence so an HttpError here cannot suppress
+        # it (Stage 2 condition, PR comment 8038076036).
+        # Informational
+        # (not gating): contact email/website show on the Play
+        # listing at the trust-check moment and Play requires a
+        # working contact email, but no tool read this back
+        # before. Absence prints as empty so it is visible, not
+        # silent. See docs/play-contact-details-audit-lever69.md.
+        details = service.edits().details().get(
+            packageName=args.package, editId=edit_id).execute()
+        print("\nCONTACT DETAILS")
+        for field in ("contactEmail", "contactPhone",
+                      "contactWebsite", "defaultLanguage"):
+            print(f"  {field}: {details.get(field) or ''!r}")
     except HttpError as exc:
         print(f"API ERROR: {exc}", file=sys.stderr)
         api_error = True
