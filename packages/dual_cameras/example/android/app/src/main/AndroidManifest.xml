@@ -17,6 +17,22 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Play implied-feature filtering (issue #139, lever 67): declare
+         hardware requirements explicitly so Play does not infer them
+         from permissions. Camera and microphone are core to recording
+         and stay required. Location only feeds the optional map circle
+         (denial degrades to no map data, recording unaffected) and the
+         app sets no focus mode, so location and autofocus are optional:
+         devices without them must not be filtered out. See
+         docs/play-implied-feature-audit-lever67.md. -->
+    <uses-feature android:name="android.hardware.camera"
+        android:required="true" />
+    <uses-feature android:name="android.hardware.camera.autofocus"
+        android:required="false" />
+    <uses-feature android:name="android.hardware.microphone"
+        android:required="true" />
+    <uses-feature android:name="android.hardware.location"
+        android:required="false" />
     <!-- Backup / device transfer (issue #139, lever 57): settings
          restore from cloud backup on a new phone, but the ~162 MB
          caption model (app_flutter/sherpa-whisper-base) is excluded
