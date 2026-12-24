@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Lever 71: Portuguese localization of launcher shortcut and widget system strings. -->
+    <!-- Launcher app shortcut labels (issue #139, lever 50). -->
+    <string name="shortcut_record_short">Gravar</string>
+    <string name="shortcut_record_long">Gravar frontal e traseira</string>
+    <!-- Home-screen app widget (issue #139, lever 55). -->
+    <string name="widget_label">Gravar frontal e traseira</string>
+    <string name="widget_description">Abra o StoryCam para gravar com as câmeras frontal e traseira ao mesmo tempo</string>
+</resources>

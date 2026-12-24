@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Lever 71: Russian localization of launcher shortcut and widget system strings. -->
+    <!-- Launcher app shortcut labels (issue #139, lever 50). -->
+    <string name="shortcut_record_short">Записать</string>
+    <string name="shortcut_record_long">Фронт и тыл сразу</string>
+    <!-- Home-screen app widget (issue #139, lever 55). -->
+    <string name="widget_label">Фронт и тыл сразу</string>
+    <string name="widget_description">Открыть StoryCam и снимать фронт и тыл сразу</string>
+</resources>

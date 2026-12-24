@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Lever 71: Indonesian (legacy qualifier 'in') localization of launcher shortcut and widget system strings. -->
+    <!-- Launcher app shortcut labels (issue #139, lever 50). -->
+    <string name="shortcut_record_short">Rekam</string>
+    <string name="shortcut_record_long">Rekam depan &amp; belakang</string>
+    <!-- Home-screen app widget (issue #139, lever 55). -->
+    <string name="widget_label">Rekam depan &amp; belakang</string>
+    <string name="widget_description">Buka StoryCam untuk merekam kamera depan dan belakang sekaligus</string>
+</resources>
