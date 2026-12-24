@@ -54,8 +54,12 @@ jobs:
         if: inputs.mode == 'details'
         env:
           PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          # Via env, never interpolated into the script: the
+          # free-text input must not reach the shell as code
+          # (Stage 4 finding, PR comment 8038253492).
+          CONTACT_WEBSITE: ${{ inputs.contact_website }}
         run: |
           python3 tools/update_play_listing.py \
             --package app.storycam \
             --details-only \
-            --contact-website "${{ inputs.contact_website }}"
+            --contact-website "$CONTACT_WEBSITE"
