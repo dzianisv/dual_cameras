@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Lever 71: Spanish localization of launcher shortcut and widget system strings. -->
+    <!-- Launcher app shortcut labels (issue #139, lever 50). -->
+    <string name="shortcut_record_short">Grabar</string>
+    <string name="shortcut_record_long">Grabar frontal y trasera</string>
+    <!-- Home-screen app widget (issue #139, lever 55). -->
+    <string name="widget_label">Grabar frontal y trasera</string>
+    <string name="widget_description">Abre StoryCam para grabar con la cámara frontal y trasera a la vez</string>
+</resources>
