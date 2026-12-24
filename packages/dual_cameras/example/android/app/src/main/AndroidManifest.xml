@@ -17,11 +17,21 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- Backup / device transfer (issue #139, lever 57): settings
+         restore from cloud backup on a new phone, but the ~162 MB
+         caption model (app_flutter/sherpa-whisper-base) is excluded
+         from cloud backup so it cannot blow the 25 MB Auto Backup
+         quota; device-to-device transfer still carries it. See
+         res/xml/data_extraction_rules.xml (API 31+) and
+         res/xml/backup_rules.xml (API 30 and below). -->
     <application
         android:label="StoryCam"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:roundIcon="@mipmap/ic_launcher_round">
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:allowBackup="true"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="@xml/backup_rules">
         <activity
             android:name=".MainActivity"
             android:exported="true"
