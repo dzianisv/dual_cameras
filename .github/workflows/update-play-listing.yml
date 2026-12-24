@@ -13,6 +13,19 @@ name: Update Play listing text
 # review completes. Verify afterwards with verify-play-listing.yml.
 on:
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "listings = push listing text; details = set contact website only (lever 69)"
+        required: false
+        default: "listings"
+        type: choice
+        options:
+          - listings
+          - details
+      contact_website:
+        description: "Contact website URL (details mode only)"
+        required: false
+        default: "https://dzianisv.github.io/dual_cameras/"
 
 permissions:
   contents: read
@@ -29,9 +42,24 @@ jobs:
         run: python3 -m pip install --quiet google-api-python-client google-auth
 
       - name: Push Play listing text
+        if: inputs.mode != 'details'
         env:
           PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
         run: |
           python3 tools/update_play_listing.py \
             --package app.storycam \
             --file docs/play-listing.md
+
+      - name: Set Play contact website (details only)
+        if: inputs.mode == 'details'
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          # Via env, never interpolated into the script: the
+          # free-text input must not reach the shell as code
+          # (Stage 4 finding, PR comment 8038253492).
+          CONTACT_WEBSITE: ${{ inputs.contact_website }}
+        run: |
+          python3 tools/update_play_listing.py \
+            --package app.storycam \
+            --details-only \
+            --contact-website "$CONTACT_WEBSITE"

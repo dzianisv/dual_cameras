@@ -27,6 +27,16 @@ Usage (service-account JSON via env, never via argv):
 
   python3 tools/update_play_listing.py --dry-run   # parse + validate only
 
+Details-only mode (lever 69): set the listing contact website
+without touching listing text. edits.details.update is a
+full-body PUT, so the current details are GET first and
+contactEmail/contactPhone/defaultLanguage are preserved
+verbatim; only contactWebsite changes.
+
+  PLAY_STORE_SERVICE_ACCOUNT_JSON='...' python3 tools/update_play_listing.py \
+    --package app.storycam --details-only \
+    --contact-website https://dzianisv.github.io/dual_cameras/
+
 Exit 0 only after commit + readback match. Exit 2 on parse /
 validation failure (no API call made). Exit 3 on API HttpError.
 Exit 4 on readback mismatch. Prints titles, shorts and lengths
@@ -178,12 +188,121 @@ def report(listings):
         print(f"{lang} full ({len(item['fullDescription'])} chars)")
 
 
+
+def run_details_only(args):
+    """Set contactWebsite only (lever 69). GET-merge-preserve:
+    details.update replaces the whole Details resource, so every
+    other field is carried over from the live GET verbatim."""
+    website = (args.contact_website or "").strip()
+    if not website.startswith("https://") or " " in website:
+        fail_parse(f"--contact-website must be an https URL: {website!r}")
+    if args.dry_run:
+        print(f"DRY RUN: would set contactWebsite={website!r}, "
+              "no API calls made")
+        return
+
+    from googleapiclient.discovery import build
+    from googleapiclient.errors import HttpError
+
+    creds = load_service_account()
+    service = build("androidpublisher", "v3", credentials=creds,
+                    cache_discovery=False)
+
+    edit_id = None
+    committed = False
+    before = {}
+    try:
+        edit = service.edits().insert(
+            packageName=args.package, body={}).execute()
+        edit_id = edit["id"]
+        print(f"edit inserted: {edit_id}")
+
+        before = service.edits().details().get(
+            packageName=args.package, editId=edit_id).execute()
+        print(f"details before: {before!r}")
+
+        merged = {}
+        for field in ("contactEmail", "contactPhone",
+                      "defaultLanguage"):
+            if before.get(field):
+                merged[field] = before[field]
+        merged["contactWebsite"] = website
+        print(f"details update body: {merged!r}")
+
+        service.edits().details().update(
+            packageName=args.package, editId=edit_id,
+            body=merged).execute()
+        print("details updated in edit")
+
+        service.edits().validate(
+            packageName=args.package, editId=edit_id).execute()
+        print("edit validated")
+
+        result = service.edits().commit(
+            packageName=args.package, editId=edit_id).execute()
+        committed = True
+        print(f"edit committed: {result.get('id')}")
+    except HttpError as exc:
+        print(f"API ERROR: {exc}", file=sys.stderr)
+        sys.exit(3)
+    finally:
+        if edit_id is not None and not committed:
+            try:
+                service.edits().delete(
+                    packageName=args.package,
+                    editId=edit_id).execute()
+                print(f"edit discarded: {edit_id}")
+            except Exception as cleanup_exc:
+                print(f"edit discard failed (non-fatal): "
+                      f"{cleanup_exc}", file=sys.stderr)
+
+    # Readback: fresh edit, get details, discard.
+    try:
+        verify = service.edits().insert(
+            packageName=args.package, body={}).execute()
+        vid = verify["id"]
+        try:
+            after = service.edits().details().get(
+                packageName=args.package, editId=vid).execute()
+            print(f"details readback: {after!r}")
+        finally:
+            service.edits().delete(
+                packageName=args.package, editId=vid).execute()
+            print("verification edit discarded")
+    except HttpError as exc:
+        print(f"READBACK API ERROR: {exc}", file=sys.stderr)
+        sys.exit(3)
+
+    ok = after.get("contactWebsite") == website
+    for field in ("contactEmail", "contactPhone",
+                  "defaultLanguage"):
+        if (after.get(field) or "") != (before.get(field) or ""):
+            print(f"readback {field}: CHANGED "
+                  f"{before.get(field)!r} -> {after.get(field)!r}",
+                  file=sys.stderr)
+            ok = False
+    if not ok:
+        print("READBACK MISMATCH", file=sys.stderr)
+        sys.exit(4)
+    print("OK: contact website committed and verified by API "
+          "readback, other contact fields unchanged")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", default="app.storycam")
     ap.add_argument("--file", default="docs/play-listing.md")
     ap.add_argument("--dry-run", action="store_true", help="parse + validate + print only, no API calls")
+    ap.add_argument("--details-only", action="store_true",
+                    help="set listing contact website only, "
+                         "listing text untouched (lever 69)")
+    ap.add_argument("--contact-website", default="",
+                    help="https URL for --details-only")
     args = ap.parse_args()
+
+    if args.details_only:
+        run_details_only(args)
+        return
 
     path = Path(args.file)
     if not path.is_file():
