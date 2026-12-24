@@ -3250,4 +3250,33 @@ void main() {
     expect(find.byKey(const Key('last-video-thumbnail')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  // Lever 57 guard: the ~162 MB caption model must stay out of cloud
+  // backup (25 MB Auto Backup quota) while settings restore. Reads the
+  // manifest and rule files as text; flutter test runs from the
+  // example package root.
+  test('backup rules exclude the caption model from cloud backup', () {
+    final manifest =
+        File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('android:allowBackup="true"'));
+    expect(manifest,
+        contains('android:dataExtractionRules="@xml/data_extraction_rules"'));
+    expect(manifest,
+        contains('android:fullBackupContent="@xml/backup_rules"'));
+    const exclude =
+        '<exclude domain="root" path="app_flutter/sherpa-whisper-base/" />';
+    final extraction = File('android/app/src/main/res/xml/'
+            'data_extraction_rules.xml')
+        .readAsStringSync();
+    expect(extraction, contains('<cloud-backup>'));
+    expect(extraction, contains(exclude));
+    // No device-transfer section: platform default transfers the
+    // model device-to-device so a new phone skips the re-download.
+    expect(extraction, isNot(contains('<device-transfer>')));
+    final legacy =
+        File('android/app/src/main/res/xml/backup_rules.xml')
+            .readAsStringSync();
+    expect(legacy, contains('<full-backup-content>'));
+    expect(legacy, contains(exclude));
+  });
 }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Auto Backup rules for API 30 and below (issue #139, lever 57).
+     Same exclusion as res/xml/data_extraction_rules.xml: keep the
+     ~162 MB caption model (app_flutter/sherpa-whisper-base under
+     the app data dir, backup domain "root") out of cloud backup so
+     it cannot blow the 25 MB per-app quota and take the small
+     settings stores down with it. The model re-downloads on first
+     use, hash-verified. -->
+<full-backup-content>
+    <exclude domain="root" path="app_flutter/sherpa-whisper-base/" />
+</full-backup-content>
