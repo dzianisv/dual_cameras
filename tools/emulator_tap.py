@@ -219,20 +219,46 @@ def dump_ui():
         time.sleep(2)
 
 
+def _match_tier(text, desc, needle):
+    """Rank a candidate node for needle (lower is better).
+
+    Lever 72: bottom-menu items now expose label+hint as one
+    content-desc ('Map, Opens settings') and no bare text node, so an
+    exact match no longer exists for 'Map' and the map circle
+    ('Map, current location...') won document order in smoke run
+    51646597587, opening the wrong surface. Tier 1 is the
+    label+hint form; within a tier the smallest bounds area wins
+    (a menu item, not the 160px map circle)."""
+    if text == needle or desc == needle:
+        return 0
+    if desc == needle + ", Opens settings" or text == needle + ", Opens settings":
+        return 1
+    return 2
+
+
+def _node_area(node):
+    try:
+        x1, y1, x2, y2 = node_bounds(node)
+        return max(0, x2 - x1) * max(0, y2 - y1)
+    except Exception:
+        return 1 << 62
+
+
 def find_node(root, needle):
     """Best node whose text/content-desc contains needle: exact match,
-    then clickable, then first substring match (run 43534775105 rule)."""
+    then label+hint, then clickable, smallest area within a tier
+    (run 43534775105 rule + lever 72)."""
     matches = []
     for node in root.iter("node"):
         text = node.get("text") or ""
         desc = node.get("content-desc") or ""
         if needle in (text + desc):
-            exact = text == needle or desc == needle
+            tier = _match_tier(text, desc, needle)
             clickable = node.get("clickable") == "true"
-            matches.append((node, exact, clickable))
+            matches.append((node, tier, clickable))
     if not matches:
         return None
-    matches.sort(key=lambda m: (not m[1], not m[2]))
+    matches.sort(key=lambda m: (m[1], not m[2], _node_area(m[0])))
     return matches[0][0]
 
 
@@ -434,7 +460,9 @@ def lens_pills():
         # (run 43817680362: the single "1" pill is visible in
         # 18-lens-pills.png but has text='' desc='1').
         text = node.get("text") or node.get("content-desc") or ""
-        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", text) and text not in seen:
+        # Lever 72: pill semantics label is '<ratio> lens'; the bare
+        # ratio form is kept for older builds.
+        if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?(?: lens)?", text) and text not in seen:
             seen.add(text)
             pills.append(text)
     if not pills:
@@ -700,9 +728,9 @@ def tap(needle):
             text = node.get("text") or ""
             desc = node.get("content-desc") or ""
             if needle in (text + desc):
-                exact = text == needle or desc == needle
+                tier = _match_tier(text, desc, needle)
                 clickable = node.get("clickable") == "true"
-                matches.append((node, exact, clickable))
+                matches.append((node, tier, clickable))
         if not matches:
             print(f'tap "{needle}": attempt {attempt}/3: NOT FOUND — '
                   f'retrying')
@@ -717,13 +745,13 @@ def tap(needle):
         else:
             print(f'NOT FOUND: "{needle}"')
         return 1
-    for node, exact, clickable in matches:
+    for node, tier, clickable in matches:
         print(
             f'candidate: text={node.get("text")!r} '
             f'desc={node.get("content-desc")!r} '
             f'clickable={node.get("clickable")} bounds={node.get("bounds")}'
         )
-    matches.sort(key=lambda m: (not m[1], not m[2]))
+    matches.sort(key=lambda m: (m[1], not m[2], _node_area(m[0])))
     node = matches[0][0]
     x1, y1, x2, y2 = node_bounds(node)
     x, y = (x1 + x2) // 2, (y1 + y2) // 2

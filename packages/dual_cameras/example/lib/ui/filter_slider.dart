@@ -69,7 +69,18 @@ class FilterSlider extends StatelessWidget {
         itemBuilder: (context, index) {
           final filter = filters[index];
           final isSelected = filter == selected;
-          return GestureDetector(
+          // Lever 72: selected was big-white-plus-dot visual only;
+          // expose button role, selected/enabled state, and tap
+          // action to TalkBack (no tap action when disabled).
+          return Semantics(
+            container: true,
+            button: true,
+            selected: isSelected,
+            enabled: enabled,
+            label: '${label(filter)} filter',
+            onTap: enabled ? () => onSelected(filter) : null,
+            child: ExcludeSemantics(
+              child: GestureDetector(
             key: ValueKey('filter-${filter.name}'),
             onTap: enabled ? () => onSelected(filter) : null,
             behavior: HitTestBehavior.opaque,
@@ -96,6 +107,8 @@ class FilterSlider extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+              ),
             ),
           );
         },

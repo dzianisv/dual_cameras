@@ -48,7 +48,8 @@ class CameraBottomMenu extends StatelessWidget {
   final VoidCallback onCaptions;
   final VoidCallback onSettings;
 
-  Widget _item(String label, bool on, VoidCallback onTap, String key) {
+  Widget _item(String label, bool on, VoidCallback onTap, String key,
+      {bool hasSelectedState = true}) {
     // FittedBox (issue #20 fix round 2 / I3, second pass): each item
     // flexes to an equal share AND its label shrinks to fit on one
     // line. Wrapping the labels instead grew the menu to 3-4 lines at
@@ -56,7 +57,19 @@ class CameraBottomMenu extends StatelessWidget {
     // short screens (320x480 text 2.0) — the menu must stay one line
     // tall at any scale. The full word stays visible and the whole
     // item stays tappable.
-    return GestureDetector(
+    // Lever 72: state was bold-vs-dim visual only. Expose button role,
+    // selected state, and the tap action to TalkBack; the hint says the
+    // tap opens Settings (it never toggles directly). Settings itself
+    // has no selected state (always bold by design).
+    return Semantics(
+      container: true,
+      button: true,
+      selected: hasSelectedState ? on : null,
+      label: label,
+      hint: 'Opens settings',
+      onTap: onTap,
+      child: ExcludeSemantics(
+        child: GestureDetector(
       key: Key(key),
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
@@ -107,6 +120,8 @@ class CameraBottomMenu extends StatelessWidget {
           ),
         ),
       ),
+        ),
+      ),
     );
   }
 
@@ -140,7 +155,8 @@ class CameraBottomMenu extends StatelessWidget {
           Expanded(
               child:
                   _item('Captions', captionsOn, onCaptions, 'menu-captions')),
-          Expanded(child: _item('Settings', true, onSettings, 'menu-settings')),
+          Expanded(child: _item('Settings', true, onSettings, 'menu-settings',
+                  hasSelectedState: false)),
         ],
       ),
     );

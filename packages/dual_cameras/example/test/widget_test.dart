@@ -1733,6 +1733,62 @@ void main() {
     expect(menuItemIsBold(tester, 'menu-captions'), isTrue);
   });
 
+  testWidgets('camera controls expose button/selected semantics (lever 72)',
+      (tester) async {
+    await openCamera(tester);
+    final semantics = tester.ensureSemantics();
+    // Exactly one node per label: ExcludeSemantics stops double-read.
+    for (final label in [
+      'Map',
+      'Front',
+      'Settings',
+      '0.5 lens',
+      '1 lens',
+      'Original filter',
+    ]) {
+      expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
+    }
+    dataOf(String label) =>
+        tester.getSemantics(find.bySemanticsLabel(label)).getSemanticsData();
+    final map = dataOf('Map');
+    expect(map.flagsCollection.isButton, isTrue);
+    expect(map.flagsCollection.isSelected, ui.Tristate.isTrue);
+        expect(map.hasAction(ui.SemanticsAction.tap), isTrue);
+    expect(map.hint, 'Opens settings');
+    expect(dataOf('Front').flagsCollection.isSelected, ui.Tristate.isFalse);
+    final settings = dataOf('Settings');
+    expect(settings.flagsCollection.isButton, isTrue);
+    expect(settings.flagsCollection.isSelected, ui.Tristate.none);
+    expect(dataOf('1 lens').flagsCollection.isSelected, ui.Tristate.isTrue);
+    expect(dataOf('0.5 lens').flagsCollection.isSelected,
+        ui.Tristate.isFalse);
+    expect(dataOf('Original filter').flagsCollection.isSelected,
+        ui.Tristate.isTrue);
+    // A semantics tap fires the same callback exactly once.
+    final node = tester.getSemantics(find.bySemanticsLabel('0.5 lens'));
+    node.owner!.performAction(node.id, ui.SemanticsAction.tap);
+    await tester.pumpAndSettle();
+    expect(fake.lensSelections, [(false, 0.5)]);
+    semantics.dispose();
+
+    // Disabled filter slider: enabled state false, no tap action.
+    var picks = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: FilterSlider(
+                selected: VideoFilter.none,
+                enabled: false,
+                onSelected: (_) => picks++))));
+    final semantics2 = tester.ensureSemantics();
+    final disabled = tester
+        .getSemantics(find.bySemanticsLabel('Original filter'))
+        .getSemanticsData();
+    expect(disabled.flagsCollection.isEnabled, ui.Tristate.isFalse);
+    expect(disabled.hasAction(ui.SemanticsAction.tap), isFalse);
+    expect(picks, 0);
+    semantics2.dispose();
+  });
+
   testWidgets(
       'captions are on by default on first run and the toggle persists (#139)',
       (tester) async {
