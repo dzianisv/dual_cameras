@@ -1752,17 +1752,17 @@ void main() {
         tester.getSemantics(find.bySemanticsLabel(label)).getSemanticsData();
     final map = dataOf('Map');
     expect(map.flagsCollection.isButton, isTrue);
-    expect(map.flagsCollection.hasSelectedState, isTrue);
-    expect(map.flagsCollection.isSelected, isTrue);
+    expect(map.flagsCollection.isSelected, ui.Tristate.isTrue);
     expect(map.hasAction(ui.SemanticsAction.tap), isTrue);
     expect(map.hint, 'Opens settings');
-    expect(dataOf('Front').flagsCollection.isSelected, isFalse);
+    expect(dataOf('Front').flagsCollection.isSelected, ui.Tristate.isFalse);
     final settings = dataOf('Settings');
     expect(settings.flagsCollection.isButton, isTrue);
-    expect(settings.flagsCollection.hasSelectedState, isFalse);
-    expect(dataOf('1 lens').flagsCollection.isSelected, isTrue);
-    expect(dataOf('0.5 lens').flagsCollection.isSelected, isFalse);
-    expect(dataOf('Original filter').flagsCollection.isSelected, isTrue);
+    expect(settings.flagsCollection.isSelected, ui.Tristate.none);
+    expect(dataOf('1 lens').flagsCollection.isSelected, ui.Tristate.isTrue);
+    expect(dataOf('0.5 lens').flagsCollection.isSelected, ui.Tristate.isFalse);
+    expect(dataOf('Original filter').flagsCollection.isSelected,
+        ui.Tristate.isTrue);
     // A semantics tap fires the same callback exactly once.
     final node = tester.getSemantics(find.bySemanticsLabel('0.5 lens'));
     node.owner!.performAction(node.id, ui.SemanticsAction.tap);
@@ -1782,7 +1782,7 @@ void main() {
     final disabled = tester
         .getSemantics(find.bySemanticsLabel('Original filter'))
         .getSemanticsData();
-    expect(disabled.flagsCollection.isEnabled, isFalse);
+    expect(disabled.flagsCollection.isEnabled, ui.Tristate.isFalse);
     expect(disabled.hasAction(ui.SemanticsAction.tap), isFalse);
     expect(picks, 0);
     semantics2.dispose();
