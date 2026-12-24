@@ -1,8 +1,9 @@
 # In-app update audit + design (lever 63, 2026-12-24)
 
-Stage 1 design only. No code in this PR; implementation waits for the
-independent Stage 2 design review to PASS. Ships in the next cut after
-0.5.28 — no release is cut by this PR or by the implementation PR.
+Stage 1 design; Stage 2 independent review PASS (PR #262), and the
+implementation now lives in this same PR, incorporating the review's
+six must-pin findings (marked "Pinned in Stage 3" below). Ships in
+the next cut after 0.5.28 — no release is cut by this PR.
 
 ## Gap (proven)
 
@@ -105,19 +106,41 @@ keeps the recording gate and throttle in code we control and test.
   (`dual_cameras_example/update_state`); the MethodChannel
   (`dual_cameras_example/update`) carries `check`, `startFlexible`,
   `completeUpdate`. `AppUpdateInfo` cannot cross the channel, so the
-  native side caches the last info object; `startFlexible` uses the
-  cache and re-checks if it is empty.
+  native side caches the last info object. Pinned in Stage 3: each
+  `AppUpdateInfo` is single-use, so the cache is invalidated before
+  every start attempt (success, cancel, or failure) and a retry
+  always re-checks first; the listener is registered before
+  `startUpdateFlowForResult` (Dart also subscribes to the state
+  stream before starting) and unregistered on terminal states
+  (DOWNLOADED/INSTALLED/CANCELED/FAILED), on EventChannel cancel,
+  and on engine detach. The deprecated
+  `(info, AppUpdateType.FLEXIBLE, activity, requestCode)` overload is
+  required: the guide's `ActivityResultLauncher` variant needs
+  `registerForActivityResult` (ComponentActivity) and `MainActivity`
+  extends `FlutterActivity`, a plain Activity. Request code 9102,
+  distinct from ShareChannel's 9101; `SendIntentException` is caught
+  natively.
 - On `InstallStatus.DOWNLOADED`: show a SnackBar — "Update
-  downloaded" with a "Restart" action calling `completeUpdate()`
-  (installs and restarts the app). Shown only when idle (below);
-  if dismissed, it re-appears on the next cold start, because the
-  startup check reports `installStatus == DOWNLOADED` for a
-  previously downloaded update. Once per session maximum.
-- Resume cases from the Play guide, handled in the same check:
-  `DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS` (a flexible flow was
-  started and interrupted) → re-start the flexible flow to resume it,
-  subject to the same idle gate; `DOWNLOADED` → restart prompt as
-  above, not throttled (the user already consented).
+  downloaded — restart to finish installing." with a "Restart"
+  action calling `completeUpdate()` (installs and restarts the app).
+  Pinned in Stage 3: indefinite duration (365 days; Flutter has no
+  infinite constant) with an explicit close icon — a default ~4 s
+  bar can expire unseen and strand the update — floating with a
+  252dp bottom margin, above the bottom control column (lens pills,
+  record row, status, menu), so it never covers the record controls.
+  Shown only when idle (below); dismissal re-offers on the next cold
+  start (the check reports `DOWNLOADED`); a failed `completeUpdate()`
+  does not consume the prompt and re-offers on the next resume.
+  Once per session otherwise.
+- Resume cases, pinned in Stage 3 (the guide's resume-by-restart
+  example is for immediate updates only): on
+  `DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS`, branch on
+  `installStatus()` — DOWNLOADING/PENDING → register the listener
+  only, never re-consent (consent was already given; re-starting
+  would show the dialog on every cold start while the download is
+  pending or stalled); DOWNLOADED → restart prompt as above, not
+  throttled; any other status (canceled/failed/unknown) is a genuine
+  re-consent and goes through the same throttle as a fresh prompt.
 
 ## Never during recording
 
@@ -125,9 +148,16 @@ keeps the recording gate and throttle in code we control and test.
   `!_controller.value.isRecording && !_busy` at the moment of
   showing. The background download itself is safe during recording
   and is not gated once consented.
-- If the gate fails, the prompt is deferred, not dropped: re-evaluate
-  after the recording stops and the save completes, and on
-  `AppLifecycleState.resumed`. A restart is additionally deferred
+- If the gate fails, the prompt is deferred, not dropped. Pinned in
+  Stage 3: the mechanism is the `_pendingRecord`/`_pendingResume`
+  pending-flag pattern — `_pendingUpdatePrompt` /
+  `_pendingRestartPrompt` fired from `_perform`'s finally after
+  `_firePendingRecord()` (so a consent dialog never blocks a queued
+  shutter tap), which is exactly "after the recording stops and the
+  save completes". `AppLifecycleState.resumed` completes deferred
+  work only (pending flags, downloaded-restart re-offer); it never
+  initiates a fresh consent check — that happens once per cold
+  start. A restart is additionally deferred
   while a foreground caption burn is in progress (`_busy` covers
   this); a background caption job survives via WorkManager
   rescheduling, so it does not block the restart prompt.
@@ -143,12 +173,17 @@ nag, and release cadence must not either:
   version, so back-to-back cuts cannot prompt twice in a weekend).
 - Same version declined or ignored: re-prompt at most once per
   7 days.
-- `updatePriority() >= 4` bypasses the 3-day global floor (still
+- `updatePriority() >= 4` bypasses the 3-day global floor only —
+  never the 7-day same-version interval (pinned in Stage 3; still
   flexible, still idle-gated). Note: priority is set per release via
   the Play Developer API `inAppUpdatePriority` field at release
   creation; Play Console uploads default to 0 and it cannot be
-  changed afterwards. Setting it is a release-process follow-up,
-  not code in this lever.
+  changed afterwards, and Play aggregates the max priority across
+  all version codes between installed and available, across tracks
+  (a high-priority internal-track build in between can make a
+  production prompt bypass the floor — acceptable, it helps the
+  denominator). Setting it is a release-process follow-up, not code
+  in this lever.
 - `clientVersionStalenessDays()` is read and carried in the check
   result but is **not** a gate: during a staged rollout Play only
   offers the update to the rollout cohort, and staleness counts from
@@ -157,7 +192,19 @@ nag, and release cadence must not either:
   staleness (Play does not always know) is treated as 0.
 - Throttle state is written only when a prompt is actually shown —
   never on a check that found nothing (a user outside the rollout
-  cohort must not burn their first-prompt slot).
+  cohort must not burn their first-prompt slot). Pinned in Stage 3,
+  the exact write point across the four outcomes: `startFlexible`
+  resolves from the forwarded activity result, and the store is
+  written on `RESULT_OK` (accepted) and `RESULT_CANCELED`
+  (declined) — the dialog was shown. It is NOT written when the flow
+  failed to show (`RESULT_IN_APP_UPDATE_FAILED`, start returned
+  false, `SendIntentException`, no cached info), nor on a throttled
+  or no-update check. Process death during the dialog delivers no
+  outcome and writes nothing, so the next launch may prompt again —
+  deliberate. One consent attempt per cold start regardless of
+  outcome. A `lastPromptAtMs` in the future (clock skew) is treated
+  as eligible rather than suppressing prompts until future +
+  interval.
 - Persistence follows the existing file-based precedent — no
   `shared_preferences` anywhere in the app. A small
   `UpdatePromptStore` (in `example/lib/update_prompt.dart` beside
@@ -187,8 +234,9 @@ nag, and release cadence must not either:
   camera still benefits from the fix build). Fire-and-forget, whole
   body in try/catch, no status-text change on any failure — the
   `_maybeRequestReview` contract verbatim.
-- Lifecycle `resumed` re-checks only the downloaded-restart case
-  (cheap, no consent dialog), not a fresh prompt.
+- Lifecycle `resumed` completes deferred work only (pending
+  consent/restart flags, downloaded-restart re-offer after a failed
+  `completeUpdate()`), never a fresh consent check.
 
 ## Graceful no-op
 
@@ -207,9 +255,11 @@ crash, recording unaffected.
   hope.
 - **iOS**: the production facade checks `Platform.isAndroid` first
   and returns "not available" without touching a channel; no iOS
-  channel is registered. (Widget tests inject the fake, so the
-  platform gate never hides the logic from tests — the test host is
-  not Android.)
+  channel is registered. Pinned in Stage 3 as an ordering rule: the
+  platform gate runs before any `UpdatePromptStore`/`path_provider`
+  IO, so the existing widget tests (which inject no fake) stay a
+  silent no-op on the test host, while tests that inject the fake
+  still exercise the full logic.
 - **Errors**: channel errors, `MissingPluginException`, Play task
   failures and `startUpdateFlowForResult` returning false are all
   caught in Dart and in Kotlin; the listener is unregistered on
@@ -226,7 +276,7 @@ Console version adoption. A prompt-shown event is a possible
 follow-up if the version mix does not move and we need to distinguish
 "not prompted" from "prompted and declined".
 
-## Test plan (Stage 3)
+## Test plan (Stage 3, implemented)
 
 Extend `example/test/widget_test.dart` only — no new test files.
 `FakeUpdatePrompt` beside `FakeReviewPrompt`, injected through
@@ -237,14 +287,22 @@ documents directory, same as `captionsOffStore()`.
    `startFlexible` called exactly once; status still
    "Ready to tell your story".
 2. Throttled (prompted 1 day ago, same versionCode) → no
-   `startFlexible`. Same version at 8 days → prompts again. New
-   versionCode inside the 3-day global floor → no prompt; with
-   priority >= 4 → prompts.
+   `startFlexible`, store unchanged. Same version at 8 days →
+   prompts again. New versionCode inside the 3-day global floor →
+   no prompt; with priority >= 4 → prompts. Store write/no-write is
+   asserted per outcome: written after accepted and after declined,
+   NOT written on failed-to-show, no-update, throttled, or
+   in-progress-downloading. Corrupt store file and future-timestamp
+   clock skew are unit-tested beside this, plus priority >= 4 not
+   bypassing the same-version weekly interval.
 3. Recording in progress when the check resolves → no prompt;
    after stop + save → prompt fires.
-4. Downloaded state → restart SnackBar appears when idle; tapping
-   Restart calls `completeUpdate` once; while recording it is
-   deferred until after the save.
+4. Downloaded state → indefinite, dismissible restart SnackBar
+   (duration/behavior/margin/close-icon asserted) appears when idle;
+   tapping Restart calls `completeUpdate` once; while recording it
+   is deferred until after the save; a failed `completeUpdate`
+   re-offers on resume. In-progress/downloading → no `startFlexible`
+   (no re-consent).
 5. Check throws / unavailable → no status change, no error, and the
    core loop still completes: record, stop, gallery save asserted
    (core-loop proof unchanged).
@@ -264,14 +322,17 @@ documents directory, same as `captionsOffStore()`.
   only arrive via a deliberate bump, which the dependency-diff check
   in Stage 3 makes visible.
 - **16 KB page size**: `app-update` is a pure Java/Kotlin AAR — it
-  ships no native `.so`, so it adds no ELF-alignment surface. Stage 3
-  verifies rather than asserts: `lib/` listing of the release APK
-  before/after must be identical, and the existing 16 KB posture of
-  the sherpa-onnx/Flutter libs is unchanged by this lever.
-- **APK/AAB size**: one small Java AAR plus its common transitives;
-  estimate well under 0.5 MB against a ~47 MB APK. Stage 3 measures
-  the actual AAB/APK delta and reports it in the PR — the estimate
-  is not the evidence.
+  ships no native `.so`, so it adds no ELF-alignment surface
+  (verified in Stage 2 directly from the AAR: manifest/LICENSE/R.txt/
+  annotations/classes.jar only, 200,874 B; its transitives
+  `core-common:2.0.3`, `play-services-basement:18.1.0`,
+  `play-services-tasks:18.0.2` likewise ship no native libs). Stage 3
+  still verifies on the built artifact: `lib/` listing of the
+  release APK before/after must be identical.
+- **APK/AAB size**: gross AAR total ~0.79 MB before dedup/R8; the
+  net delta depends on basement/tasks already being present (likely
+  via geolocator/in_app_review). Stage 3 measures the actual delta
+  and reports it in the PR — the estimate is not the evidence.
 - **Consent dialog over first record**: mitigated by chaining after
   camera auto-init and the idle gate; residual race (user taps
   record in the same instant the dialog appears) is Play's system
