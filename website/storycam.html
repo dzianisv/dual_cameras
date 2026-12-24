@@ -21,7 +21,7 @@
 <meta property="og:site_name" content="Dual Cameras">
 <meta property="og:url" content="https://dzianisv.github.io/dual_cameras/storycam.html">
 <meta property="og:title" content="StoryCam — two cameras, one video, captions in Russian and English">
-<meta property="og:description" content="Free Android app: record the front and back cameras at the same time, add filters, and burn in on-device captions in Russian or English. No account, no cloud.">
+<meta property="og:description" content="Free Android app: record the front and back cameras at the same time, add filters, and burn in on-device captions in Russian or English. No account, no ads; videos never upload.">
 <meta property="og:image" content="https://dzianisv.github.io/dual_cameras/assets/demo-back-primary.jpg">
 <meta property="og:image:width" content="1080">
 <meta property="og:image:height" content="1920">
@@ -93,7 +93,7 @@
         {
           "@type": "Question",
           "name": "Do my videos or audio leave the phone?",
-          "acceptedAnswer": { "@type": "Answer", "text": "No. Captions are transcribed on-device, and nothing is uploaded. The original video is always kept, and the captioned copy is saved next to it." }
+          "acceptedAnswer": { "@type": "Answer", "text": "No. Captions are transcribed on-device, and your videos and audio are never uploaded. The optional live map and the anonymous usage events some builds send are separate and described in the privacy policy. The original video is always kept, and the captioned copy is saved next to it." }
         },
         {
           "@type": "Question",
@@ -298,7 +298,7 @@
     <div class="hero-copy">
       <span class="eyebrow">StoryCam · Android · Free</span>
       <h1>Two cameras.<br>One video.<br><span class="accent">Captions included.</span></h1>
-      <p class="tagline">StoryCam records the <b>front and back cameras at the same time</b> into one portrait video — with filters, and <b>on-device captions in Russian and English</b>. No account, no cloud, no upload: your voice never leaves your phone.</p>
+      <p class="tagline">StoryCam records the <b>front and back cameras at the same time</b> into one portrait video — with filters, and <b>on-device captions in Russian and English</b>. No account, no ads: your videos and voice never leave your phone.</p>
 
       <div class="cta">
         <a class="btn" href="https://play.google.com/store/apps/details?id=app.storycam&amp;referrer=utm_source%3Dwebsite%26utm_medium%3Dcta%26utm_campaign%3Dstorycam" target="_blank" rel="noopener">Get StoryCam on Google Play</a>
@@ -364,7 +364,7 @@
       <div class="cell">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg></div>
         <h3>Private by design</h3>
-        <p>Captions are transcribed on your phone. No account, no server, no audio upload — ever.</p>
+        <p>Captions are transcribed on your phone, and videos and audio never leave it. No account, no ads. The optional live map sends coordinates to OpenStreetMap only if you grant location, and some builds send anonymous usage events and crash reports — see the <a href="privacy.html">privacy policy</a>.</p>
       </div>
       <div class="cell">
         <div class="ico"><svg viewBox="0 0 24 24"><path d="M3 12h4l3 8 4-16 3 8h4"/></svg></div>
@@ -379,7 +379,7 @@
   <div class="wrap">
     <span class="eyebrow">Русские субтитры</span>
     <h2>Субтитры на русском — прямо на телефоне.</h2>
-    <p>StoryCam записывает переднюю и заднюю камеры одновременно и добавляет субтитры на русском или английском — без интернета и без загрузки аудио на сервер. Распознавание речи (Whisper) работает на самом телефоне.</p>
+    <p>StoryCam записывает переднюю и заднюю камеры одновременно и добавляет субтитры на русском или английском. Аудио не загружается на сервер: распознавание речи (Whisper) работает на самом телефоне, а после разовой загрузки модели субтитры работают офлайн.</p>
     <ul>
       <li><b>Русский и английский:</b> автоопределение языка или принудительный выбор — «Русский» или English.</li>
       <li><b>Караоке-подсветка:</b> слова подсвечиваются по мере произнесения.</li>
@@ -404,7 +404,7 @@
       <div class="step">
         <div>
           <h3>Open it and allow camera + mic</h3>
-          <p>From Google Play the install is one tap. Sideloading the APK instead? Open the file and allow “install unknown apps” when Android asks. Either way StoryCam needs camera and microphone permission — nothing else.</p>
+          <p>From Google Play the install is one tap. Sideloading the APK instead? Open the file and allow “install unknown apps” when Android asks. Either way, recording needs camera and microphone permission. Two more are optional: location (live map and place name) and notifications (download and caption progress, with a Stop button). Denying either does not block recording.</p>
         </div>
       </div>
       <div class="step">
@@ -439,7 +439,7 @@
       </div>
       <div class="faq-item">
         <h3>Do my videos or audio leave the phone?</h3>
-        <p>No. Captions are transcribed on-device, and nothing is uploaded. The original video is always kept, and the captioned copy is saved next to it.</p>
+        <p>No. Captions are transcribed on-device, and your videos and audio are never uploaded. The optional live map and the anonymous usage events some builds send are separate — see the <a href="privacy.html">privacy policy</a>. The original video is always kept, and the captioned copy is saved next to it.</p>
       </div>
       <div class="faq-item">
         <h3>How do I stop a model download or captioning in StoryCam?</h3>
@@ -493,6 +493,7 @@
         <div class="col">
           <h4>Project</h4>
           <a href="index.html">Dual Cameras plugin</a>
+          <a href="privacy.html">Privacy policy</a>
           <a href="https://pub.dev/packages/dual_cameras" target="_blank" rel="noopener">pub.dev</a>
           <a href="https://romanslack.com" target="_blank" rel="noopener">romanslack.com</a>
         </div>

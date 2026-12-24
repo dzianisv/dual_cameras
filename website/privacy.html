@@ -9,7 +9,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="/dual_cameras/apple-touch-icon.png">
 <link rel="manifest" href="/dual_cameras/site.webmanifest">
 <title>StoryCam Privacy Policy</title>
-<meta name="description" content="StoryCam privacy policy: the app has no account and no ads. Sideload builds collect nothing; builds with analytics enabled send anonymous usage events. Videos stay on your phone; captions run on-device.">
+<meta name="description" content="StoryCam privacy policy: the app has no account and no ads. Sideload builds have analytics off; builds with analytics enabled send anonymous usage events. Videos stay on your phone; captions run on-device.">
 <link rel="canonical" href="https://dzianisv.github.io/dual_cameras/privacy.html">
 <style>
   body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; line-height: 1.6; color: #1a1a1a; }
@@ -26,9 +26,9 @@
 
 <p>StoryCam records the front and back cameras together and can add
 on-device captions to your videos. This policy explains what the app
-does with your data. Short version: <strong>sideload builds collect
-nothing</strong>; builds with analytics enabled send only anonymous
-usage events (see below).</p>
+does with your data. Short version: <strong>sideload builds have analytics and crash
+reporting disabled</strong>; builds with analytics enabled send only
+anonymous usage events (see below).</p>
 
 <h2>No account, no ads</h2>
 <p>StoryCam has no account system and shows no ads. Sideload builds
@@ -84,13 +84,16 @@ are kept by Sentry under its own retention policy and are used only to
 fix bugs.</p>
 
 <h2>Permissions the app asks for</h2>
-<p>Camera and microphone (to record), notifications (to show download
-and captioning progress with a Stop button), and gallery access (to
-save your videos). Denying notifications only means progress is shown
-in the app instead — recording still works.</p>
+<p>Camera and microphone (to record), location (optional — the live
+map and place name; coordinates go to OpenStreetMap only, see Map
+above), notifications (optional — download and captioning progress
+with a Stop button), and gallery access (to save your videos).
+Denying location or notifications does not block recording: without
+location the map shows a default area, and without notifications
+progress is shown in the app instead.</p>
 
 <h2>Children</h2>
-<p>Sideload builds collect no data from anyone, including children.
+<p>Sideload builds send no usage data about anyone, including children.
 Builds with analytics enabled send only the anonymous usage events
 described above — no identity, no personal data.</p>
 
