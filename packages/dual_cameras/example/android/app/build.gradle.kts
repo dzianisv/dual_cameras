@@ -121,6 +121,12 @@ dependencies {
     // foreground progress notification. 2.12.0 is the current stable
     // line for the project's AGP 9 / Kotlin 2.3 toolchain.
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    // Play in-app update, flexible flow only (lever 63): the official
+    // Play Core split library, pure Java/Kotlin AAR (no native libs,
+    // no 16 KB page-size surface). No pub dependency — UpdateChannel.kt
+    // is the whole integration. The -ktx artifact is not needed (plain
+    // Task listeners, no coroutines).
+    implementation("com.google.android.play:app-update:2.1.0")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
