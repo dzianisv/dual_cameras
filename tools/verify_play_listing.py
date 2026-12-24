@@ -15,7 +15,9 @@ bundle named by docs/play-assets/screenshots/CURRENT) ->
 edits.insert -> edits.listings.list (title + short/full
 description lengths per language) -> edits.images.list
 phoneScreenshots for en-US, ru-RU, es-ES, pt-BR, hi-IN, id, de-DE (count, ids, sha1s, urls; sha1
-order compared to the current bundle) -> edits.tracks.get production
+order compared to the current bundle) -> edits.images.list icon +
+featureGraphic per language (lever 68, informational) ->
+edits.tracks.get production
 (release name, versionCodes, status, userFraction) ->
 edits.delete in a finally block. The edit is always discarded —
 edits.commit is never called and the live listing is never
@@ -137,12 +139,13 @@ def resolve_cards_dir(cli_dir):
     return cards
 
 
-def list_images(service, package, edit_id, language):
+def list_images(service, package, edit_id, language,
+                image_type="phoneScreenshots"):
     resp = (
         service.edits()
         .images()
         .list(packageName=package, editId=edit_id, language=language,
-              imageType="phoneScreenshots")
+              imageType=image_type)
         .execute()
     )
     return resp.get("images", [])
@@ -213,6 +216,23 @@ def main():
             if not match:
                 print(f"    expected: {[s[:12] for s in expected[lang]]}")
                 print(f"    got:      {[s[:12] for s in got]}")
+
+        # Lever 68: icon + feature graphic presence per locale.
+        # Informational (not gating): a missing feature graphic
+        # blanks featuring/placement surfaces, and no tool read
+        # this back before. See
+        # docs/play-feature-graphic-audit-lever68.md.
+        for image_type, label in (("icon", "ICON"),
+                                  ("featureGraphic",
+                                   "FEATURE GRAPHIC")):
+            print(f"\n{label}")
+            for lang, _ in LANGUAGES:
+                imgs = list_images(service, args.package, edit_id,
+                                   lang, image_type)
+                print(f"  {lang}: {len(imgs)} images")
+                for i in imgs:
+                    print(f"    {i.get('id')} sha1 "
+                          f"{str(i.get('sha1'))[:12]} {i.get('url')}")
 
         track = service.edits().tracks().get(
             packageName=args.package, editId=edit_id,
