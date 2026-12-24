@@ -31,6 +31,7 @@ import 'map/camera_settings.dart';
 import 'map/map_location.dart';
 import 'map/place_name.dart';
 import 'review_prompt.dart';
+import 'update_prompt.dart';
 import 'ui/bottom_menu.dart';
 import 'ui/filter_slider.dart';
 import 'ui/last_video_player.dart';
@@ -137,6 +138,8 @@ class DemoApp extends StatelessWidget {
       this.mapLocationService,
       this.placeNameService,
       this.reviewPrompt,
+      this.updatePrompt,
+      this.updatePromptStore,
       this.deleteFile,
       this.transcriber});
 
@@ -155,6 +158,10 @@ class DemoApp extends StatelessWidget {
   // The facade is the Play call; tests inject a fake that counts
   // requests. Defaults to the real thing.
   final ReviewPrompt? reviewPrompt;
+  // Play in-app update prompt (lever 63): injectable seams for widget
+  // tests, same pattern as reviewPrompt. Defaults to the real thing.
+  final UpdatePrompt? updatePrompt;
+  final UpdatePromptStore? updatePromptStore;
   // Issue #56: the real File.delete cannot be forced to throw in a widget
   // test (the host runs as root, so a read-only directory does not fail
   // the unlink), so the twin-failure leg is untestable without this seam
@@ -195,6 +202,8 @@ class DemoApp extends StatelessWidget {
           mapLocationService: mapLocationService,
           placeNameService: placeNameService,
           reviewPrompt: reviewPrompt,
+          updatePrompt: updatePrompt,
+          updatePromptStore: updatePromptStore,
           deleteFile: deleteFile,
           transcriber: transcriber),
     );
@@ -216,6 +225,8 @@ class DemoScreen extends StatefulWidget {
       this.mapLocationService,
       this.placeNameService,
       this.reviewPrompt,
+      this.updatePrompt,
+      this.updatePromptStore,
       this.deleteFile,
       this.transcriber});
 
@@ -231,6 +242,8 @@ class DemoScreen extends StatefulWidget {
   final MapLocationService? mapLocationService;
   final PlaceNameService? placeNameService;
   final ReviewPrompt? reviewPrompt;
+  final UpdatePrompt? updatePrompt;
+  final UpdatePromptStore? updatePromptStore;
   final Future<void> Function(File file)? deleteFile;
   final Transcriber? transcriber;
 
@@ -564,6 +577,35 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   late final ReviewPrompt _reviewPrompt =
       widget.reviewPrompt ?? InAppReviewPrompt();
 
+  // Play in-app update (lever 63): flexible flow only, checked once
+  // per cold start after camera auto-init (see _maybePromptUpdate).
+  // The facade is the Play call behind an injectable seam; the store
+  // carries the prompt throttle. Both default to the real thing, and
+  // the production facade's platform gate runs before any store IO,
+  // so iOS and widget-test hosts stay a silent no-op.
+  late final UpdatePrompt _updatePrompt =
+      widget.updatePrompt ?? PlayUpdatePrompt();
+  late final UpdatePromptStore _updatePromptStore =
+      widget.updatePromptStore ?? UpdatePromptStore();
+  StreamSubscription<UpdateInstallStatus>? _updateStateSub;
+  // Consent prompt deferred by the idle gate (recording/busy when the
+  // check resolved): fired from _perform's finally after
+  // _firePendingRecord, mirroring _pendingRecord/_pendingResume, so
+  // the consent dialog never blocks a queued shutter tap and never
+  // appears during a recording.
+  bool _pendingUpdatePrompt = false;
+  // Restart prompt for a downloaded update, deferred the same way.
+  bool _pendingRestartPrompt = false;
+  // One consent attempt per cold start, whatever its outcome.
+  bool _updatePromptAttempted = false;
+  // A downloaded update is waiting to install. Stays set until the
+  // restart actually starts, so a failed completeUpdate re-offers on
+  // the next resume instead of consuming the prompt.
+  bool _updateDownloaded = false;
+  // Restart SnackBar shown this session (dismissal re-offers next
+  // cold start via the check's DOWNLOADED status, not again now).
+  bool _restartPromptShown = false;
+
   // Live geometry tuning (debug channel) — to dial in the front/back
   // orientation and fix any stretch directly on the device.
   static const MethodChannel _debug = MethodChannel('dual_cameras/debug');
@@ -667,7 +709,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     // Issue #46: auto-initialize the camera on open — the first frame is
     // the trigger; _autoStart waits for the probe + settings first.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_autoStart(settingsFuture, bootstrapFuture));
+      // Lever 63: the update check chains off camera auto-init — the
+      // permission request and camera open always win, and the prompt
+      // can only appear over a settled (or failed) camera screen.
+      // Fire-and-forget; main() and startup are never blocked.
+      unawaited(_autoStart(settingsFuture, bootstrapFuture)
+          .then((_) => _maybePromptUpdate()));
     });
   }
 
@@ -687,6 +734,15 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         }
         if (_wasBackgrounded) {
           _wasBackgrounded = false;
+          // Lever 63: resume completes deferred update work only — a
+          // downloaded update's restart prompt (including one whose
+          // completeUpdate failed) or a consent prompt deferred by
+          // the idle gate. It never initiates a fresh consent check;
+          // that happens once per cold start.
+          if (_updateDownloaded && !_restartPromptShown) {
+            _pendingRestartPrompt = true;
+          }
+          _firePendingUpdatePrompt();
           if (_controller.value.isInitialized) {
             unawaited(_resumeCamera());
           } else if (_caps?.isSupported == true && !_busy) {
@@ -1777,6 +1833,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       _firePendingRecord();
       _firePendingResume();
       _firePendingLens();
+      _firePendingUpdatePrompt();
     }
   }
 
@@ -2012,6 +2069,149 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       await _reviewPrompt.requestReview();
     } catch (_) {
       // Sideloaded / no-Play: silent no-op (see above).
+    }
+  }
+
+  /// Fire a deferred update prompt once the lock frees (lever 63).
+  /// Mirrors _firePendingRecord: the flags stay set while busy or
+  /// recording, so a later _perform finally (the stop/save completing)
+  /// retries; they clear only when the prompt actually fires. Runs
+  /// after _firePendingRecord in the finally, so a queued shutter tap
+  /// re-locks first and the consent dialog never blocks it.
+  void _firePendingUpdatePrompt() {
+    if (!_pendingUpdatePrompt && !_pendingRestartPrompt) return;
+    if (_busy || !mounted || _controller.value.isRecording) return;
+    _pendingUpdatePrompt = false;
+    _pendingRestartPrompt = false;
+    unawaited(_maybePromptUpdate());
+  }
+
+  bool get _updateIdle =>
+      mounted && !_busy && !_controller.value.isRecording;
+
+  /// Check Play for an update and prompt if eligible (lever 63).
+  ///
+  /// Flexible flow only; the consent dialog and the restart prompt
+  /// are both idle-gated (never during recording, never while a
+  /// camera command or foreground burn holds _busy) and deferred via
+  /// the pending flags instead of dropped. The whole attempt is a
+  /// silent no-op on sideloaded/emulator/iOS builds: the platform
+  /// gate runs before any store IO, and any throw (no Play Store,
+  /// ERROR_APP_NOT_OWNED, no channel handler) is swallowed — no
+  /// status change, no _error, no crash, captions unaffected. The
+  /// _maybeRequestReview contract, verbatim.
+  Future<void> _maybePromptUpdate() async {
+    try {
+      if (!_updatePrompt.isSupported) return;
+      _ensureUpdateStateSubscription();
+      final check = await _updatePrompt.check();
+      if (!mounted) return;
+      // Already downloaded (this session or a previous one): restart
+      // prompt, not throttled — the user already consented.
+      if (check.installStatus == UpdateInstallStatus.downloaded) {
+        _updateDownloaded = true;
+        _maybeShowRestartPrompt();
+        return;
+      }
+      if (check.availability == UpdateAvailability.inProgress) {
+        // Consent was given in an earlier session. Downloading or
+        // pending: listener only (subscribed above) — re-starting
+        // the flow would re-show the consent dialog on every cold
+        // start while the download is pending or stalled. Any other
+        // status (canceled/failed/unknown) is a genuine re-consent
+        // and falls through to the throttled path below.
+        if (check.installStatus == UpdateInstallStatus.downloading ||
+            check.installStatus == UpdateInstallStatus.pending) {
+          return;
+        }
+      } else if (check.availability != UpdateAvailability.available) {
+        return;
+      }
+      if (!check.flexibleAllowed || _updatePromptAttempted) return;
+      final state = await _updatePromptStore.load();
+      if (!mounted) return;
+      if (!updatePromptEligible(
+          check: check, state: state, now: DateTime.now())) {
+        return;
+      }
+      if (!_updateIdle) {
+        _pendingUpdatePrompt = true;
+        return;
+      }
+      _updatePromptAttempted = true;
+      final outcome = await _updatePrompt.startFlexible();
+      // The throttle slot burns only when the dialog was shown:
+      // accepted and declined write the store; a flow that failed to
+      // show must not, or a Play hiccup silences prompts for a week.
+      if (outcome != UpdateStartOutcome.failed) {
+        await _updatePromptStore.save(UpdatePromptState(
+          lastPromptedVersionCode: check.availableVersionCode,
+          lastPromptAtMs: DateTime.now().millisecondsSinceEpoch,
+        ));
+      }
+    } catch (_) {
+      // Sideloaded / no-Play / emulator: silent no-op (see above).
+    }
+  }
+
+  /// Subscribe to install states once, before any startFlexible, so
+  /// DOWNLOADED cannot be missed. A download finishing during a
+  /// recording defers its restart prompt to the stop/save finally.
+  void _ensureUpdateStateSubscription() {
+    _updateStateSub ??= _updatePrompt.installStates.listen(
+      (status) {
+        if (status != UpdateInstallStatus.downloaded || !mounted) return;
+        _updateDownloaded = true;
+        _maybeShowRestartPrompt();
+      },
+      onError: (_) {
+        // No Play / channel gone: the next cold-start check recovers
+        // the downloaded state; nothing to surface now.
+      },
+    );
+  }
+
+  /// Offer to restart into a downloaded update (lever 63). Indefinite
+  /// SnackBar with an explicit dismiss — a default ~4 s bar can
+  /// expire unseen and strand the update until the next cold start.
+  /// Floating with a bottom margin above the bottom control column
+  /// (lens pills, record row, status, menu ≈ 240dp), so it never
+  /// covers the record controls. Once per session; dismissal
+  /// re-offers next cold start, a failed completeUpdate re-offers on
+  /// the next resume.
+  void _maybeShowRestartPrompt() {
+    if (!_updateDownloaded || _restartPromptShown) return;
+    if (!_updateIdle || _wasBackgrounded) {
+      _pendingRestartPrompt = true;
+      return;
+    }
+    _restartPromptShown = true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content:
+            const Text('Update downloaded — restart to finish installing.'),
+        duration: const Duration(days: 365),
+        behavior: SnackBarBehavior.floating,
+        margin: const EdgeInsets.fromLTRB(16, 0, 16, 252),
+        showCloseIcon: true,
+        action: SnackBarAction(
+          label: 'Restart',
+          onPressed: () => unawaited(_completeUpdate()),
+        ),
+      ),
+    );
+  }
+
+  /// Install the downloaded update and restart. On failure the
+  /// prompt is not consumed: _restartPromptShown resets and the
+  /// resume handler re-offers. Silent — no status change either way;
+  /// success restarts the app.
+  Future<void> _completeUpdate() async {
+    try {
+      final started = await _updatePrompt.completeUpdate();
+      if (!started) _restartPromptShown = false;
+    } catch (_) {
+      _restartPromptShown = false;
     }
   }
 
@@ -2613,6 +2813,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _updateStateSub?.cancel();
     _jobPoll?.cancel();
     _mapCaptureTimer?.cancel();
     _stopMapLocation();
