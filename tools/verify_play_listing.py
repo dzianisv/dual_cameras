@@ -19,7 +19,8 @@ phoneScreenshots for en-US, ru-RU, es-ES, pt-BR, hi-IN, id, de-DE (count, ids, s
 order compared to the current bundle) -> edits.images.list icon +
 featureGraphic per language (lever 68, informational) ->
 edits.tracks.get production
-(release name, versionCodes, status, userFraction) ->
+(release name, versionCodes, status, userFraction, releaseNotes
+languages + lengths, lever 70, informational) ->
 edits.details.get (contact email/phone/website + default
 language, lever 69, informational, after the gating
 evidence) ->
@@ -249,6 +250,17 @@ def main():
                   f"versionCodes={rel.get('versionCodes')} "
                   f"status={rel.get('status')} "
                   f"userFraction={rel.get('userFraction')}")
+            # Lever 70: release-notes languages on the live
+            # release. Informational (not gating): listings are
+            # live in 7 locales but whatsnew shipped in 2, and no
+            # tool read this back before. Absence prints as an
+            # empty list so it is visible, not silent. See
+            # docs/play-whatsnew-localization-audit-lever70.md.
+            notes = rel.get("releaseNotes") or []
+            print("  releaseNotes: " + ", ".join(
+                f"{n.get('language')}[{len(n.get('text') or '')}]"
+                for n in notes) if notes else
+                "  releaseNotes: (none)")
 
         # Lever 69: listing contact details, read after the
         # gating evidence so an HttpError here cannot suppress

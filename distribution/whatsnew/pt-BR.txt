@@ -1,0 +1,5 @@
+StoryCam — gravador com câmera frontal e traseira
+- Corrigido o primeiro segundo congelado no início de cada gravação. Os vídeos agora começam em movimento.
+- Antes de baixar o modelo de legendas, o app verifica o espaço livre e diz quanto é necessário se não houver espaço suficiente.
+- Pequena correção de estabilidade ao parar um serviço de gravação que ainda não tinha iniciado por completo.
+- A mesma gravação simultânea com duas câmeras, filtros e legendas offline em russo e inglês.

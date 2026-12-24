@@ -37,8 +37,15 @@ languages.
    under Play's 500-character release-notes limit, each stating plainly
    that captions are Russian/English. File stems match the listing
    locale codes exactly (`id`, not `id-ID`, matching the live listing).
-   No code change needed for upload: the existing glob picks them up on
-   the next promote.
+   No code change needed for the promote path: the existing glob picks
+   them up on the next promote. Scope limit (Stage 2 condition,
+   PR comment 8039636548): the fresh-AAB upload step
+   (r0adkll/upload-google-play, pinned) only reads files named
+   `whatsnew-<LOCALE>`, so `<lang>.txt` files are silently ignored on
+   that path — pre-existing for en-US/ru-RU too, no regression. The
+   guarantee here covers the promote path, which is what sets
+   production release notes; the internal-track upload carries no
+   notes until the naming is unified (recorded, not fixed here).
 2. `tools/verify_play_listing.py`: in the PRODUCTION TRACK section, also
    print each release's releaseNotes languages and character lengths.
    Informational only; exit-code contract unchanged (screenshot match
@@ -46,11 +53,14 @@ languages.
 3. No production-track write in this lever. vc35 is mid staged rollout
    (20%, step-up watch running); re-promoting only to change notes
    would touch the production track for a cosmetic gain. The localized
-   notes ship automatically with the next promote/step-up that already
-   passes `--whatsnew-dir`. Wait: step-up promotes also pass
-   `--whatsnew-dir`, so the 20% -> 50% step-up itself will carry the
-   7-language notes; that is the same release, same versionCode, only
-   notes text added in 5 languages.
+   notes ship with the next promote that passes `--whatsnew-dir`.
+   Carriage is conditional (Stage 2): a 20% -> 50% step-up carries
+   them only if dispatched as a promote with version_code=35; a
+   Console fraction change does not update notes, and the promote
+   script rejects production -> production. Whoever dispatches the
+   step-up promote gets the 7-language notes on the same release.
+   Staleness guard: if the next promote is a new versionCode, all 7
+   whatsnew files refresh together in the bump PR.
 
 ## Risks / checks
 
