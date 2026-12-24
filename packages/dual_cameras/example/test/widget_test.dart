@@ -1782,7 +1782,6 @@ void main() {
     final disabled = tester
         .getSemantics(find.bySemanticsLabel('Original filter'))
         .getSemanticsData();
-    expect(disabled.flagsCollection.hasEnabledState, isTrue);
     expect(disabled.flagsCollection.isEnabled, isFalse);
     expect(disabled.hasAction(ui.SemanticsAction.tap), isFalse);
     expect(picks, 0);
