@@ -55,7 +55,9 @@ unchanged: exit 0/4 still governed by screenshot sha1 order,
 exit 3 on API error, exit 2 on missing env/cards):
 
 1. Inside the existing read-only edit (inserted, always
-   discarded, never committed), after the listings loop, call
+   discarded, never committed), after the production-track
+   block (Stage 2 condition, PR comment 8038076036: an
+   HttpError here must not suppress gating evidence), call
    `service.edits().details().get(packageName, editId)` and
    print a `CONTACT DETAILS` block: `contactEmail`,
    `contactPhone`, `contactWebsite`, `defaultLanguage`
@@ -75,11 +77,17 @@ merge as live proof.
 ## Fix path if values are wrong
 
 If the readback shows a missing/stale contact email or website,
-extend `tools/update_play_listing.py` with a details update
-(`edits.details().update` + validate + commit + readback in a
-fresh discarded edit, mirroring its listings flow) and run it
-via the existing update workflow route before merging this
-lever. Correct values: contact email
+extend `tools/update_play_listing.py` with a details update and
+run it before merging this lever. Binding Stage 2 conditions
+(PR comment 8038076036): `edits.details().update` is a
+full-body PUT, so the update must GET-merge-preserve
+`contactPhone`/`defaultLanguage` (naming only email+website
+would clear them); and `update-play-listing.yml` unconditionally
+re-pushes all 7 locales, so a contact-only fix needs a gated
+details-only path, not the existing workflow route. Same
+preservation hazard noted for listings bodies omitting `video`:
+if the readback shows a promo video, the next text update must
+preserve it. Correct values: contact email
 `vibeteaichnologies@gmail.com` (the Play Console account) and
 contact website `https://dzianisv.github.io/dual_cameras/`
 (the live landing page). If the live values are already
