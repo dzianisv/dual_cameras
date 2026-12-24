@@ -1,0 +1,5 @@
+StoryCam — Recorder für Front- und Rückkamera
+- Eingefrorene erste Sekunde am Anfang jeder Aufnahme behoben. Videos starten jetzt sofort in Bewegung.
+- Vor dem Download des Untertitelmodells prüft die App den freien Speicher und sagt, wie viel nötig ist, wenn er nicht reicht.
+- Kleine Stabilitätskorrektur beim Stoppen eines Aufnahmedienstes, der noch nicht vollständig gestartet war.
+- Dieselbe gleichzeitige Aufnahme mit beiden Kameras, Filter und Offline-Untertitel auf Russisch und Englisch.

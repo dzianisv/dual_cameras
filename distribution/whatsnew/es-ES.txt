@@ -1,0 +1,5 @@
+StoryCam — grabadora con cámara frontal y trasera
+- Corregido el primer segundo congelado al inicio de cada grabación. Los videos ahora empiezan en movimiento.
+- Antes de descargar el modelo de subtítulos, la app comprueba el espacio libre y dice cuánto hace falta si no alcanza.
+- Pequeña corrección de estabilidad al detener un servicio de grabación que aún no había arrancado del todo.
+- La misma grabación simultánea con dos cámaras, filtros y subtítulos sin conexión en ruso e inglés.

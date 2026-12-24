@@ -1,0 +1,5 @@
+StoryCam — perekam kamera depan dan belakang
+- Memperbaiki detik pertama yang membeku di awal setiap rekaman. Video sekarang langsung bergerak.
+- Sebelum mengunduh model teks, aplikasi memeriksa ruang kosong dan memberi tahu berapa yang dibutuhkan jika ruang tidak cukup.
+- Perbaikan stabilitas kecil saat menghentikan layanan perekaman yang belum sepenuhnya berjalan.
+- Rekaman dua kamera sekaligus yang sama, filter, dan teks offline dalam bahasa Rusia dan Inggris.
