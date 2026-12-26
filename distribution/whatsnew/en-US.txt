@@ -1,5 +1,4 @@
 StoryCam — front and back camera recorder
 - Fixed the frozen first second at the start of every recording. Videos now start moving right away.
-- Caption model download now checks free space first and says how much space is needed if there is not enough.
-- Small stability fix for stopping a recording service that had not fully started.
+- This release rolls up all changes since 0.5.28.
 - Same dual front+back recording, filters, and offline Russian/English captions.
