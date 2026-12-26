@@ -32,7 +32,18 @@ after Hindi; captions Russian/English only, stated plainly
 including the short description. German (de-DE) listing added
 2026-12-16 (#139 discovery lever 24): next large Play market after
 Indonesian; captions Russian/English only, stated plainly including
-the short description. Limits:
+the short description.
+2026-12-26 ASO fixes (issue #276, appeeky android-aso audit):
+EN full description now uses the exact core phrase "dual camera"
+4 times (was 0; only "dual-camera" appeared) and closes with a
+CTA. No social-proof block was added, deliberately: the install
+count is still too low for a proof line to help — revisit when
+there is a real number. The es/pt/hi/id/de titles were extended
+with each locale's #2 core phrase from docs/aso-keywords.md
+(chars counted with code, all ≤ 30; id uses the core phrase
+"dua kamera sekaligus" — the full #2 phrase "kamera depan
+belakang" plus the brand prefix is 31 chars, over the limit). EN and RU titles unchanged
+(repo rule: title changes last). Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
@@ -48,14 +59,15 @@ Film front & back at once — auto captions on-device, no ads, no watermark.
 **Full description:**
 
 Record the front and back cameras at the same time — one take, one
-video. StoryCam is a dual-camera recorder for reaction videos,
+video. StoryCam is a dual camera recorder for reaction videos,
 interviews, travel vlogs, and sports clips: both sides of the moment,
 together in a single portrait video, with on-device captions in
 Russian and English.
 
 WHAT YOU GET
-• Front + back recording in one file — picture-in-picture, circle, or
-  split layout, live swap of the main lens
+• Dual camera recording in one file — front + back together,
+  picture-in-picture, circle, or split layout, live swap of the
+  main lens
 • Live map and place name in the corner while you record — they move
   with you and are burned into the saved video
 • Live filters and exposure control while you record, including
@@ -73,8 +85,8 @@ WHAT YOU GET
 MADE FOR
 • Interviews and video podcasts — both people in one phone video,
   with captions for the clips you share
-• Cycling, running, and travel — your face, the road or trail, and
-  the live map in one take
+• Cycling, running, and travel — a dual camera sports video with
+  your face, the road or trail, and the live map in one take
 • Reaction videos — the scene and your response together, with no
   second camera to sync in an editor
 
@@ -85,7 +97,7 @@ After that, everything — recording, transcription, burn-in — happens
 on-device.
 
 PLEASE NOTE
-• Dual-camera recording needs a phone that supports concurrent cameras
+• Dual camera recording needs a phone that supports concurrent cameras
   (Pixel 6+, Galaxy S22+ and similar). StoryCam checks your phone and
   tells you if it can't do both at once.
 • Concurrent capture is capped at about 720p by the camera system.
@@ -93,6 +105,8 @@ PLEASE NOTE
   the language picker for short clips.
 
 Free, no account, no ads. Your videos stay on your phone.
+
+Download StoryCam today — film both sides of the moment.
 
 ---
 
@@ -156,7 +170,7 @@ Free, no account, no ads. Your videos stay on your phone.
 
 ## Español
 
-**Título (22 caracteres):** StoryCam: doble cámara
+**Título (27 caracteres):** StoryCam: doble cámara dual
 
 **Descripción corta (72 caracteres):**
 Graba frontal y trasera a la vez — subtítulos automáticos, sin anuncios.
@@ -216,7 +230,7 @@ Gratis, sin cuenta, sin anuncios. Tus vídeos se quedan en tu teléfono.
 
 ## Português
 
-**Título (pt-BR, 22 caracteres):** StoryCam: câmera dupla
+**Título (pt-BR, 30 caracteres):** StoryCam: câmera dupla frontal
 
 **Descrição curta (73 caracteres):**
 Grave frontal e traseira juntas — legendas em russo/inglês, sem anúncios.
@@ -277,7 +291,7 @@ Grátis, sem conta, sem anúncios. Seus vídeos ficam no seu celular.
 
 ## हिन्दी
 
-**शीर्षक (hi-IN, 20 अक्षर):** StoryCam: डुअल कैमरा
+**शीर्षक (hi-IN, 27 अक्षर):** StoryCam: डुअल कैमरा एक साथ
 
 **संक्षिप्त विवरण (68 अक्षर):**
 आगे-पीछे एक साथ रिकॉर्ड करें — रूसी/अंग्रेज़ी कैप्शन, बिना विज्ञापन।
@@ -335,7 +349,7 @@ StoryCam रिएक्शन वीडियो, इंटरव्यू, ट
 
 ## Bahasa Indonesia
 
-**Judul (id, 22 karakter):** StoryCam: kamera ganda
+**Judul (id, 30 karakter):** StoryCam: dua kamera sekaligus
 
 **Deskripsi singkat (70 karakter):**
 Rekam depan & belakang sekaligus — takarir Rusia/Inggris, tanpa iklan.
@@ -394,7 +408,7 @@ Gratis, tanpa akun, tanpa iklan. Video Anda tetap di ponsel Anda.
 
 ## Deutsch
 
-**Titel (de-DE, 22 Zeichen):** StoryCam: Doppelkamera
+**Titel (de-DE, 27 Zeichen):** StoryCam: Doppelkamera Dual
 
 **Kurzbeschreibung (72 Zeichen):**
 Beide Kameras gleichzeitig — Untertitel Russisch/Englisch, ohne Werbung.
