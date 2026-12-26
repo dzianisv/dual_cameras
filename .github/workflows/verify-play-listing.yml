@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       cards_dir:
-        description: "Directory with 01-05 EN/RU card PNGs (empty = bundle named in docs/play-assets/screenshots/CURRENT)"
+        description: "Directory with 01-08 card PNGs, 7 locales (empty = bundle named in docs/play-assets/screenshots/CURRENT)"
         required: false
         default: ""
 

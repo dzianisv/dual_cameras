@@ -9,12 +9,17 @@ service account already publishes releases for this app; listing
 images are the same API surface (edits.images).
 
 Flow: edits.insert -> per language (en-US, ru-RU, es-ES, pt-BR, hi-IN, id, de-DE): list current
-phoneScreenshots, delete all, upload the 5 cards in order, list
-again -> edits.validate -> edits.commit (sends for review; if a
-review is already in progress Play may reject the commit — the
-exact error is printed and the edit is left open for a later retry).
-After a successful commit, a fresh edit lists the images and is
-discarded, proving the committed state by API readback.
+phoneScreenshots, delete all, upload the 8 cards in order, list
+again; then replace the featureGraphic with
+docs/play-assets/storycam-feature-graphic-1024x500.png (issue #276:
+previously Console-only, so a rebuilt graphic in the repo never
+reached the live listing) -> edits.validate -> edits.commit
+(sends for review; if a review is already in progress Play may
+reject the commit — the exact error is printed and the edit is
+left open for a later retry).
+After a successful commit, a fresh edit lists the images
+(screenshots + feature graphic) and is discarded, proving the
+committed state by API readback.
 
 Usage (service-account JSON via env, never via argv):
   PLAY_STORE_SERVICE_ACCOUNT_JSON='...' python3 tools/update_play_screenshots.py \
@@ -88,15 +93,22 @@ def resolve_cards_dir(cli_dir):
     return cards
 
 
-def list_images(service, package, edit_id, language):
+def list_images(service, package, edit_id, language,
+                image_type="phoneScreenshots"):
     resp = (
         service.edits()
         .images()
         .list(packageName=package, editId=edit_id, language=language,
-              imageType="phoneScreenshots")
+              imageType=image_type)
         .execute()
     )
     return resp.get("images", [])
+
+
+def feature_graphic_path():
+    return (Path(__file__).resolve().parent.parent
+            / "docs" / "play-assets"
+            / "storycam-feature-graphic-1024x500.png")
 
 
 def main():
@@ -110,9 +122,16 @@ def main():
     cards_dir = resolve_cards_dir(args.dir)
     print(f"cards dir: {cards_dir}")
 
+    fg_path = feature_graphic_path()
+    if not fg_path.is_file():
+        print(f"missing feature graphic: {fg_path}", file=sys.stderr)
+        sys.exit(2)
+    fg_sha = sha1_of(fg_path)
+    print(f"feature graphic: {fg_path.name}:{fg_sha[:12]}")
+
     expected = {}
     for lang, suffix in LANGUAGES:
-        files = [cards_dir / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
+        files = [cards_dir / f"{i:02d}-{suffix}.png" for i in range(1, 9)]
         for f in files:
             if not f.is_file():
                 print(f"missing card file: {f}", file=sys.stderr)
@@ -152,6 +171,23 @@ def main():
             after = list_images(service, args.package, edit_id, lang)
             print(f"{lang}: {len(after)} screenshots in edit after upload")
 
+            current_fg = list_images(service, args.package, edit_id,
+                                     lang, "featureGraphic")
+            for img in current_fg:
+                service.edits().images().delete(
+                    packageName=args.package, editId=edit_id,
+                    language=lang, imageType="featureGraphic",
+                    imageId=img["id"]).execute()
+                print(f"{lang}: deleted feature graphic {img['id']}")
+            media = MediaFileUpload(str(fg_path), mimetype="image/png",
+                                    resumable=False)
+            resp = service.edits().images().upload(
+                packageName=args.package, editId=edit_id, language=lang,
+                imageType="featureGraphic", media_body=media).execute()
+            img = resp.get("image", {})
+            print(f"{lang}: uploaded feature graphic -> id "
+                  f"{img.get('id')} sha1 {str(img.get('sha1'))[:12]}")
+
         service.edits().validate(packageName=args.package, editId=edit_id).execute()
         print("edit validated")
         try:
@@ -178,6 +214,13 @@ def main():
         print(f"readback {lang}: {len(imgs)} images, sha1 order match: {match}")
         for i in imgs:
             print(f"  {i.get('id')} sha1 {str(i.get('sha1'))[:12]} {i.get('url')}")
+        fg_imgs = list_images(service, args.package, vid, lang,
+                              "featureGraphic")
+        fg_got = [str(i.get("sha1")) for i in fg_imgs]
+        fg_match = fg_got == [fg_sha]
+        ok = ok and fg_match
+        print(f"readback {lang}: feature graphic sha1 match: "
+              f"{fg_match} ({fg_got})")
     service.edits().delete(packageName=args.package, editId=vid).execute()
     print("verification edit discarded")
     if not ok:

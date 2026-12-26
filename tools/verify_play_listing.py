@@ -169,7 +169,7 @@ def main():
 
     expected = {}
     for lang, suffix in LANGUAGES:
-        files = [cards_dir / f"{i:02d}-{suffix}.png" for i in range(1, 6)]
+        files = [cards_dir / f"{i:02d}-{suffix}.png" for i in range(1, 9)]
         for f in files:
             if not f.is_file():
                 print(f"missing card file: {f}", file=sys.stderr)

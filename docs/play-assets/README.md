@@ -16,6 +16,13 @@ Every file here is a source or a reviewed copy — nothing is a mockup.
   captions · No ads · No watermark", composited with PIL (Noto Sans)
   over a generated background in the same visual language as the icon.
   Reviewed: all text sits inside the dark panel, nothing is cut off.
+  Rebuilt 2026-12-26 (issue #276, appeeky android-aso audit): the
+  right half is now the real dual-capture frame
+  (website/assets/demo-back-primary.jpg — peaks plus the selfie
+  circle) instead of the icon's sunset art; headline and
+  differentiator text are unchanged. Since #276 the graphic is
+  uploaded by tools/update_play_screenshots.py together with the
+  screenshots (previously Console-only).
 - `screenshots/` — Play screenshots. See below.
 
 ## Screenshots
@@ -28,6 +35,11 @@ it in the same PR that pushes a new bundle. Status 2026-12-16:
 byte-copies of the 2026-12-16 bundle + localized es/pt/hi/id cards
 for the listings shipped the same day, German de cards added
 2026-12-16 for the de-DE listing — see its `README.md`).
+Status 2026-12-26: **current bundle in
+`screenshots/2026-12-26-aso/`** (issue #276): 8 slots × 7 locales.
+Slots 1–5 are byte-copies of the 2026-12-16-localized bundle;
+slots 6–8 are new (karaoke-captions close-up, map-burn result
+close-up, CTA recap) — see its `README.md`.
 Earlier status 2026-12-16: bundle in `screenshots/2026-12-16/`
 (slot-3 copy for background caption jobs; slots 1, 2, 4, 5
 byte-copies of the 2026-12-02 bundle below). Earlier status
@@ -71,9 +83,11 @@ Older notes (kept for the record):
 
 ## What is NOT in this folder
 
-- The 512×512 icon and the feature graphic are also uploaded in Play
-  Console by hand — Console does not read them from the repo. This
-  folder is the source of truth for what was uploaded.
+- The 512×512 icon is uploaded in Play Console by hand — Console
+  does not read it from the repo. The feature graphic was
+  Console-only too until 2026-12-26 (#276); it now ships via
+  tools/update_play_screenshots.py. This folder is the source of
+  truth for what was uploaded.
 - Screenshots are not final until reviewed at store size. A screenshot
   with a defect (black preview, cut-off button, wrong language) is
   rejected, not shipped.
