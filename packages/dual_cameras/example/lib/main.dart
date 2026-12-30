@@ -1908,37 +1908,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     final captions = _captions;
     late final String file;
     // Issue #49: the map-burn manifest for this take (null when the map
-    // was off the whole take). Finalized AFTER the save (issue #87),
-    // consumed by the burn gate below.
+    // was off the whole take), consumed by the burn gate below.
     MapBurnManifest? mapManifest;
     try {
-      // Issue #87, save-first: NOTHING throwable sits between
-      // stopRecording and Gal.putVideo any more. _mapStopCapture() used
-      // to be awaited here, and its unguarded frames-dir re-read could
-      // throw into this catch — 'Could not save video', save never run
-      // (0.5.15, issue #87). The manifest is only consumed by the burn
-      // gate below, after the save, so finalizing it after the save
-      // changes no behaviour when nothing throws.
       // Lever 52: branded gallery name; the rename helper never
-      // throws and falls back to the plugin path, so save-first
-      // (issue #87) still holds.
+      // throws and falls back to the plugin path.
       file = await _brandSavedMediaPath(
           await _cameraCommand(_controller.stopRecording));
       _lastFile = file;
-      await Gal.putVideo(file, album: 'StoryCam'); // lever 54: branded gallery album
-      // Only after a successful save: on a Gal failure _lastVideo stays
-      // null, so no thumbnail appears next to a save-failed status.
-      _lastVideo = file;
-      // Issue #50: real-frame thumbnail, fire-and-forget after the save
-      // — it never delays the status and never holds _busy. A null
-      // result or throw leaves _lastVideoThumb null and the tile shows
-      // the video-icon placeholder; the menu is never blocked by it.
-      unawaited(_generateLastVideoThumb(file));
-      // Analytics: the recording completed and saved. Fire-and-forget —
-      // never delays the save flow. (N3: no duration_seconds — no
-      // recording timer exists at this hook, and none is added.)
-      unawaited(Analytics.coreActionDone(
-          captionsOn: captions, captionLanguage: _captionLanguage.code));
     } catch (e) {
       // Issue #49: stopRecording failed — stop the tick too, so a failed
       // stop cannot leave snapshots running against a dead take. No burn
@@ -1956,19 +1933,71 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       });
       return;
     }
-    // Issue #87: finalize the map manifest AFTER the save, in its own
-    // guarded block. A manifest failure degrades to "no map burn", never
-    // "no recording" — the original is already in the gallery.
+    // Issue #87 + #284: finalize the map manifest BEFORE the gallery
+    // save — the save decision below needs to know whether a burn is
+    // pending. This cannot re-create the #87 failure (a manifest throw
+    // skipping the save): _mapStopCapture() is guarded internally and
+    // never throws, and the try/catch here degrades any break of that
+    // contract to "no map burn", never "no recording" — the save below
+    // still runs in every branch.
     try {
       mapManifest = await _mapStopCapture();
     } catch (_) {
-      // Belt-and-braces: _mapStopCapture() is itself guarded and never
-      // throws; if that contract ever breaks, the save still stands.
       mapManifest = null;
     }
-    if (!mounted && !_usesBackgroundJobs) return;
+    final burnPending = captions || mapManifest != null;
+    // Issue #284, one gallery video per take. Who delivers it:
+    // - No burn pending: the save below, as always.
+    // - Background variant (Android): the save below still runs
+    //   (save-first, issue #87) and the caption worker later
+    //   REPLACES the saved row's content with the burned video
+    //   (GalleryDelivery) — one row at every instant.
+    // - Foreground variant: the save is DEFERRED to the burn —
+    //   _captionVideo delivers exactly one copy on exit (the burned
+    //   file on success, the original on no-speech / failure /
+    //   stop). Saving the original here too made every burned take
+    //   land in the gallery twice.
+    // A foreground take whose screen is already gone cannot run its
+    // burn (_captionVideo aborts unmounted), so it saves here.
+    final deferSave = burnPending && !_usesBackgroundJobs && mounted;
+    if (!deferSave) {
+      try {
+        await Gal.putVideo(file, album: 'StoryCam'); // lever 54: branded gallery album
+      } catch (e) {
+        // Only after a successful save does _lastVideo get set
+        // below: on a Gal failure it stays null, so no thumbnail
+        // appears next to a save-failed status.
+        _update(() {
+          _lastVideo = null;
+          _status = 'Could not save video. See settings for details.';
+          _error = '$e';
+        });
+        return;
+      }
+    }
+    _lastVideo = file;
+    // Issue #50: real-frame thumbnail, fire-and-forget — it never
+    // delays the status and never holds _busy. A null result or throw
+    // leaves _lastVideoThumb null and the tile shows the video-icon
+    // placeholder; the menu is never blocked by it.
+    unawaited(_generateLastVideoThumb(file));
+    // Analytics: the recording completed. Fire-and-forget — never
+    // delays the save flow. (N3: no duration_seconds — no recording
+    // timer exists at this hook, and none is added.)
+    unawaited(Analytics.coreActionDone(
+        captionsOn: captions, captionLanguage: _captionLanguage.code));
+    if (!mounted && !_usesBackgroundJobs) {
+      // The screen went away mid-stop: a deferred take's burn will
+      // never be queued (the gate below requires mounted), so
+      // deliver its original here instead of stranding it outside
+      // the gallery (issue #284).
+      if (deferSave) await _deliverDeferredOriginal(file);
+      return;
+    }
     _update(() {
-      _status = 'Video saved to gallery';
+      // A deferred take is not in the gallery yet: the burn delivers
+      // it and sets the saved status then (issue #284).
+      _status = deferSave ? 'Video recorded' : 'Video saved to gallery';
     });
     // Issue #49 (C2): the gate widens from `if (captions)` to
     // captions-or-map-on, so the burn path is entered when the map was on
@@ -2607,18 +2636,46 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       if (!mounted) {
         // Screen gone before the job started: no burn runs — drop the
         // pending guard so the next take cleans the frames dir up.
+        // The take's gallery save was deferred to this burn (issue
+        // #284), so deliver the original instead of stranding it.
         if (mapManifest != null) _pendingMapDirs.remove(mapManifest.framesDir);
+        await _deliverDeferredOriginal(mp4);
         return;
       }
       if (generation != _captionGeneration) {
-        // Stopped while queued: drop the job, keep the original video.
+        // Stopped while queued: drop the job; the deferred gallery
+        // save lands as the plain original (issue #284).
         if (mapManifest != null) _pendingMapDirs.remove(mapManifest.framesDir);
+        await _deliverDeferredOriginal(mp4);
         _update(() => _captionJobs--);
         return;
       }
       await _captionVideo(mp4, generation, mapManifest, captionsOn: captionsOn);
       _update(() => _captionJobs--);
     });
+  }
+
+  /// Issue #284: deliver a foreground take's raw video to the
+  /// gallery when its deferred save (see _stop) did not end in a
+  /// delivered burn — the burn was dropped from the queue, stopped,
+  /// failed, or found nothing to burn. Best effort, never throws.
+  /// A take the user deleted mid-flight is not resurrected: Delete
+  /// removes the source file first, so Gal fails on the missing
+  /// file (caught below), and Delete resolves the gallery row by
+  /// name at call time, so a delivery landing just before its
+  /// delete is removed by it — the residual same-milliseconds
+  /// window is the N11 class.
+  Future<void> _deliverDeferredOriginal(String mp4) async {
+    try {
+      await Gal.putVideo(mp4, album: 'StoryCam'); // lever 54
+      if (mounted && _lastVideo == mp4) {
+        _update(() => _status = 'Video saved to gallery');
+      }
+    } catch (_) {
+      // The original stays in app storage; the burn's own failure
+      // notice already named the failure — a failed last-resort
+      // save must not mask it or crash the queue.
+    }
   }
 
   bool _captionAborted(int generation) => generation != _captionGeneration;
@@ -2628,8 +2685,9 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   /// queued jobs are dropped. The transcription decode itself is
   /// synchronous FFI and cannot be interrupted mid-decode, so a stop tapped
   /// during transcription lands after the decode, before burn-in — no
-  /// captioned video is ever saved after a stop. The original video is
-  /// already in the gallery and stays intact.
+  /// captioned video is ever saved after a stop. The take's deferred
+  /// gallery save then lands as the plain original (issue #284), so
+  /// the video stays intact, uncaptioned.
   void _stopCaptionJob() {
     _captionGeneration++;
     unawaited(_captionNotifier.clear());
@@ -2644,9 +2702,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   /// takes the caption label (N-G): [_captionedFile] is set only when
   /// captions were actually burned.
   ///
-  /// Failure: the plain original remains the gallery video (it was saved
-  /// by _stop before this ran), with a failure notice and no partial or
-  /// duplicate entry — the failed burn never replaces the original.
+  /// Gallery delivery (issue #284): _stop deferred this take's save
+  /// to the burn, so exactly one copy lands — the burned file on
+  /// success, the plain original on every other exit (no speech, a
+  /// stop, a failure), delivered from the finally block below. A
+  /// failed burn therefore leaves the original as the gallery video,
+  /// with a failure notice and no partial or duplicate entry.
   Future<void> _captionVideo(
     String mp4,
     int generation,
@@ -2656,6 +2717,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     var hasCaptions = false;
     var inBurn = false;
     var burnedOk = false;
+    var delivered = false;
     try {
       List<CaptionWord> words = const [];
       String detectedLanguage = '';
@@ -2709,8 +2771,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       );
       if (!mounted || _captionAborted(generation)) return;
       await Gal.putVideo(burned, album: 'StoryCam');
+      delivered = true; // The take's one gallery copy (issue #284).
       if (!mounted || _captionAborted(generation)) return;
       burnedOk = true;
+      if (_lastVideo == mp4) {
+        _update(() => _status = 'Video saved to gallery');
+      }
       _update(() {
         if (hasCaptions) {
           _captionedFile = burned;
@@ -2777,6 +2843,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         await _captionNotifier.showMapFailed('$e');
       }
     } finally {
+      // Issue #284: every exit that did not deliver the burned file
+      // delivers the original instead, so the deferred take lands in
+      // the gallery exactly once whatever happened above.
+      if (!delivered) await _deliverDeferredOriginal(mp4);
       // The queued burn consumed the manifest: the frames dir is no
       // longer guarded, and on success it is deleted (design §1) — on
       // failure it stays for the next take's stale-dir cleanup.

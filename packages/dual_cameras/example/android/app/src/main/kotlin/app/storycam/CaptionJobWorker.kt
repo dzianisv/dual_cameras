@@ -37,6 +37,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   captionsOn, mapManifest}`.
  * - Dart calls `progress {stage, progress}` -> record + foreground
  *   notification update.
+ * - Dart calls `deliverBurned {mp4, output}` after a successful burn
+ *   -> [GalleryDelivery] replaces the raw take's gallery row content
+ *   with the burned video (or inserts it when the take has no row),
+ *   so the take lands in the gallery exactly once, with the map
+ *   (issue #284). Replies "replaced" / "inserted" / "failed"; on
+ *   "failed" the runner falls back to its own Gal insert.
  * - Dart calls `complete {path, noSpeech, mapOnly}` -> the record is written
  *   succeeded with the runner's noSpeech flag (this write is the
  *   `complete` noSpeech forwarding the UI `list` payload carries),
@@ -518,6 +524,30 @@ class CaptionJobWorker(
                     setForegroundAsync(foregroundInfo(updated))
                 }
                 result.success(null)
+            }
+            "deliverBurned" -> {
+                // Issue #284: one gallery video per take. The runner
+                // burned the take's final form; deliver it by
+                // replacing the raw take's gallery row (saved by
+                // _stop at record time) instead of inserting a
+                // second video. The record supplies the raw take's
+                // path — the runner's own `mp4` argument is not
+                // trusted for the row lookup, the persisted record
+                // is the same source `ready` served.
+                val outputPath = args?.get("output") as? String
+                val record = CaptionJobStore.get(applicationContext, jobId)
+                val status = if (record == null || outputPath == null) {
+                    Log.e(TAG, "caption job $jobId deliverBurned without record/output")
+                    GalleryDelivery.FAILED
+                } else {
+                    GalleryDelivery.deliver(
+                        applicationContext,
+                        java.io.File(record.mp4),
+                        java.io.File(outputPath),
+                    )
+                }
+                Log.i(TAG, "caption job $jobId gallery delivery: $status")
+                result.success(status)
             }
             "complete" -> {
                 val path = args?.get("path") as? String
