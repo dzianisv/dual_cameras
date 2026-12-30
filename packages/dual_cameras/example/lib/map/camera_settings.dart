@@ -53,7 +53,7 @@ class CameraSettings {
     this.rearLens,
     this.locationPermissionRequested = false,
     this.mapZoom = 16.0,
-    this.captionsEnabled = true,
+    this.captionsEnabled = false,
   });
 
   final CompassMode compassMode;
@@ -88,11 +88,12 @@ class CameraSettings {
   /// zoom, so the map looks exactly as before until Den touches it.
   final double mapZoom;
 
-  /// Auto-captions on/off (issue #139): ON by default and persisted.
-  /// The caption model already downloads at startup and the original
-  /// video is always saved before captions burn, so the first session
-  /// shows the feature at zero extra cost; a stored `false` is
-  /// honored on load and stays off until the user turns it back on.
+  /// Auto-captions on/off (issue #139; default flipped by issue
+  /// #285): OFF by default and persisted. A fresh install records
+  /// plain video — no model download, no burn — until the user turns
+  /// captions on. Only the DEFAULT changed: a stored value is
+  /// honored on load exactly as saved, so an install that already
+  /// stored `true` keeps captions on.
   final bool captionsEnabled;
 
   /// Allowed map zoom range (issue #47, D2; floor widened to 2.0 by
@@ -176,7 +177,7 @@ class CameraSettings {
       locationPermissionRequested:
           json['locationPermissionRequested'] as bool? ?? false,
       mapZoom: zoomFrom(json['mapZoom']),
-      captionsEnabled: json['captionsEnabled'] as bool? ?? true,
+      captionsEnabled: json['captionsEnabled'] as bool? ?? false,
     );
   }
 }

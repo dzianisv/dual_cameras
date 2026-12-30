@@ -481,7 +481,16 @@ void main() {
       (tester) async {
     await launch(tester);
     await sheet(tester);
-    // Issue #139: captions are on by default — no tap needed.
+    // Issue #285: captions are OFF by default — assert that, then
+    // turn them on so the takes below enqueue caption jobs.
+    expect(
+        tester
+            .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, 'Auto-captions'))
+            .value,
+        isFalse);
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    await tester.pumpAndSettle();
     expect(
         tester
             .widget<SwitchListTile>(
@@ -513,12 +522,21 @@ void main() {
   // returns jobs.jobs, so the tests drive the job's life by replacing
   // jobs.jobs between polls.
   Future<void> recordWithCaptions(WidgetTester tester) async {
-    // Captions are on by default (#139, PR #144): assert the switch
-    // state instead of tapping it (a tap would turn captions off).
+    // Captions are OFF by default (#285): turn the switch on for
+    // the caption-job flows below and assert it reads on.
     await sheet(tester);
     final tile = tester.widget<SwitchListTile>(
         find.widgetWithText(SwitchListTile, 'Auto-captions'));
-    expect(tile.value, isTrue);
+    if (!tile.value) {
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+      await tester.pumpAndSettle();
+    }
+    expect(
+        tester
+            .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, 'Auto-captions'))
+            .value,
+        isTrue);
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Start recording'));
@@ -1027,9 +1045,11 @@ void main() {
   testWidgets(
       'notification permission is requested once at the first background enqueue',
       (tester) async {
-    // Finding 5: captions default ON, so a fresh install never
-    // toggles — the default path must request POST_NOTIFICATIONS at
-    // first use (the first enqueue), once per session.
+    // Finding 5: POST_NOTIFICATIONS is requested at first use,
+    // once per session. Since #285 the first use on a fresh install
+    // is the captions toggle-on (recordWithCaptions below); a
+    // session that never toggles (stored captions-on) is covered
+    // by the same once-per-session request at the first enqueue.
     countPermissionRequests();
     await launch(tester);
     expect(notificationRequests(), 0,

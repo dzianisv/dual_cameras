@@ -661,6 +661,22 @@ void main() {
           find.widgetWithText(SwitchListTile, 'Auto-captions'))
       .value;
 
+  /// Turn Auto-captions ON from the open Captions sheet and assert
+  /// the switch reads ON. Issue #285: captions are OFF by default, so
+  /// the caption-flow tests enable them explicitly (before #285 they
+  /// asserted the #139 on-by-default value and went straight to
+  /// recording). Bounded pumps, not pumpAndSettle: the foreground
+  /// model gate can be pending while the sheet is open, and an
+  /// indeterminate indicator never settles.
+  Future<void> enableCaptions(WidgetTester tester) async {
+    expect(autoCaptionsValue(tester), isFalse,
+        reason: 'captions start off (issue #285 default)');
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(autoCaptionsValue(tester), isTrue);
+  }
+
   testWidgets('model download reports to notification, never a top banner',
       (tester) async {
     final downloads = FakeModelDownloadNotifier();
@@ -736,7 +752,7 @@ void main() {
                 matching: find.byType(Scrollable))
             .last);
     await tester.pump();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.pump();
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pump();
@@ -824,7 +840,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Start recording'));
@@ -876,7 +892,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Start recording'));
@@ -1127,7 +1143,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     // Issue #46: the camera auto-initialized on open; no 'Open camera' tap.
@@ -1172,7 +1188,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.byTooltip('Start recording'));
@@ -1709,12 +1725,12 @@ void main() {
   testWidgets('bottom menu shows on/off state and opens settings at the section',
       (tester) async {
     await openCamera(tester);
-    // Map on (circle on by default), rear primary, captions on
-    // (issue #139: on by default).
+    // Map on (circle on by default), rear primary, captions off
+    // (issue #285: off by default).
     expect(menuItemIsBold(tester, 'menu-map'), isTrue);
     expect(menuItemIsBold(tester, 'menu-front'), isFalse);
     expect(menuItemIsBold(tester, 'menu-rear'), isTrue);
-    expect(menuItemIsBold(tester, 'menu-captions'), isTrue);
+    expect(menuItemIsBold(tester, 'menu-captions'), isFalse);
     expect(menuItemIsBold(tester, 'menu-settings'), isTrue);
     // A menu tap opens the dialog AT that section — never a direct toggle.
     await tester.tap(find.byKey(const Key('menu-rear')));
@@ -1730,7 +1746,7 @@ void main() {
     // Nothing was toggled by the taps.
     expect(menuItemIsBold(tester, 'menu-map'), isTrue);
     expect(menuItemIsBold(tester, 'menu-rear'), isTrue);
-    expect(menuItemIsBold(tester, 'menu-captions'), isTrue);
+    expect(menuItemIsBold(tester, 'menu-captions'), isFalse);
   });
 
   testWidgets('camera controls expose button/selected semantics (lever 72)',
@@ -1790,32 +1806,33 @@ void main() {
   });
 
   testWidgets(
-      'captions are on by default on first run and the toggle persists (#139)',
+      'captions are off by default on first run and the toggle persists (#285)',
       (tester) async {
     final dir =
-        Directory.systemTemp.createTempSync('storycam-captions-139-');
+        Directory.systemTemp.createTempSync('storycam-captions-285-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final store = CameraSettingsStore(documentsDirectory: () async => dir);
-    // First run: empty store, no tap — the switch is already on.
+    // First run: empty store, no tap — the switch is already off.
     await openCamera(tester, cameraSettingsStore: store);
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue);
-    // Toggle off: the choice is persisted to the store.
+    expect(autoCaptionsValue(tester), isFalse);
+    // Toggle on: the choice is persisted to the store.
     await tester.tap(find.widgetWithText(SwitchListTile, 'Auto-captions'));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isFalse);
+    expect(autoCaptionsValue(tester), isTrue);
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
-    // Relaunch with the same store: still off, no tap needed.
+    // Relaunch with the same store: still on, no tap needed — a
+    // stored value beats the off default.
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     await openCamera(tester, cameraSettingsStore: store);
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isFalse);
+    expect(autoCaptionsValue(tester), isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -2104,7 +2121,8 @@ void main() {
       'T2 review prompt is requested on a plain save with captions off',
       (tester) async {
     final review = FakeReviewPrompt();
-    // Seeded off (#139): captions are on by default now.
+    // Seeded off explicitly (also the #285 default): the plain save
+    // below must be the success moment, never a burn.
     await openCamera(tester,
         reviewPrompt: review, cameraSettingsStore: captionsOffStore());
     await recordAndStop(tester);
@@ -2148,7 +2166,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordAndStop(tester);
@@ -2190,7 +2208,7 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordAndStop(tester);
@@ -2603,9 +2621,14 @@ void main() {
     expect(
         const CameraSettings().copyWith(mapZoom: 17.5).toJson()['mapZoom'],
         17.5);
-    // Issue #139: captions on by default, persisted.
-    expect(const CameraSettings().captionsEnabled, isTrue);
-    expect(CameraSettings.fromJson({}).captionsEnabled, isTrue);
+    // Issue #285: captions OFF by default, persisted; a stored
+    // value is honored exactly as saved (the #139 on-default is
+    // gone, existing stores keep their value).
+    expect(const CameraSettings().captionsEnabled, isFalse);
+    expect(CameraSettings.fromJson({}).captionsEnabled, isFalse);
+    expect(
+        CameraSettings.fromJson({'captionsEnabled': true}).captionsEnabled,
+        isTrue);
     expect(
         CameraSettings.fromJson({'captionsEnabled': false}).captionsEnabled,
         isFalse);
@@ -3074,11 +3097,11 @@ void main() {
             const MethodChannel('dual_cameras_example/captions'), null));
     await openCamera(tester,
         captions: captions, transcriber: FakeTranscriber());
-    // Auto-captions on, as in the caption-job tests.
+    // Auto-captions enabled below, as in the caption-job tests.
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordVideoWithFile(tester);
@@ -3148,11 +3171,11 @@ void main() {
         captions: captions,
         transcriber: FakeTranscriber(),
         deleteFile: deleteFile);
-    // Auto-captions on, as in the caption-job tests.
+    // Auto-captions enabled below, as in the caption-job tests.
     await tester.ensureVisible(find.byKey(const Key('menu-captions')));
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
-    expect(autoCaptionsValue(tester), isTrue); // #139: on by default
+    await enableCaptions(tester); // #285: off by default — enable explicitly
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordVideoWithFile(tester);
@@ -3193,8 +3216,8 @@ void main() {
   testWidgets(
       'map-only burn runs with captions off and takes the map twin, never the caption label (issue #49)',
       (tester) async {
-    // Captions off (seeded stored value, #139 — on by default now),
-    // map on (default) with location granted:
+    // Captions off (seeded stored value), map on (default) with
+    // location granted:
     // the take burns map-only — no transcription, words = [], the
     // manifest carries snapshots, and the output is the map twin.
     final shareCalls = mockShareChannel(deleteResults: [
