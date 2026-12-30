@@ -46,6 +46,7 @@ import hashlib
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
@@ -297,6 +298,23 @@ def main():
         print(f"  reviews.list returned {len(reviews)} reviews")
         for r in reviews:
             print(f"  {r.get('reviewId')} {r.get('authorName')}")
+            for c in r.get("comments", []):
+                uc = c.get("userComment")
+                if not uc:
+                    continue
+                lm = uc.get("lastModified", {})
+                secs = lm.get("seconds")
+                when = (datetime.fromtimestamp(
+                    int(secs), tz=timezone.utc).isoformat()
+                    if secs else "unknown")
+                print(f"    stars={uc.get('starRating')} "
+                      f"version={uc.get('appVersionName')}"
+                      f"+{uc.get('appVersionCode')} "
+                      f"lastModified={when} "
+                      f"device={uc.get('device')} "
+                      f"lang={uc.get('reviewerLanguage')} "
+                      f"androidOs={uc.get('androidOsVersion')}")
+                print(f"    text={uc.get('text')!r}")
         if "tokenPagination" in rev:
             print(f"  tokenPagination: {rev['tokenPagination']}")
     except HttpError as exc:
