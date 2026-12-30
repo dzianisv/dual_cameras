@@ -778,16 +778,16 @@ jobs:
           retention-days: 30
 
   # Issue #294: location UX — Den could not find how to enable
-  # location. This job runs the NEW flow on a fresh install with
-  # location NOT pre-granted (every other job grants it, which hides
-  # the whole problem): the system ask at camera open is denied, the
-  # record screen must then SAY location is off (chip "Turn on
-  # location" + the map-off placeholder), the chip tap must route to
-  # the system app settings (denied before — no re-prompt loop), and
-  # after the grant the app must pick it up on resume (chip "Location
-  # on", no "Turn on location" anywhere). The GPS fix is open ocean,
-  # so the reverse geocode honestly finds no place name and the chip
-  # keeps its "Location on" label — the assertion stays deterministic.
+  # location. This job runs the specified flow on a fresh install
+  # with location NOT pre-granted (every other job grants it, which
+  # hides the whole problem): camera open must NOT fire the system
+  # ask — the record screen says location is off in place (chip
+  # "Turn on location" + the map-off placeholder) — then the chip
+  # tap, the moment of enabling, fires the system permission dialog,
+  # the grant turns the map on (chip "Location on", no "Turn on
+  # location" anywhere). The GPS fix is open ocean, so the reverse
+  # geocode honestly finds no place name and the chip keeps its
+  # "Location on" label — the assertion stays deterministic.
   smoke-locux:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -844,40 +844,33 @@ jobs:
             adb shell am start -n app.storycam/.MainActivity
             sleep 20
             adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
-            # 1. The system location ask fires when the camera opens.
-            dlg_ok=0; for attempt in 1 2 3; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-dlg.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-dlg.xml && test -s ui-locux-dlg.xml && grep -q 'While using the app' ui-locux-dlg.xml && dlg_ok=1 && break; echo "LOCUX dialog attempt $attempt/3: location dialog not up yet"; sleep 6; done; [ "$dlg_ok" -eq 1 ] || (echo 'LOCUX FAILED: the system location dialog never appeared at camera open'; exit 1)
-            adb exec-out screencap -p > locux-permission.png
-            echo 'LOCUX: system location dialog captured (locux-permission.png)'
-            # 2. Deny it — the record screen must now SAY location is
-            # off, in place: chip + map placeholder, no silent absence.
-            python3 tools/emulator_tap.py "Don't allow"
-            sleep 3
+            # 1. Camera open on a fresh install must NOT fire the
+            # system location ask. The record screen instead SAYS
+            # location is off, in place: chip + map placeholder, no
+            # dialog stacked on camera open, no silent absence.
             adb exec-out screencap -p > locux-record-off.png
             dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-off.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-off.xml && test -s ui-locux-off.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX OFF dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (record-screen off-state check)'; exit 1)
-            grep -q 'Turn on location' ui-locux-off.xml || (echo 'LOCUX FAILED: no "Turn on location" chip on the record screen after denial'; exit 1)
-            grep -q 'Location off' ui-locux-off.xml || (echo 'LOCUX FAILED: no in-place "Location off" placeholder in the map slot after denial'; exit 1)
-            echo 'LOCUX: record screen shows the off state in place (locux-record-off.png)'
-            # 3. Chip tap: denied before, so no re-prompt — the app
-            # routes to the system app settings for StoryCam.
+            if grep -q 'While using the app' ui-locux-off.xml; then echo 'LOCUX FAILED: system location dialog fired at camera open, before any enabling tap'; exit 1; fi
+            grep -q 'Turn on location' ui-locux-off.xml || (echo 'LOCUX FAILED: no "Turn on location" chip on the record screen at camera open'; exit 1)
+            grep -q 'Location off' ui-locux-off.xml || (echo 'LOCUX FAILED: no in-place "Location off" placeholder in the map slot at camera open'; exit 1)
+            echo 'LOCUX: no dialog at camera open; record screen shows the off state in place (locux-record-off.png)'
+            # 2. Chip tap — the moment of enabling — fires the system
+            # permission dialog (never asked before, so the ask is
+            # the in-app dialog, not a trip to system settings).
             python3 tools/emulator_tap.py 'Turn on location'
-            sleep 4
-            adb exec-out screencap -p > locux-system-settings.png
-            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-set.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-set.xml && test -s ui-locux-set.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX SET dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (system settings check)'; exit 1)
-            grep -q 'StoryCam' ui-locux-set.xml || (echo 'LOCUX FAILED: chip tap did not land on the StoryCam system settings screen'; exit 1)
-            echo 'LOCUX: chip tap routed to system settings (locux-system-settings.png)'
-            # 4. The user enables location there (pm grant stands in
-            # for the system switch) and returns: the app must pick
-            # the grant up — chip on, no more call to action.
-            adb shell pm grant app.storycam android.permission.ACCESS_FINE_LOCATION || true
-            adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
-            adb shell am start -n app.storycam/.MainActivity
-            sleep 8
+            dlg_ok=0; for attempt in 1 2 3; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-dlg.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-dlg.xml && test -s ui-locux-dlg.xml && grep -q 'While using the app' ui-locux-dlg.xml && dlg_ok=1 && break; echo "LOCUX dialog attempt $attempt/3: location dialog not up yet"; sleep 6; done; [ "$dlg_ok" -eq 1 ] || (echo 'LOCUX FAILED: chip tap did not fire the system location dialog'; exit 1)
+            adb exec-out screencap -p > locux-permission.png
+            echo 'LOCUX: chip tap fired the system location dialog (locux-permission.png)'
+            # 3. Grant it in the dialog — the map turns on in place:
+            # chip "Location on", no call to action, no placeholder.
+            python3 tools/emulator_tap.py 'While using the app'
+            sleep 5
             adb exec-out screencap -p > locux-record-on.png
-            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-on.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-on.xml && test -s ui-locux-on.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX ON dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (record-screen on-state check)'; exit 1)
-            grep -q 'Location on' ui-locux-on.xml || (echo 'LOCUX FAILED: chip does not read "Location on" after the settings grant'; exit 1)
+            on_ok=0; for on_attempt in 1 2 3; do dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-on.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-on.xml && test -s ui-locux-on.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX ON dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (record-screen on-state check)'; exit 1); grep -q 'Location on' ui-locux-on.xml && on_ok=1 && break; echo "LOCUX on-state attempt $on_attempt/3: chip not on yet"; sleep 5; done; [ "$on_ok" -eq 1 ] || (echo 'LOCUX FAILED: chip does not read "Location on" after the dialog grant'; exit 1)
             if grep -q 'Turn on location' ui-locux-on.xml; then echo 'LOCUX FAILED: "Turn on location" still on screen after the grant'; exit 1; fi
-            echo 'LOCUX: grant picked up on return (locux-record-on.png)'
-            # 5. Settings keeps the same switch, under its plain name.
+            if grep -q 'Location off' ui-locux-on.xml; then echo 'LOCUX FAILED: map-off placeholder still on screen after the grant'; exit 1; fi
+            echo 'LOCUX: dialog grant turned the map on (locux-record-on.png)'
+            # 4. Settings keeps the same switch, under its plain name.
             python3 tools/emulator_tap.py 'Map'
             sleep 3
             adb exec-out screencap -p > locux-settings.png
@@ -891,9 +884,8 @@ jobs:
         with:
           name: emulator-locux
           path: |
-            locux-permission.png
             locux-record-off.png
-            locux-system-settings.png
+            locux-permission.png
             locux-record-on.png
             locux-settings.png
             ui-locux-*.xml

@@ -677,11 +677,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     });
     final settingsFuture = _settingsStore.load().then((stored) {
       if (mounted) {
-        // The load is async and unguarded: if the camera was already opened
-        // (or the map re-enabled) before it resolved, _ensureMapLocation
-        // may have set locationPermissionRequested=true in memory and saved
-        // it — a stale stored snapshot must not overwrite that back to
-        // false, or the next camera open would re-prompt. The flag is
+        // The load is async and unguarded: if the user already enabled
+        // location (chip or Settings switch) before it resolved,
+        // _ensureMapLocation may have set
+        // locationPermissionRequested=true in memory and saved it — a
+        // stale stored snapshot must not overwrite that back to false,
+        // or the next enable tap would re-prompt. The flag is
         // monotonic (nothing ever clears it), so OR-merge it.
         _update(() {
           _settings = stored.copyWith(
@@ -735,12 +736,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         // Issue #294: returning from the system app settings after
         // enabling location there (the chip sends the user there when
         // the permission was denied before) — pick the grant up
-        // silently. _ensureMapLocation only checks the status once
-        // the ask is remembered; it never prompts from here.
+        // silently. The silent form only checks the status; it never
+        // prompts from here.
         if (_settings.mapVisible &&
             !_locationGranted &&
             _settings.locationPermissionRequested) {
-          unawaited(_ensureMapLocation());
+          unawaited(_ensureMapLocation(askIfNeverRequested: false));
         }
         if (_wasBackgrounded) {
           _wasBackgrounded = false;
@@ -1272,9 +1273,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         });
         // Issue #20: probe the lenses + 4K support, re-apply the stored
         // filter/lens, and start the map — all best effort, none of it may
-        // fail the camera open.
+        // fail the camera open. Issue #294: camera open only CHECKS the
+        // location permission silently (streams start if it is already
+        // granted) — the system ask fires at the moment of enabling
+        // (chip tap / Settings switch), never stacked onto camera open
+        // on a fresh install before the user expressed any intent.
         await _loadLensesAndQuality();
-        await _ensureMapLocation();
+        await _ensureMapLocation(askIfNeverRequested: false);
       }, 'Open camera');
 
   void _setEv(double value) {
@@ -1404,9 +1409,17 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
 
   /// Start the map location streams when the circle is on and the
   /// permission allows it. The permission is requested at most once per
-  /// install (remembered in settings); a denial hides the circle and never
-  /// re-prompts — the Settings dialog points at the system settings.
-  Future<void> _ensureMapLocation() async {
+  /// install (remembered in settings); a denial shows the map-off
+  /// placeholder and never re-prompts — the chip / Settings dialog
+  /// point at the system settings.
+  ///
+  /// Issue #294: [askIfNeverRequested] is true only at the moment of
+  /// enabling (the chip tap via [_enableLocation], or the Settings
+  /// switch). Camera open and the resume hook pass false: they only
+  /// check the status silently — streams start when the permission is
+  /// already granted, and a never-asked install sees no dialog until
+  /// the user taps to turn location on.
+  Future<void> _ensureMapLocation({bool askIfNeverRequested = true}) async {
     if (!_settings.mapVisible) return;
     if (_locationGranted) {
       _location.start();
@@ -1414,7 +1427,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       return;
     }
     bool granted;
-    if (_settings.locationPermissionRequested) {
+    if (_settings.locationPermissionRequested || !askIfNeverRequested) {
       granted = await _location.isGranted();
     } else {
       granted = await _location.ensurePermission();
@@ -3209,12 +3222,17 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             onChanged: _busy
                 ? null
                 : (v) {
-                    _updateSettings(_settings.copyWith(mapVisible: v));
-                    // Issue #49: track sample on every map toggle.
-                    _mapRecordToggle(v);
                     if (v) {
-                      unawaited(_ensureMapLocation());
+                      // Issue #294: turning the switch on is an
+                      // enabling moment, same as the chip tap — one
+                      // enable path ([_enableLocation] writes the
+                      // switch, records the toggle sample, and fires
+                      // the system ask when it was never requested).
+                      unawaited(_enableLocation());
                     } else {
+                      _updateSettings(_settings.copyWith(mapVisible: false));
+                      // Issue #49: track sample on every map toggle.
+                      _mapRecordToggle(false);
                       _stopMapLocation();
                     }
                   },

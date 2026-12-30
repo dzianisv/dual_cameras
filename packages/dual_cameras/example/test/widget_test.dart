@@ -1758,9 +1758,13 @@ void main() {
   testWidgets(
       'location chip: denied permission shows Turn on location and the map-off placeholder',
       (tester) async {
-    await openCamera(tester,
-        mapLocationService: FakeMapLocationService(permissionGranted: false));
+    final fake = FakeMapLocationService(permissionGranted: false);
+    await openCamera(tester, mapLocationService: fake);
     await tester.pumpAndSettle();
+    // Camera open never fires the system ask (issue #294): the ask
+    // waits for the enabling tap, so a fresh install sees the chip
+    // and placeholder first, not a dialog stacked on camera open.
+    expect(fake.requests, 0);
     // The state is visible on the record screen — chip + in-place
     // placeholder — and the Map menu word is dim (no map is shown),
     // instead of the old silent absence.
@@ -1773,21 +1777,57 @@ void main() {
   });
 
   testWidgets(
+      'location chip: never-asked chip tap fires the system ask and turns the map on',
+      (tester) async {
+    // Fresh install: permission never requested, silent check reads
+    // not granted, and the system ask will be granted when it fires.
+    final fake = FakeMapLocationService(permissionGranted: false)
+      ..requestResult = true;
+    await openCamera(tester, mapLocationService: fake);
+    await tester.pumpAndSettle();
+    // No dialog at camera open: the ask has not fired, and the record
+    // screen says location is off in place (chip + placeholder).
+    expect(fake.requests, 0);
+    expect(find.text('Turn on location'), findsOneWidget);
+    expect(find.byKey(const Key('map-off-placeholder')), findsOneWidget);
+    expect(find.byType(MapCircle), findsNothing);
+    // The chip tap is the moment of enabling: it fires the one system
+    // ask, and the grant turns the map on in place.
+    await tester.tap(find.byKey(const Key('location-chip')));
+    await tester.pumpAndSettle();
+    expect(fake.requests, 1);
+    expect(find.byType(MapCircle), findsOneWidget);
+    expect(find.byKey(const Key('map-off-placeholder')), findsNothing);
+    expect(find.text('Location on'), findsOneWidget);
+    expect(menuItemIsBold(tester, 'menu-map'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
       'location chip: tap after an earlier denial picks up a settings grant without re-asking',
       (tester) async {
     final fake = FakeMapLocationService(permissionGranted: false);
-    await openCamera(tester, mapLocationService: fake);
+    // The ask already happened on an earlier enabling tap and was
+    // denied — remembered in settings, so nothing may re-ask.
+    final dir = Directory.systemTemp.createTempSync('storycam-loc-denied-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/camera_settings.json').writeAsStringSync(jsonEncode(
+        const CameraSettings(locationPermissionRequested: true).toJson()));
+    await openCamera(tester,
+        mapLocationService: fake,
+        cameraSettingsStore:
+            CameraSettingsStore(documentsDirectory: () async => dir));
     await tester.pumpAndSettle();
-    // The camera-open ask happened exactly once and was denied.
-    expect(fake.requests, 1);
+    // Camera open checked silently and did not re-ask.
+    expect(fake.requests, 0);
     expect(find.text('Turn on location'), findsOneWidget);
     // The user grants in the system settings (the chip tap routes
     // there when the ask is remembered); the check now reads granted.
     fake.checkResult = true;
     await tester.tap(find.byKey(const Key('location-chip')));
     await tester.pumpAndSettle();
-    // No second system ask — the grant was picked up by the check.
-    expect(fake.requests, 1);
+    // No system ask at all — the grant was picked up by the check.
+    expect(fake.requests, 0);
     expect(find.byType(MapCircle), findsOneWidget);
     expect(find.byKey(const Key('map-off-placeholder')), findsNothing);
     expect(find.text('Location on'), findsOneWidget);
