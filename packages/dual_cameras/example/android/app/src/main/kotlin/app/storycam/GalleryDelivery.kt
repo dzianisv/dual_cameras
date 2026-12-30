@@ -35,7 +35,7 @@ import java.io.FileOutputStream
  * - The take has no row (fixture jobs enqueued without a recording,
  *   or the user deleted the row while the job ran) -> the burned
  *   file is inserted as the single row, in the same
- *   Movies/StoryCam album Gal uses.
+ *   Pictures/StoryCam album Gal uses.
  *
  * Returns [REPLACED], [INSERTED] or [FAILED]. On FAILED the runner
  * falls back to its old Gal insert, so a native delivery failure
@@ -153,11 +153,18 @@ object GalleryDelivery {
     internal fun inStoryCamAlbum(albumPath: String?): Boolean {
         if (albumPath == null) return false
         val normalized = albumPath.trim('/').replace('\\', '/')
-        // Q+ RELATIVE_PATH, e.g. "Movies/StoryCam" (trailing slash
-        // varies by OEM). Pre-Q DATA is an absolute path ending in
-        // ".../Movies/StoryCam/<file>".
-        return normalized == "${Environment.DIRECTORY_MOVIES}/$ALBUM" ||
-            normalized.contains("/${Environment.DIRECTORY_MOVIES}/$ALBUM/")
+        // Gal's album route lands videos in Pictures/StoryCam
+        // (verified in emulator smoke 52689642345: the raw row was
+        // Pictures/StoryCam while a Movies/StoryCam insert was a
+        // second row). Movies/StoryCam is also accepted: rows
+        // inserted by the first #284 build live there. Q+
+        // RELATIVE_PATH trailing slash varies by OEM; pre-Q DATA
+        // is an absolute path ending in ".../<album>/<file>".
+        return listOf(Environment.DIRECTORY_PICTURES, Environment.DIRECTORY_MOVIES)
+            .any { dir ->
+                normalized == "$dir/$ALBUM" ||
+                    normalized.contains("/$dir/$ALBUM/")
+            }
     }
 
     /** Staging-row display name for [original]'s swap. Distinct
@@ -322,7 +329,7 @@ object GalleryDelivery {
             put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
             put(
                 MediaStore.MediaColumns.RELATIVE_PATH,
-                "${Environment.DIRECTORY_MOVIES}/$ALBUM",
+                "${Environment.DIRECTORY_PICTURES}/$ALBUM",
             )
             put(MediaStore.MediaColumns.SIZE, burned.length())
             put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -444,7 +451,7 @@ object GalleryDelivery {
         }
     }
 
-    /** Insert the burned file as a new row in Movies/StoryCam (the
+    /** Insert the burned file as a new row in Pictures/StoryCam (the
      *  album Gal saves to), for takes that have no row to replace. */
     private fun insert(context: Context, burned: File) {
         val resolver = context.contentResolver
@@ -455,7 +462,7 @@ object GalleryDelivery {
                 put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
                 put(
                     MediaStore.MediaColumns.RELATIVE_PATH,
-                    "${Environment.DIRECTORY_MOVIES}/$ALBUM",
+                    "${Environment.DIRECTORY_PICTURES}/$ALBUM",
                 )
                 put(MediaStore.MediaColumns.SIZE, burned.length())
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -491,7 +498,7 @@ object GalleryDelivery {
             // let the media scanner index it (the legacy Gal route).
             @Suppress("DEPRECATION")
             val albumDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
                 ALBUM,
             )
             albumDir.mkdirs()

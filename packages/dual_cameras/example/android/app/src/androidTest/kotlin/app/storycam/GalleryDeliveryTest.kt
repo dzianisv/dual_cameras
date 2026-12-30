@@ -19,7 +19,7 @@ class GalleryDeliveryTest {
         id: Long,
         name: String,
         size: Long?,
-        albumPath: String? = "Movies/StoryCam/",
+        albumPath: String? = "Pictures/StoryCam/",
     ) = GalleryDelivery.CandidateRow(
         id = id,
         displayName = name,
@@ -85,6 +85,18 @@ class GalleryDeliveryTest {
             GalleryDelivery.RowChoice.None,
             GalleryDelivery.chooseRow(listOf(noPath), 1234),
         )
+    }
+
+    @Test
+    fun moviesStoryCamRowFromFirstBuildIsStillInAlbum() {
+        val rawSave = row(
+            3,
+            "StoryCam_1.mp4",
+            size = 1234,
+            albumPath = "Movies/StoryCam/",
+        )
+        val choice = GalleryDelivery.chooseRow(listOf(rawSave), 1234)
+        assertTrue(choice is GalleryDelivery.RowChoice.Chosen)
     }
 
     @Test
