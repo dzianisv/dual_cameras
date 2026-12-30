@@ -23,6 +23,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.Executors
 
 /**
  * Runs one caption job headlessly (issue #139).
@@ -152,6 +153,15 @@ class CaptionJobWorker(
     }
 
     private enum class Outcome { COMPLETED, FAILED, CANCELLED }
+
+    // Gallery delivery (issue #284) copies the whole burned file;
+    // it runs here, never on the platform/main thread that
+    // dispatches method-channel calls (Stage 4 finding 2). One
+    // thread per worker instance: delivery is deliver-once per
+    // job, and the job mutex already serializes jobs.
+    private val deliveryExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "GalleryDelivery").apply { isDaemon = true }
+    }
 
     // Runner-contact tracking for the preparation watchdogs above.
     // Written on the main thread (method-call handler), read by the
@@ -562,20 +572,41 @@ class CaptionJobWorker(
                 // path — the runner's own `mp4` argument is not
                 // trusted for the row lookup, the persisted record
                 // is the same source `ready` served.
+                //
+                // Delivery copies the whole burned file plus
+                // MediaStore queries: it must NOT run in this
+                // handler, which executes on the platform/main
+                // thread (channel created without a task queue) —
+                // a long take would block the UI thread for the
+                // whole copy (ANR risk, Stage 4 finding 2). Run it
+                // on the delivery executor and complete the result
+                // back on the main thread, mirroring
+                // CaptionsChannel's threading.
                 val outputPath = args?.get("output") as? String
-                val record = CaptionJobStore.get(applicationContext, jobId)
-                val status = if (record == null || outputPath == null) {
-                    Log.e(TAG, "caption job $jobId deliverBurned without record/output")
-                    GalleryDelivery.FAILED
-                } else {
-                    GalleryDelivery.deliver(
-                        applicationContext,
-                        java.io.File(record.mp4),
-                        java.io.File(outputPath),
-                    )
+                val context = applicationContext
+                deliveryExecutor.execute {
+                    val status = try {
+                        val record = CaptionJobStore.get(context, jobId)
+                        if (record == null || outputPath == null) {
+                            Log.e(
+                                TAG,
+                                "caption job $jobId deliverBurned without record/output",
+                            )
+                            GalleryDelivery.FAILED
+                        } else {
+                            GalleryDelivery.deliver(
+                                context,
+                                java.io.File(record.mp4),
+                                java.io.File(outputPath),
+                            )
+                        }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "caption job $jobId gallery delivery threw", t)
+                        GalleryDelivery.FAILED
+                    }
+                    Log.i(TAG, "caption job $jobId gallery delivery: $status")
+                    Handler(Looper.getMainLooper()).post { result.success(status) }
                 }
-                Log.i(TAG, "caption job $jobId gallery delivery: $status")
-                result.success(status)
             }
             "complete" -> {
                 val path = args?.get("path") as? String
