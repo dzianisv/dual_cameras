@@ -373,7 +373,7 @@ jobs:
             # the sheet at the Map section, measure the rebuild rate
             # over a 30 s idle window from the [SHEET86] log lines
             # (gate: at most 3 rebuilds — the pre-fix rate was ~58 in
-            # 30 s), then toggle the Location circle switch OFF and
+            # 30 s), then toggle the Place & map on videos switch OFF and
             # back ON, exactly one tap each with no retries, verifying
             # the switch state after each tap. Map ends ON again, so
             # the 6 s take below still burns the map (issue #49).
@@ -400,28 +400,28 @@ jobs:
             # reads observed the buffer.
             log0=$(adb logcat -d 2>/tmp/sheet86-logcat-err.txt); rc0=$?; N0=$(printf '%s' "$log0" | grep -c 'SHEET86. REBUILD' || true); sleep 30; log1=$(adb logcat -d 2>/tmp/sheet86-logcat-err.txt); rc1=$?; N1=$(printf '%s' "$log1" | grep -c 'SHEET86. REBUILD' || true); echo "SHEET86 REBUILDS before=$N0 after=$N1 idle30s=$((N1-N0))"; if [ "$rc0" -ne 0 ] || [ "$rc1" -ne 0 ]; then echo 'SHEET86 CHECK BROKEN: logcat read ERRORED - rebuild rate unproven, not proven (adb transport failure, not a rebuild verdict)'; cat /tmp/sheet86-logcat-err.txt; exit 1; fi; test $((N1-N0)) -le 3 || (echo 'SHEET86 FAILED: sheet rebuilt more than 3 times in 30 s idle — stats ticks are still rebuilding it'; exit 1)
             echo 'SHEET86: rebuild rate OK (at most 3 rebuilds in 30 s idle)'
-            python3 tools/emulator_tap.py 'Location circle'
+            python3 tools/emulator_tap.py 'Place & map on videos'
             sleep 2
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-off.xml
             # Dump-failure retry (issue #146 fix round 2): retry ONLY
-            # dump+pull, never the Location circle tap - first-try
+            # dump+pull, never the Place & map on videos tap - first-try
             # semantics are preserved; a dump that still fails after
             # 4 attempts reports DUMP FAILED, not a switch failure.
-            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-off.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-off.xml && test -s /tmp/ui-sheet86-off.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 OFF dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 OFF dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (Location circle OFF check - switch state unknown, tap not retried)'; exit 1)
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-off.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-off.xml && test -s /tmp/ui-sheet86-off.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 OFF dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 OFF dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (Place & map on videos OFF check - switch state unknown, tap not retried)'; exit 1)
             cp /tmp/ui-sheet86-off.xml ui-sheet86-off.xml || true
-            python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('/tmp/ui-sheet86-off.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Location circle') or (n.get('content-desc') or '').startswith('Location circle')) and n.get('checked') is not None]; print('SHEET86 Location circle checked states after OFF tap:', states); sys.exit(0 if states and all(s=='false' for s in states) else 1)" || (echo 'SHEET86 FAILED: Location circle switch did not read OFF after the first-try tap'; exit 1)
+            python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('/tmp/ui-sheet86-off.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Place & map on videos') or (n.get('content-desc') or '').startswith('Place & map on videos')) and n.get('checked') is not None]; print('SHEET86 Place & map on videos checked states after OFF tap:', states); sys.exit(0 if states and all(s=='false' for s in states) else 1)" || (echo 'SHEET86 FAILED: Place & map on videos switch did not read OFF after the first-try tap'; exit 1)
             echo 'SHEET86: map toggle OFF took effect first-try (switch reads OFF)'
             adb exec-out screencap -p > sheet86-map-off.png
-            python3 tools/emulator_tap.py 'Location circle'
+            python3 tools/emulator_tap.py 'Place & map on videos'
             sleep 2
             adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-on.xml
             # Dump-failure retry (issue #146 fix round 2): retry ONLY
-            # dump+pull, never the Location circle tap - first-try
+            # dump+pull, never the Place & map on videos tap - first-try
             # semantics are preserved; a dump that still fails after
             # 4 attempts reports DUMP FAILED, not a switch failure.
-            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-on.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-on.xml && test -s /tmp/ui-sheet86-on.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 ON dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 ON dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (Location circle ON check - switch state unknown, tap not retried)'; exit 1)
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui.xml; rm -f /tmp/ui-sheet86-on.xml; adb shell uiautomator dump /data/local/tmp/ui.xml && adb pull /data/local/tmp/ui.xml /tmp/ui-sheet86-on.xml && test -s /tmp/ui-sheet86-on.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "SHEET86 ON dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; else echo "SHEET86 ON dump attempt $dump_attempt/4 failed - no retries left"; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'SHEET86 DUMP FAILED: uiautomator dump failed after 4 attempts (Place & map on videos ON check - switch state unknown, tap not retried)'; exit 1)
             cp /tmp/ui-sheet86-on.xml ui-sheet86-on.xml || true
-            python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('/tmp/ui-sheet86-on.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Location circle') or (n.get('content-desc') or '').startswith('Location circle')) and n.get('checked') is not None]; print('SHEET86 Location circle checked states after ON tap:', states); sys.exit(0 if states and all(s=='true' for s in states) else 1)" || (echo 'SHEET86 FAILED: Location circle switch did not read ON after the first-try tap'; exit 1)
+            python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('/tmp/ui-sheet86-on.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Place & map on videos') or (n.get('content-desc') or '').startswith('Place & map on videos')) and n.get('checked') is not None]; print('SHEET86 Place & map on videos checked states after ON tap:', states); sys.exit(0 if states and all(s=='true' for s in states) else 1)" || (echo 'SHEET86 FAILED: Place & map on videos switch did not read ON after the first-try tap'; exit 1)
             echo 'SHEET86: map toggle ON took effect first-try (switch reads ON — map restored for the 6 s take)'
             adb shell input keyevent 4
             sleep 2
@@ -774,5 +774,128 @@ jobs:
             edge35-launch.png
             edge35-camera.png
             ui35.xml
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Issue #294: location UX — Den could not find how to enable
+  # location. This job runs the NEW flow on a fresh install with
+  # location NOT pre-granted (every other job grants it, which hides
+  # the whole problem): the system ask at camera open is denied, the
+  # record screen must then SAY location is off (chip "Turn on
+  # location" + the map-off placeholder), the chip tap must route to
+  # the system app settings (denied before — no re-prompt loop), and
+  # after the grant the app must pick it up on resume (chip "Location
+  # on", no "Turn on location" anywhere). The GPS fix is open ocean,
+  # so the reverse geocode honestly finds no place name and the chip
+  # keeps its "Location on" label — the assertion stays deterministic.
+  smoke-locux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: Build release APK (x86_64)
+        working-directory: packages/dual_cameras/example
+        env:
+          STORYCAM_ABI: x86_64
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-x64
+
+      - name: Enable KVM for the emulator
+        run: |
+          ls -l /dev/kvm || echo "no /dev/kvm on this runner"
+          sudo chmod 666 /dev/kvm 2>/dev/null || echo "chmod /dev/kvm skipped"
+          ls -l /dev/kvm || true
+
+      - name: Emulator location UX check (#294)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          cores: 4
+          ram-size: 4096
+          heap-size: 1024
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
+          disable-animations: true
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 900
+          script: |
+            adb install -r packages/dual_cameras/example/build/app/outputs/flutter-apk/app-release.apk
+            adb shell pm grant app.storycam android.permission.CAMERA || true
+            adb shell pm grant app.storycam android.permission.RECORD_AUDIO || true
+            adb shell pm grant app.storycam android.permission.POST_NOTIFICATIONS || true
+            adb emu geo fix -150.0 -20.0 || true
+            adb shell am start -n app.storycam/.MainActivity
+            sleep 20
+            adb shell pidof app.storycam || (adb logcat -d | grep -i -E "storycam|flutter|fatal|crash" | tail -30; exit 1)
+            # 1. The system location ask fires when the camera opens.
+            dlg_ok=0; for attempt in 1 2 3; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-dlg.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-dlg.xml && test -s ui-locux-dlg.xml && grep -q 'While using the app' ui-locux-dlg.xml && dlg_ok=1 && break; echo "LOCUX dialog attempt $attempt/3: location dialog not up yet"; sleep 6; done; [ "$dlg_ok" -eq 1 ] || (echo 'LOCUX FAILED: the system location dialog never appeared at camera open'; exit 1)
+            adb exec-out screencap -p > locux-permission.png
+            echo 'LOCUX: system location dialog captured (locux-permission.png)'
+            # 2. Deny it — the record screen must now SAY location is
+            # off, in place: chip + map placeholder, no silent absence.
+            python3 tools/emulator_tap.py "Don't allow"
+            sleep 3
+            adb exec-out screencap -p > locux-record-off.png
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-off.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-off.xml && test -s ui-locux-off.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX OFF dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (record-screen off-state check)'; exit 1)
+            grep -q 'Turn on location' ui-locux-off.xml || (echo 'LOCUX FAILED: no "Turn on location" chip on the record screen after denial'; exit 1)
+            grep -q 'Location off' ui-locux-off.xml || (echo 'LOCUX FAILED: no in-place "Location off" placeholder in the map slot after denial'; exit 1)
+            echo 'LOCUX: record screen shows the off state in place (locux-record-off.png)'
+            # 3. Chip tap: denied before, so no re-prompt — the app
+            # routes to the system app settings for StoryCam.
+            python3 tools/emulator_tap.py 'Turn on location'
+            sleep 4
+            adb exec-out screencap -p > locux-system-settings.png
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-set.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-set.xml && test -s ui-locux-set.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX SET dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (system settings check)'; exit 1)
+            grep -q 'StoryCam' ui-locux-set.xml || (echo 'LOCUX FAILED: chip tap did not land on the StoryCam system settings screen'; exit 1)
+            echo 'LOCUX: chip tap routed to system settings (locux-system-settings.png)'
+            # 4. The user enables location there (pm grant stands in
+            # for the system switch) and returns: the app must pick
+            # the grant up — chip on, no more call to action.
+            adb shell pm grant app.storycam android.permission.ACCESS_FINE_LOCATION || true
+            adb shell pm grant app.storycam android.permission.ACCESS_COARSE_LOCATION || true
+            adb shell am start -n app.storycam/.MainActivity
+            sleep 8
+            adb exec-out screencap -p > locux-record-on.png
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-on.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-on.xml && test -s ui-locux-on.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX ON dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (record-screen on-state check)'; exit 1)
+            grep -q 'Location on' ui-locux-on.xml || (echo 'LOCUX FAILED: chip does not read "Location on" after the settings grant'; exit 1)
+            if grep -q 'Turn on location' ui-locux-on.xml; then echo 'LOCUX FAILED: "Turn on location" still on screen after the grant'; exit 1; fi
+            echo 'LOCUX: grant picked up on return (locux-record-on.png)'
+            # 5. Settings keeps the same switch, under its plain name.
+            python3 tools/emulator_tap.py 'Map'
+            sleep 3
+            adb exec-out screencap -p > locux-settings.png
+            dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-sheet.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-sheet.xml && test -s ui-locux-sheet.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX SHEET dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (settings entry check)'; exit 1)
+            grep -q 'Place & map on videos' ui-locux-sheet.xml || (echo 'LOCUX FAILED: Settings sheet has no "Place & map on videos" switch'; exit 1)
+            echo 'LOCUX PASS: enable-location flow works from the record screen (issue #294)'
+
+      - name: Upload location UX evidence
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-locux
+          path: |
+            locux-permission.png
+            locux-record-off.png
+            locux-system-settings.png
+            locux-record-on.png
+            locux-settings.png
+            ui-locux-*.xml
           if-no-files-found: warn
           retention-days: 30

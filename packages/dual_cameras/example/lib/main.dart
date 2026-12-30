@@ -36,6 +36,7 @@ import 'ui/bottom_menu.dart';
 import 'ui/filter_slider.dart';
 import 'ui/last_video_player.dart';
 import 'ui/lens_pills.dart';
+import 'ui/location_chip.dart';
 import 'ui/map_circle.dart';
 import 'ui/story_camera.dart';
 
@@ -731,6 +732,16 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         if (_usesBackgroundJobs) {
           _startJobPolling();
         }
+        // Issue #294: returning from the system app settings after
+        // enabling location there (the chip sends the user there when
+        // the permission was denied before) — pick the grant up
+        // silently. _ensureMapLocation only checks the status once
+        // the ask is remembered; it never prompts from here.
+        if (_settings.mapVisible &&
+            !_locationGranted &&
+            _settings.locationPermissionRequested) {
+          unawaited(_ensureMapLocation());
+        }
         if (_wasBackgrounded) {
           _wasBackgrounded = false;
           // Lever 63: resume completes deferred update work only — a
@@ -1414,6 +1425,63 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _update(() => _locationGranted = true);
     _location.start();
     _subscribeMapStreams();
+  }
+
+  /// Issue #294: the record-screen location control's state, derived
+  /// from the one persisted switch plus the live permission state.
+  LocationChipState get _locationChipState {
+    if (!_settings.mapVisible) return LocationChipState.off;
+    if (_locationGranted) return LocationChipState.on;
+    return LocationChipState.needsPermission;
+  }
+
+  /// Issue #294: one tap on the record-screen location control (the
+  /// chip, or the map-off placeholder in the map slot — same action).
+  /// On → turn the feature off. Off / needs-permission → enable it:
+  /// [_enableLocation] writes the same single switch the Settings
+  /// sheet writes, so the two doors can never disagree.
+  void _onLocationChipTap() {
+    if (_busy || _controller.value.isRecording) return;
+    if (_locationChipState == LocationChipState.on) {
+      _updateSettings(_settings.copyWith(mapVisible: false));
+      // Issue #49: track sample on every map toggle (the Settings
+      // switch does the same).
+      _mapRecordToggle(false);
+      _stopMapLocation();
+      return;
+    }
+    unawaited(_enableLocation());
+  }
+
+  /// Issue #294: enable the place & map feature from the record
+  /// screen. The system permission is asked at the moment of enabling
+  /// when it was never requested ([_ensureMapLocation]); a permission
+  /// denied earlier cannot be re-asked (the dialog will not show), so
+  /// the tap goes to the system app settings, where the switch
+  /// actually exists — and the resume hook below picks the grant up
+  /// when the user comes back.
+  Future<void> _enableLocation() async {
+    if (!_settings.mapVisible) {
+      _updateSettings(_settings.copyWith(mapVisible: true));
+      _mapRecordToggle(true);
+    }
+    if (_locationGranted) {
+      _location.start();
+      _subscribeMapStreams();
+      return;
+    }
+    if (_settings.locationPermissionRequested) {
+      if (await _location.isGranted()) {
+        if (!mounted) return;
+        _update(() => _locationGranted = true);
+        _location.start();
+        _subscribeMapStreams();
+      } else {
+        await openAppSettings();
+      }
+      return;
+    }
+    await _ensureMapLocation();
   }
 
   void _subscribeMapStreams() {
@@ -3131,8 +3199,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Location circle'),
-            subtitle: const Text('Show the map on the camera screen'),
+            // Issue #294: plain name — what the user gets, not the
+            // widget's name. This is the same single switch the
+            // record-screen location chip writes (mapVisible).
+            title: const Text('Place & map on videos'),
+            subtitle: const Text(
+                'Place name and map circle on the camera screen and in your videos'),
             value: _settings.mapVisible,
             onChanged: _busy
                 ? null
@@ -3154,7 +3226,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                    'Location permission is off, so the circle stays hidden.'),
+                    'Location permission is off, so the place & map stay hidden.'),
                 TextButton(
                     onPressed: openAppSettings,
                     child: const Text('Enable location in settings')),
@@ -3479,10 +3551,21 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           onSwap: ready ? _swapPrimary : null,
           onSettings: () => _settingsSheet(),
           // Map circle (issue #20): only when the circle is on AND the
-          // location permission was granted — a denial hides it, no crash,
-          // no repeated prompt. No position yet = plain disc + N arrow.
+          // location permission was granted. No position yet = plain
+          // disc + N arrow. Issue #294: a denial no longer hides the
+          // slot silently — the placeholder below says the map is off
+          // and offers the enable action in place (still no crash, no
+          // repeated prompt).
           // Issue #49: wrapped in a RepaintBoundary (stable State key,
           // N-H) so the 2 fps snapshot tick can capture it for the burn.
+          // Location chip (issue #294): always on the record screen,
+          // under the title — the state (on / off / turn on location)
+          // and the enable action in one visible place.
+          locationChip: LocationChip(
+            state: _locationChipState,
+            placeName: _placeName,
+            onTap: (_busy || value.isRecording) ? null : _onLocationChipTap,
+          ),
           mapCircle: _settings.mapVisible && _locationGranted
               ? RepaintBoundary(
                   key: _mapBoundaryKey,
@@ -3499,7 +3582,19 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
                     showTiles: Platform.environment['FLUTTER_TEST'] != 'true',
                   ),
                 )
-              : null,
+              : _settings.mapVisible
+                  // Issue #294: the feature is on but location is
+                  // unavailable — the map slot says so in place, with
+                  // the enable action right there, instead of silently
+                  // showing nothing. Preview-only like the circle: it
+                  // is outside the burn boundary, so it never lands in
+                  // a recorded video.
+                  ? MapOffPlaceholder(
+                      onTap: (_busy || value.isRecording)
+                          ? null
+                          : _onLocationChipTap,
+                    )
+                  : null,
           // Lens pills (issue #20): only the active camera's probed
           // lenses; hidden before init (nothing probed yet). The pills
           // stay enabled while busy (issue #48): a tap that lands
@@ -3524,7 +3619,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // Bottom text menu (issue #20): tap opens Settings at the
           // section, never a direct toggle.
           bottomMenu: CameraBottomMenu(
-            mapOn: _settings.mapVisible,
+            // Issue #294: the word shows the state at a glance — its
+            // documented meaning is "the location circle is shown", so
+            // it follows the effective state, not the switch alone: a
+            // denied permission no longer renders as a bold "on" while
+            // no map exists.
+            mapOn: _settings.mapVisible && _locationGranted,
             frontPrimary: _primaryFront,
             captionsOn: _captions,
             onMap: () => _settingsSheet(initialSection: SettingsSection.map),

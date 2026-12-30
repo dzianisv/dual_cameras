@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1560" height="1060" viewBox="0 0 1560 1060">
+  <defs>
+    <linearGradient id="vid" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a6b7a"/>
+      <stop offset="0.55" stop-color="#2e4552"/>
+      <stop offset="1" stop-color="#1c2b36"/>
+    </linearGradient>
+    <clipPath id="ph1"><rect x="60" y="150" width="330" height="660" rx="26"/></clipPath>
+    <clipPath id="ph2"><rect x="450" y="150" width="330" height="660" rx="26"/></clipPath>
+    <clipPath id="ph3"><rect x="840" y="150" width="330" height="660" rx="26"/></clipPath>
+    <clipPath id="mapClip"><circle cx="915" cy="330" r="52"/></clipPath>
+  </defs>
+  <style>
+    .t { font-family: Arial, Helvetica, sans-serif; }
+    .title { font-size: 30px; font-weight: bold; fill: #111; }
+    .sub { font-size: 17px; fill: #555; }
+    .label { font-size: 16px; font-weight: bold; fill: #444; }
+    .ph { font-size: 24px; font-weight: bold; fill: #fff; }
+    .chip { font-size: 15px; font-weight: bold; fill: #fff; }
+    .chipDark { font-size: 15px; font-weight: bold; fill: #111; }
+    .small { font-size: 13px; fill: #ddd; }
+    .menu { font-size: 14px; fill: #999; }
+    .menuOn { font-size: 14px; font-weight: bold; fill: #fff; }
+    .dlg { font-size: 17px; fill: #111; }
+    .dlgBtn { font-size: 16px; font-weight: bold; fill: #0b57d0; }
+    .note { font-size: 15px; fill: #444; }
+    .setT { font-size: 17px; font-weight: bold; fill: #111; }
+    .setS { font-size: 13px; fill: #666; }
+  </style>
+  <rect width="1560" height="1060" fill="#ffffff"/>
+  <text x="780" y="46" text-anchor="middle" class="t title">StoryCam — Location chip wireframe v1 (issue #294)</text>
+  <text x="780" y="76" text-anchor="middle" class="t sub">One visible location control on the record screen. Enabling = chip tap + system dialog (≤2 taps). Same single switch in Settings.</text>
+
+  <!-- ============ PHONE 1: needs enabling ============ -->
+  <text x="225" y="128" text-anchor="middle" class="t label">1 · Not enabled — chip + map slot say so</text>
+  <rect x="60" y="150" width="330" height="660" rx="26" fill="url(#vid)"/>
+  <g clip-path="url(#ph1)">
+    <path d="M60 560 Q 180 500 250 540 T 390 530 V 810 H 60 Z" fill="#000" opacity="0.14"/>
+    <rect x="60" y="716" width="330" height="94" fill="#000" opacity="0.55"/>
+  </g>
+  <text x="84" y="196" class="t ph">StoryCam</text>
+  <!-- location chip: action state -->
+  <g>
+    <rect x="84" y="212" width="212" height="38" rx="19" fill="#ffd23e"/>
+    <path d="M104 222 c-5 0 -8 3.4 -8 7.6 0 5.4 8 12.4 8 12.4 s8 -7 8 -12.4 c0 -4.2 -3 -7.6 -8 -7.6 z M104 226.4 a3.4 3.4 0 1 1 0 6.8 a3.4 3.4 0 1 1 0 -6.8" fill="#111"/>
+    <text x="120" y="237" class="t chipDark">Turn on location</text>
+  </g>
+  <!-- map-off placeholder in the map slot -->
+  <g>
+    <circle cx="144" cy="330" r="52" fill="#000" opacity="0.45"/>
+    <circle cx="144" cy="330" r="52" fill="none" stroke="#fff" stroke-width="2" stroke-dasharray="5 5"/>
+    <path d="M144 306 c-7.7 0 -12.4 5.3 -12.4 11.8 0 8.4 12.4 19.2 12.4 19.2 s12.4 -10.8 12.4 -19.2 c0 -6.5 -4.7 -11.8 -12.4 -11.8 z M144 313 a5.2 5.2 0 1 1 0 10.4 a5.2 5.2 0 1 1 0 -10.4" fill="#fff" opacity="0.85"/>
+    <line x1="118" y1="356" x2="170" y2="304" stroke="#ff526d" stroke-width="4"/>
+    <text x="144" y="402" text-anchor="middle" class="t small">Location off</text>
+    <text x="144" y="420" text-anchor="middle" class="t small">Tap to turn on</text>
+  </g>
+  <!-- record button + menu -->
+  <circle cx="225" cy="668" r="34" fill="none" stroke="#fff" stroke-width="3"/>
+  <circle cx="225" cy="668" r="25" fill="#ff526d"/>
+  <text x="96" y="752" text-anchor="middle" class="t menu">Map</text>
+  <text x="159" y="752" text-anchor="middle" class="t menu">Front</text>
+  <text x="225" y="752" text-anchor="middle" class="t menuOn">Rear</text>
+  <text x="297" y="752" text-anchor="middle" class="t menu">Captions</text>
+  <text x="378" y="752" text-anchor="end" class="t menuOn">Settings</text>
+  <text x="225" y="852" text-anchor="middle" class="t note">“Map” menu word is dim: the map is NOT actually on.</text>
+  <text x="225" y="874" text-anchor="middle" class="t note">No silent missing map anymore.</text>
+
+  <!-- arrow -->
+  <text x="420" y="470" text-anchor="middle" class="t label">tap chip →</text>
+
+  <!-- ============ PHONE 2: permission dialog ============ -->
+  <text x="615" y="128" text-anchor="middle" class="t label">2 · Permission ask, at enabling</text>
+  <rect x="450" y="150" width="330" height="660" rx="26" fill="url(#vid)"/>
+  <g clip-path="url(#ph2)">
+    <path d="M450 560 Q 570 500 640 540 T 780 530 V 810 H 450 Z" fill="#000" opacity="0.14"/>
+    <rect x="450" y="150" width="330" height="660" fill="#000" opacity="0.45"/>
+  </g>
+  <text x="474" y="196" class="t ph">StoryCam</text>
+  <rect x="474" y="330" width="282" height="240" rx="20" fill="#fff"/>
+  <path d="M615 356 c-9.6 0 -15.5 6.6 -15.5 14.7 0 10.5 15.5 24 15.5 24 s15.5 -13.5 15.5 -24 c0 -8.1 -5.9 -14.7 -15.5 -14.7 z M615 364.6 a6.5 6.5 0 1 1 0 13 a6.5 6.5 0 1 1 0 -13" fill="#0b57d0"/>
+  <text x="615" y="428" text-anchor="middle" class="t dlg">Allow StoryCam to access</text>
+  <text x="615" y="452" text-anchor="middle" class="t dlg">this device's location?</text>
+  <text x="615" y="492" text-anchor="middle" class="t dlgBtn">While using the app</text>
+  <text x="615" y="526" text-anchor="middle" class="t dlgBtn">Only this time</text>
+  <text x="615" y="556" text-anchor="middle" class="t dlgBtn">Don't allow</text>
+  <text x="615" y="852" text-anchor="middle" class="t note">Never requested before → the dialog fires on the chip tap.</text>
+  <text x="615" y="874" text-anchor="middle" class="t note">Denied before → chip tap opens system app settings</text>
+  <text x="615" y="896" text-anchor="middle" class="t note">(no re-prompt loop, same rule as today).</text>
+
+  <!-- arrow -->
+  <text x="810" y="470" text-anchor="middle" class="t label">allow →</text>
+
+  <!-- ============ PHONE 3: on ============ -->
+  <text x="1005" y="128" text-anchor="middle" class="t label">3 · On — place name + live map</text>
+  <rect x="840" y="150" width="330" height="660" rx="26" fill="url(#vid)"/>
+  <g clip-path="url(#ph3)">
+    <path d="M840 560 Q 960 500 1030 540 T 1170 530 V 810 H 840 Z" fill="#000" opacity="0.14"/>
+    <rect x="840" y="716" width="330" height="94" fill="#000" opacity="0.55"/>
+  </g>
+  <text x="864" y="196" class="t ph">StoryCam</text>
+  <!-- location chip: on state with place name -->
+  <g>
+    <rect x="864" y="212" width="238" height="38" rx="19" fill="#000" opacity="0.55"/>
+    <path d="M884 222 c-5 0 -8 3.4 -8 7.6 0 5.4 8 12.4 8 12.4 s8 -7 8 -12.4 c0 -4.2 -3 -7.6 -8 -7.6 z M884 226.4 a3.4 3.4 0 1 1 0 6.8 a3.4 3.4 0 1 1 0 -6.8" fill="#7ee2a0"/>
+    <text x="900" y="237" class="t chip">South Lake Tahoe</text>
+  </g>
+  <!-- live map circle -->
+  <g clip-path="url(#mapClip)">
+    <rect x="863" y="278" width="104" height="104" fill="#b8d8a8"/>
+    <path d="M863 318 Q 900 300 930 322 T 967 316 V 382 H 863 Z" fill="#8fbf7f"/>
+    <path d="M863 348 L 967 330" stroke="#fff" stroke-width="5"/>
+    <path d="M890 382 L 912 278" stroke="#f5eeda" stroke-width="4"/>
+  </g>
+  <circle cx="915" cy="330" r="52" fill="none" stroke="#fff" stroke-width="2"/>
+  <circle cx="915" cy="330" r="7" fill="#2f7bff" stroke="#fff" stroke-width="2.5"/>
+  <text x="915" y="290" text-anchor="middle" class="t chipDark" font-size="13">N</text>
+  <circle cx="1005" cy="668" r="34" fill="none" stroke="#fff" stroke-width="3"/>
+  <circle cx="1005" cy="668" r="25" fill="#ff526d"/>
+  <text x="876" y="752" text-anchor="middle" class="t menuOn">Map</text>
+  <text x="939" y="752" text-anchor="middle" class="t menu">Front</text>
+  <text x="1005" y="752" text-anchor="middle" class="t menuOn">Rear</text>
+  <text x="1077" y="752" text-anchor="middle" class="t menu">Captions</text>
+  <text x="1158" y="752" text-anchor="end" class="t menuOn">Settings</text>
+  <text x="1005" y="852" text-anchor="middle" class="t note">Chip tap while on → turns the feature off</text>
+  <text x="1005" y="874" text-anchor="middle" class="t note">(same single switch as Settings).</text>
+
+  <!-- ============ SETTINGS PANEL ============ -->
+  <text x="1335" y="128" text-anchor="middle" class="t label">Settings — same switch</text>
+  <rect x="1210" y="150" width="250" height="360" rx="18" fill="#f4f4f6"/>
+  <text x="1232" y="188" class="t setT">Map &amp; compass</text>
+  <text x="1232" y="222" class="t setS">Compass mode</text>
+  <rect x="1232" y="234" width="96" height="30" rx="15" fill="#111"/>
+  <text x="1280" y="254" text-anchor="middle" class="t chip">Heading-up</text>
+  <rect x="1336" y="234" width="86" height="30" rx="15" fill="#ddd"/>
+  <text x="1379" y="254" text-anchor="middle" class="t chipDark">North-up</text>
+  <text x="1232" y="306" class="t setT">Place &amp; map on videos</text>
+  <text x="1232" y="328" class="t setS">Place name and map circle, on the</text>
+  <text x="1232" y="346" class="t setS">camera screen and in your videos</text>
+  <rect x="1388" y="356" width="52" height="30" rx="15" fill="#2f9e44"/>
+  <circle cx="1425" cy="371" r="11" fill="#fff"/>
+  <text x="1232" y="420" class="t setS">If permission is off, a note + “Enable</text>
+  <text x="1232" y="438" class="t setS">location in settings” button stays here.</text>
+  <text x="1232" y="472" class="t setS">Map zoom slider — unchanged.</text>
+  <text x="1335" y="530" text-anchor="middle" class="t note">States:</text>
+  <text x="1335" y="556" text-anchor="middle" class="t note">• chip ON = place name, or “Location on”</text>
+  <text x="1335" y="580" text-anchor="middle" class="t note">• feature OFF = grey chip “Location off”,</text>
+  <text x="1335" y="604" text-anchor="middle" class="t note">tap turns it on (dialog if never asked)</text>
+  <text x="1335" y="628" text-anchor="middle" class="t note">• permission missing = yellow chip</text>
+  <text x="1335" y="652" text-anchor="middle" class="t note">“Turn on location” + dashed map placeholder</text>
+  <text x="1335" y="700" text-anchor="middle" class="t note">Tap path: record screen → chip (1 tap)</text>
+  <text x="1335" y="724" text-anchor="middle" class="t note">→ system dialog “While using the app”.</text>
+  <text x="1335" y="748" text-anchor="middle" class="t note">Done. No Settings trip needed.</text>
+</svg>

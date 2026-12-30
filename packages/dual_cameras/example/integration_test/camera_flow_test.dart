@@ -87,20 +87,20 @@ void main() {
       }
     }
 
-    // 2. Settings: verify 'Location circle' ON and 'Auto-captions' ON
+    // 2. Settings: verify 'Place & map on videos' ON and 'Auto-captions' ON
     // (read the switch state, tap only if OFF), then close the sheet.
     await tester.tap(find.byKey(const Key('menu-settings')));
     await tester.pump();
     expect(
       await _waitFor(
         tester,
-        find.text('Location circle'),
+        find.text('Place & map on videos'),
         const Duration(seconds: 10),
       ),
       isTrue,
       reason: 'Settings sheet did not open',
     );
-    await _ensureSwitchOn(tester, 'Location circle');
+    await _ensureSwitchOn(tester, 'Place & map on videos');
     await _ensureSwitchOn(tester, 'Auto-captions');
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pump();

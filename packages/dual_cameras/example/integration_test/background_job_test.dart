@@ -272,11 +272,11 @@ void main() {
         }
 
         // Settings: Auto-captions ON (the background job only queues
-        // when captions are on), Location circle OFF (no map manifest
+        // when captions are on), Place & map on videos OFF (no map manifest
         // may interfere with the caption-job legs), then close.
         await tester.tap(find.byKey(const Key('menu-settings')));
         await tester.pump();
-        // Sheet-open proof is 'Location circle' (the sheet's first
+        // Sheet-open proof is 'Place & map on videos' (the sheet's first
         // tile, as in camera_flow_test): 'Auto-captions' sits below
         // the sheet fold and is not built until scrolled to —
         // waiting for it failed proof run 48273199568 before Leg A,
@@ -285,19 +285,19 @@ void main() {
         // visible window + cache extent, so the ancestor lookup
         // found 0 widgets; ensureVisible cannot help — it needs a
         // built widget). _switchFor now scrollUntilVisible's the
-        // title first. Order: Location circle OFF first (top tile,
+        // title first. Order: Place & map on videos OFF first (top tile,
         // already built), then Auto-captions ON (scrolls down) —
         // no upward scroll back is ever needed.
         expect(
           await _waitFor(
             tester,
-            find.text('Location circle'),
+            find.text('Place & map on videos'),
             const Duration(seconds: 10),
           ),
           isTrue,
           reason: 'Settings sheet did not open',
         );
-        await _ensureSwitchOff(tester, 'Location circle');
+        await _ensureSwitchOff(tester, 'Place & map on videos');
         await _ensureSwitchOn(tester, 'Auto-captions');
         await tester.tap(find.byTooltip('Close Camera settings'));
         await tester.pump();
@@ -943,13 +943,13 @@ void main() {
           expect(
             await _waitFor(
               tester,
-              find.text('Location circle'),
+              find.text('Place & map on videos'),
               const Duration(seconds: 10),
             ),
             isTrue,
             reason: 'default-seam leg: Settings sheet did not open',
           );
-          await _ensureSwitchOff(tester, 'Location circle');
+          await _ensureSwitchOff(tester, 'Place & map on videos');
           await _ensureSwitchOn(tester, 'Auto-captions');
           await tester.tap(find.byTooltip('Close Camera settings'));
           await tester.pump();
@@ -1995,7 +1995,7 @@ Future<void> _ensureSwitchOff(WidgetTester tester, String title) =>
 /// the new value only reads back after the sheet rebuilds
 /// ([SHEET86] REBUILD) — so a single pump after the tap races the
 /// rebuild: proof run 48296199207 read the old value and failed
-/// "Location circle switch did not read OFF", while run
+/// "Place & map on videos switch did not read OFF", while run
 /// 48286205685 passed the same step on timing. Each attempt
 /// re-resolves the switch, taps only when the read value differs
 /// from [target] (a re-tap of a controlled Switch re-sends the same

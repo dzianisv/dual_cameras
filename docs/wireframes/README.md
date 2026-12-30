@@ -1,5 +1,25 @@
 # StoryCam wireframes — map & compass screen (issue #20)
 
+## Location chip (issue #294) — `location-chip-v1.svg`
+
+Den (2026-12-29): enabling location took ~5 minutes to find — the
+only control was the "Location circle" switch inside the Settings
+sheet, and with the permission denied the map silently never
+appeared while the Map menu word still rendered "on".
+
+- **v1** — A location chip under the title on the record screen,
+  always visible, three states: ON (place name, or "Location on"),
+  OFF ("Location off"), permission missing (yellow "Turn on
+  location"). One tap enables: the system permission dialog fires at
+  the moment of enabling when never asked; a permission denied
+  earlier routes to the system app settings (no re-prompt loop), and
+  the grant is picked up on resume. When the feature is on but
+  location is unavailable, the map slot itself shows a tappable
+  "Location off — Tap to turn on" placeholder instead of nothing.
+  The Settings switch stays the same single switch (`mapVisible`),
+  renamed "Place & map on videos". The Map menu word now shows the
+  effective state (switch on AND permission granted).
+
 Design for the camera screen redesign, approved by Den 2026-11-14.
 Each version is one approval round; v5 is the approved design.
 No implementation from the PRD until the design is approved
