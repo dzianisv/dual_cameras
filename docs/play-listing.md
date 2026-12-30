@@ -43,7 +43,29 @@ with each locale's #2 core phrase from docs/aso-keywords.md
 (chars counted with code, all ≤ 30; id uses the core phrase
 "dua kamera sekaligus" — the full #2 phrase "kamera depan
 belakang" plus the brand prefix is 31 chars, over the limit). EN and RU titles unchanged
-(repo rule: title changes last). Limits:
+(repo rule: title changes last).
+2026-12-29 ASO pass (aso skill, arnabbagxd/brand-building-skills,
+applied per app-builder section 10; ordered by Den 2026-12-29):
+titles rebuilt to the section-10 formula [Brand] + [primary keyword]
++ [differentiator] and filled toward 30 chars in all 7 locales —
+this deliberately overrides the "title changes last" repo rule for
+this pass. EN title now carries the #1 core term "Dual Camera" plus
+the "No Ads" differentiator; "Front & Back" moves to the short
+description (Play indexes every field, so nothing is lost). Short
+descriptions lead with the primary action keyword and the top
+secondary keywords in every locale. EN full description opening
+rewritten keyword-front-loaded (primary keyword + primary benefit
+in the first two lines); the other locales' openings already
+front-load their core phrase, so they only gain the closing CTA
+line the EN text already had. Deliberate deviations, kept from the
+Dec 26 audit: (1) the short description repeats the title's primary
+keyword — iOS logic says not to, but Play indexes all fields and
+the repo strategy does this on purpose; (2) no social-proof block
+in any full description — the install count is still too low for a
+proof line to help, revisit when there is a real number; (3) the id
+title keeps the documented core phrase "dua kamera sekaligus"
+(30 chars) because brand + "kamera ganda" + the simultaneity word
+is 32 chars, over the limit. Limits:
 title ≤ 30 characters, short description ≤ 80 characters, full
 description ≤ 4000 characters.
 Keywords (docs/aso-keywords.md) are placed in the text, not submitted
@@ -51,18 +73,18 @@ separately — Play has no keyword field.
 
 ## English
 
-**Title (29 chars):** StoryCam: Front & Back Camera
+**Title (30 chars):** StoryCam – Dual Camera, No Ads
 
-**Short description (74 chars):**
-Film front & back at once — auto captions on-device, no ads, no watermark.
+**Short description (78 chars):**
+Record dual camera video — front & back at once, captions, no ads or watermark
 
 **Full description:**
 
-Record the front and back cameras at the same time — one take, one
-video. StoryCam is a dual camera recorder for reaction videos,
-interviews, travel vlogs, and sports clips: both sides of the moment,
-together in a single portrait video, with on-device captions in
-Russian and English.
+StoryCam is a dual camera recorder that films the front and back
+cameras at the same time — one take, one video, both sides of the
+moment together in a single portrait video. Built for reaction
+videos, interviews, travel vlogs, and sports clips, with auto
+captions in Russian and English made on your phone.
 
 WHAT YOU GET
 • Dual camera recording in one file — front + back together,
@@ -112,10 +134,10 @@ Download StoryCam today — film both sides of the moment.
 
 ## Русский
 
-**Название (26 символов):** StoryCam: две камеры сразу
+**Название (30 символов):** StoryCam: двойная камера сразу
 
-**Краткое описание (73 символа):**
-Снимайте с двух камер сразу — автосубтитры, без рекламы и водяных знаков.
+**Краткое описание (79 символов):**
+Снимайте видео с двух камер сразу — автосубтитры, без рекламы и водяных знаков.
 
 **Полное описание:**
 
@@ -166,14 +188,16 @@ Download StoryCam today — film both sides of the moment.
 
 Бесплатно, без аккаунта, без рекламы. Ваши видео остаются на телефоне.
 
+Скачайте StoryCam сегодня — снимайте обе стороны момента.
+
 ---
 
 ## Español
 
-**Título (27 caracteres):** StoryCam: doble cámara dual
+**Título (29 caracteres):** StoryCam: doble cámara gratis
 
-**Descripción corta (72 caracteres):**
-Graba frontal y trasera a la vez — subtítulos automáticos, sin anuncios.
+**Descripción corta (76 caracteres):**
+Graba con doble cámara: frontal y trasera a la vez, subtítulos, sin anuncios
 
 **Descripción completa:**
 
@@ -226,14 +250,16 @@ TEN EN CUENTA
 
 Gratis, sin cuenta, sin anuncios. Tus vídeos se quedan en tu teléfono.
 
+Descarga StoryCam hoy: graba los dos lados del momento.
+
 ---
 
 ## Português
 
-**Título (pt-BR, 30 caracteres):** StoryCam: câmera dupla frontal
+**Título (pt-BR, 30 caracteres):** StoryCam: câmera dupla sem ads
 
-**Descrição curta (73 caracteres):**
-Grave frontal e traseira juntas — legendas em russo/inglês, sem anúncios.
+**Descrição curta (77 caracteres):**
+Grave câmera dupla: frontal e traseira ao mesmo tempo, legendas, sem anúncios
 
 **Descrição completa:**
 
@@ -287,14 +313,16 @@ OBSERVE
 
 Grátis, sem conta, sem anúncios. Seus vídeos ficam no seu celular.
 
+Baixe o StoryCam hoje: grave os dois lados do momento.
+
 ---
 
 ## हिन्दी
 
-**शीर्षक (hi-IN, 27 अक्षर):** StoryCam: डुअल कैमरा एक साथ
+**शीर्षक (hi-IN, 29 अक्षर):** StoryCam: डुअल कैमरा रिकॉर्डर
 
-**संक्षिप्त विवरण (68 अक्षर):**
-आगे-पीछे एक साथ रिकॉर्ड करें — रूसी/अंग्रेज़ी कैप्शन, बिना विज्ञापन।
+**संक्षिप्त विवरण (80 अक्षर):**
+आगे-पीछे एक साथ रिकॉर्ड करें — डुअल कैमरा, रूसी/अंग्रेज़ी कैप्शन, बिना विज्ञापन।
 
 **पूर्ण विवरण:**
 
@@ -345,14 +373,16 @@ StoryCam रिएक्शन वीडियो, इंटरव्यू, ट
 
 मुफ़्त, कोई अकाउंट नहीं, कोई विज्ञापन नहीं। आपके वीडियो आपके फ़ोन पर रहते हैं।
 
+StoryCam आज ही डाउनलोड करें — पल के दोनों पहलू कैद करें।
+
 ---
 
 ## Bahasa Indonesia
 
 **Judul (id, 30 karakter):** StoryCam: dua kamera sekaligus
 
-**Deskripsi singkat (70 karakter):**
-Rekam depan & belakang sekaligus — takarir Rusia/Inggris, tanpa iklan.
+**Deskripsi singkat (77 karakter):**
+Rekam kamera ganda: depan & belakang sekaligus, takarir otomatis, tanpa iklan
 
 **Deskripsi lengkap:**
 
@@ -404,14 +434,16 @@ Perlu diperhatikan
 
 Gratis, tanpa akun, tanpa iklan. Video Anda tetap di ponsel Anda.
 
+Unduh StoryCam hari ini — rekam kedua sisi momen.
+
 ---
 
 ## Deutsch
 
-**Titel (de-DE, 27 Zeichen):** StoryCam: Doppelkamera Dual
+**Titel (de-DE, 29 Zeichen):** StoryCam: Doppelkamera gratis
 
-**Kurzbeschreibung (72 Zeichen):**
-Beide Kameras gleichzeitig — Untertitel Russisch/Englisch, ohne Werbung.
+**Kurzbeschreibung (76 Zeichen):**
+Doppelkamera: beide Kameras gleichzeitig aufnehmen, Untertitel, ohne Werbung
 
 **Vollständige Beschreibung:**
 
@@ -467,3 +499,6 @@ Bitte beachten
 
 Kostenlos, kein Konto, keine Werbung. Ihre Videos bleiben auf Ihrem
 Handy.
+
+Laden Sie StoryCam heute herunter — filmen Sie beide Seiten des
+Moments.
