@@ -1,0 +1,41 @@
+name: Reply to Play review
+
+# Post a developer reply to one Play review via the Android
+# Publisher API (reviews.reply) with the repo service account
+# (PLAY_STORE_SERVICE_ACCOUNT_JSON), then read it back.
+# Manual dispatch only. Inputs reach the script through env
+# vars, never shell interpolation. The script is idempotent:
+# re-running with the same text posts nothing twice.
+on:
+  workflow_dispatch:
+    inputs:
+      review_id:
+        description: "Play reviewId to reply to"
+        required: true
+      reply_text:
+        description: "Developer reply text (max 350 chars)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  reply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Install Google API client
+        run: python3 -m pip install --quiet google-api-python-client google-auth
+
+      - name: Post developer reply and read back
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          REVIEW_ID: ${{ inputs.review_id }}
+          REVIEW_REPLY_TEXT: ${{ inputs.reply_text }}
+        run: |
+          python3 tools/reply_play_review.py \
+            --package app.storycam \
+            --review-id "$REVIEW_ID"
