@@ -448,9 +448,9 @@ class FakeMapLocationService extends MapLocationService {
     double? heading,
     Stream<LatLng>? positions,
     Stream<double>? headings,
-  }) : super(
-          requestLocationPermission: () async => permissionGranted,
-          checkLocationPermission: () async => permissionGranted,
+  })  : requestResult = permissionGranted,
+        checkResult = permissionGranted,
+        super(
           positionStream: () => positions ??
               (position == null
                   ? const Stream<LatLng>.empty()
@@ -460,6 +460,26 @@ class FakeMapLocationService extends MapLocationService {
                   ? const Stream<double>.empty()
                   : Stream<double>.value(heading)),
         );
+
+  /// Issue #294: the ask and the silent check are separate results, so
+  /// a test can model "denied at the ask, granted later in the system
+  /// settings" — and count the asks (the app must never re-prompt).
+  bool requestResult;
+  bool checkResult;
+  int requests = 0;
+  int checks = 0;
+
+  @override
+  Future<bool> ensurePermission() async {
+    requests++;
+    return requestResult;
+  }
+
+  @override
+  Future<bool> isGranted() async {
+    checks++;
+    return checkResult;
+  }
 }
 
 /// Test harness for MapCircle: holds position + zoom like the camera
@@ -1733,9 +1753,128 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // ---- Issue #294: the record-screen location chip ----
+
+  testWidgets(
+      'location chip: denied permission shows Turn on location and the map-off placeholder',
+      (tester) async {
+    final fake = FakeMapLocationService(permissionGranted: false);
+    await openCamera(tester, mapLocationService: fake);
+    await tester.pumpAndSettle();
+    // Camera open never fires the system ask (issue #294): the ask
+    // waits for the enabling tap, so a fresh install sees the chip
+    // and placeholder first, not a dialog stacked on camera open.
+    expect(fake.requests, 0);
+    // The state is visible on the record screen — chip + in-place
+    // placeholder — and the Map menu word is dim (no map is shown),
+    // instead of the old silent absence.
+    expect(find.byKey(const Key('location-chip')), findsOneWidget);
+    expect(find.text('Turn on location'), findsOneWidget);
+    expect(find.byKey(const Key('map-off-placeholder')), findsOneWidget);
+    expect(find.byType(MapCircle), findsNothing);
+    expect(menuItemIsBold(tester, 'menu-map'), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'location chip: never-asked chip tap fires the system ask and turns the map on',
+      (tester) async {
+    // Fresh install: permission never requested, silent check reads
+    // not granted, and the system ask will be granted when it fires.
+    final fake = FakeMapLocationService(permissionGranted: false)
+      ..requestResult = true;
+    await openCamera(tester, mapLocationService: fake);
+    await tester.pumpAndSettle();
+    // No dialog at camera open: the ask has not fired, and the record
+    // screen says location is off in place (chip + placeholder).
+    expect(fake.requests, 0);
+    expect(find.text('Turn on location'), findsOneWidget);
+    expect(find.byKey(const Key('map-off-placeholder')), findsOneWidget);
+    expect(find.byType(MapCircle), findsNothing);
+    // The chip tap is the moment of enabling: it fires the one system
+    // ask, and the grant turns the map on in place.
+    await tester.tap(find.byKey(const Key('location-chip')));
+    await tester.pumpAndSettle();
+    expect(fake.requests, 1);
+    expect(find.byType(MapCircle), findsOneWidget);
+    expect(find.byKey(const Key('map-off-placeholder')), findsNothing);
+    expect(find.text('Location on'), findsOneWidget);
+    expect(menuItemIsBold(tester, 'menu-map'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'location chip: tap after an earlier denial picks up a settings grant without re-asking',
+      (tester) async {
+    final fake = FakeMapLocationService(permissionGranted: false);
+    // The ask already happened on an earlier enabling tap and was
+    // denied — remembered in settings, so nothing may re-ask.
+    final dir = Directory.systemTemp.createTempSync('storycam-loc-denied-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/camera_settings.json').writeAsStringSync(jsonEncode(
+        const CameraSettings(locationPermissionRequested: true).toJson()));
+    await openCamera(tester,
+        mapLocationService: fake,
+        cameraSettingsStore:
+            CameraSettingsStore(documentsDirectory: () async => dir));
+    await tester.pumpAndSettle();
+    // Camera open checked silently and did not re-ask.
+    expect(fake.requests, 0);
+    expect(find.text('Turn on location'), findsOneWidget);
+    // The user grants in the system settings (the chip tap routes
+    // there when the ask is remembered); the check now reads granted.
+    fake.checkResult = true;
+    await tester.tap(find.byKey(const Key('location-chip')));
+    await tester.pumpAndSettle();
+    // No system ask at all — the grant was picked up by the check.
+    expect(fake.requests, 0);
+    expect(find.byType(MapCircle), findsOneWidget);
+    expect(find.byKey(const Key('map-off-placeholder')), findsNothing);
+    expect(find.text('Location on'), findsOneWidget);
+    expect(menuItemIsBold(tester, 'menu-map'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'location chip: tap toggles the one switch off and back on',
+      (tester) async {
+    await openCamera(tester, mapLocationService: FakeMapLocationService());
+    await tester.pumpAndSettle();
+    expect(find.text('Location on'), findsOneWidget);
+    expect(find.byType(MapCircle), findsOneWidget);
+    // Off: circle and placeholder both gone, chip says so, and the
+    // Settings switch — the same single switch — reads off.
+    await tester.tap(find.byKey(const Key('location-chip')));
+    await tester.pumpAndSettle();
+    expect(find.text('Location off'), findsOneWidget);
+    expect(find.byType(MapCircle), findsNothing);
+    expect(find.byKey(const Key('map-off-placeholder')), findsNothing);
+    expect(menuItemIsBold(tester, 'menu-map'), isFalse);
+    await tester.tap(find.byKey(const Key('menu-map')));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, 'Place & map on videos'))
+            .value,
+        isFalse);
+    await tester.tap(find.byTooltip('Close Camera settings'));
+    await tester.pumpAndSettle();
+    // Back on from the chip: one tap, no Settings trip.
+    await tester.tap(find.byKey(const Key('location-chip')));
+    await tester.pumpAndSettle();
+    expect(find.text('Location on'), findsOneWidget);
+    expect(find.byType(MapCircle), findsOneWidget);
+    expect(menuItemIsBold(tester, 'menu-map'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('bottom menu shows on/off state and opens settings at the section',
       (tester) async {
-    await openCamera(tester);
+    // Issue #294: the Map word shows the effective state, so this
+    // "map on" baseline needs the permission granted — the channel
+    // mock alone reads location as denied.
+    await openCamera(tester, mapLocationService: FakeMapLocationService());
     // Map on (circle on by default), rear primary, captions off
     // (issue #285: off by default).
     expect(menuItemIsBold(tester, 'menu-map'), isTrue);
@@ -1762,7 +1901,9 @@ void main() {
 
   testWidgets('camera controls expose button/selected semantics (lever 72)',
       (tester) async {
-    await openCamera(tester);
+    // Issue #294: Map's selected state is the effective state — the
+    // granted fake keeps the "map on" baseline this test asserts.
+    await openCamera(tester, mapLocationService: FakeMapLocationService());
     final semantics = tester.ensureSemantics();
     // Exactly one node per label: ExcludeSemantics stops double-read.
     for (final label in [
@@ -1968,7 +2109,7 @@ void main() {
     await tester.tap(find.text('North-up'));
     await tester.pumpAndSettle();
     // Hide the circle from the same section.
-    await tester.tap(find.widgetWithText(SwitchListTile, 'Location circle'));
+    await tester.tap(find.widgetWithText(SwitchListTile, 'Place & map on videos'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();

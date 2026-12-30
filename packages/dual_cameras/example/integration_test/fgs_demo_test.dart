@@ -201,20 +201,20 @@ void main() {
         }
 
         // Settings: Auto-captions ON (the background job only queues
-        // when captions are on), Location circle OFF, then close.
+        // when captions are on), Place & map on videos OFF, then close.
         await tester.tap(find.byKey(const Key('menu-settings')));
         await tester.pump();
         expect(
           await _waitFor(
             tester,
-            find.text('Location circle'),
+            find.text('Place & map on videos'),
             const Duration(seconds: 10),
           ),
           isTrue,
           reason: 'Settings sheet did not open',
         );
         await _ensureSwitchOn(tester, 'Auto-captions');
-        await _ensureSwitchOff(tester, 'Location circle');
+        await _ensureSwitchOff(tester, 'Place & map on videos');
         await tester.tap(find.byTooltip('Close Camera settings'));
         await tester.pump();
         expect(
@@ -560,7 +560,7 @@ Future<void> _ensureSwitchOff(WidgetTester tester, String title) async {
 /// Expecting it before scrolling fails with "Found 0 widgets"
 /// (run 48279282260) and ensureVisible after the expect never runs —
 /// so scroll the tile into existence FIRST, then expect. Scrolling
-/// down to 'Auto-captions' unbuilds 'Location circle' above, so the
+/// down to 'Auto-captions' unbuilds 'Place & map on videos' above, so the
 /// scroll runs in whichever direction finds the tile.
 Future<Finder> _switchFor(WidgetTester tester, String title) async {
   await _scrollTileIntoExistence(tester, title);

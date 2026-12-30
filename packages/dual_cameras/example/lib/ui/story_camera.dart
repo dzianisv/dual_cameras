@@ -40,6 +40,7 @@ class StoryCamera extends StatelessWidget {
     required this.onSwap,
     required this.onSettings,
     this.mapCircle,
+    this.locationChip,
     this.lensPills,
     this.filterSlider,
     this.bottomMenu,
@@ -56,6 +57,11 @@ class StoryCamera extends StatelessWidget {
   /// Map circle overlay (top-left); null when the circle is off or the
   /// location permission was denied.
   final Widget? mapCircle;
+
+  /// Location control chip (issue #294), under the title row, above
+  /// the map circle: always visible, shows the location state (on /
+  /// off / turn on location) and is the enable action itself.
+  final Widget? locationChip;
 
   /// Lens switcher pills, directly above the filter slider; null when the
   /// API reported no lenses.
@@ -135,6 +141,13 @@ class StoryCamera extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (locationChip != null) ...[
+                    const SizedBox(height: 2),
+                    Padding(
+                      padding: const EdgeInsets.only(left: 16),
+                      child: locationChip!,
+                    ),
+                  ],
                   if (mapCircle != null) ...[
                     const SizedBox(height: 4),
                     Padding(

@@ -58,7 +58,10 @@ class CameraSettings {
 
   final CompassMode compassMode;
 
-  /// Location circle on/off (the Map menu word shows this state).
+  /// Place & map feature on/off — the one switch behind both doors:
+  /// the Settings entry ("Place & map on videos") and the record-
+  /// screen location chip (issue #294). The Map menu word shows the
+  /// effective state (this on AND the permission granted).
   final bool mapVisible;
 
   /// Mirror selfie (Front camera section; wires the existing debug-channel
