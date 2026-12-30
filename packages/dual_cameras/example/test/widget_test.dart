@@ -763,8 +763,11 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Stop recording'));
     await tester.pump();
-    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
-    expect(galleryAlbums.whereType<String>(), ['StoryCam']); // lever 54
+    // Issue #284: the foreground take's gallery save is deferred to
+    // the burn (held at the model gate here) — nothing is in the
+    // gallery yet, and the model failure below delivers the original
+    // exactly once (asserted at the end of this test).
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 0);
     expect(model.calls, 1);
     await tester.tap(find.byTooltip('Start recording'));
     await tester.pump();
@@ -782,7 +785,10 @@ void main() {
     await tester.tap(find.byKey(const Key('menu-captions')));
     await tester.pumpAndSettle();
     expect(find.text('Retry'), findsOneWidget);
+    // Issue #284: the failed burn delivered the original — the one
+    // and only gallery save of this take, in the branded album.
     expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    expect(galleryAlbums.whereType<String>(), ['StoryCam']); // lever 54
     expect(tester.takeException(), isNull);
   });
 
@@ -1199,7 +1205,9 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(fake.starts, 2);
-    expect(galleryCalls.where((call) => call == 'putVideo').length, 2);
+    // Issue #284: both foreground takes deferred their gallery save
+    // to their burns — nothing saved yet, jobs still serialize.
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 0);
     expect(extracted, ['/tmp/first.mp4']);
     firstExtraction.completeError(StateError('No audio'));
     await tester.pumpAndSettle();
@@ -1207,6 +1215,9 @@ void main() {
     // Both jobs failed at extraction: the failures went to the caption
     // notification (v0.5.3), not to in-app text.
     expect(captions.failed, hasLength(2));
+    // Issue #284: each failed job delivered its own original exactly
+    // once — two takes, two gallery videos, no duplicates.
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 2);
     expect(find.textContaining('plain video kept'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -2144,8 +2155,8 @@ void main() {
       (tester) async {
     final review = FakeReviewPrompt();
     final captions = FakeCaptionJobNotifier();
-    // Hold the burn at the model stage: the save completes while the
-    // burn is still pending, so the two moments are separable.
+    // Hold the burn at the model stage: the take is recorded while
+    // the burn is still pending, so the two moments are separable.
     model.gate = Completer<WhisperModelFiles>();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
@@ -2170,10 +2181,12 @@ void main() {
     await tester.tap(find.byTooltip('Close Camera settings'));
     await tester.pumpAndSettle();
     await recordAndStop(tester);
-    // Saved, burn held at the model: no prompt yet — the save is not
-    // the success moment while a burn is pending.
-    expect(find.text('Video saved to gallery'), findsOneWidget);
-    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
+    // Issue #284: the save is deferred to the burn (held at the
+    // model here) — the take is recorded but not in the gallery yet,
+    // and no prompt fires: the save is not the success moment while
+    // a burn is pending.
+    expect(find.text('Video recorded'), findsOneWidget);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 0);
     expect(review.requests, 0);
     expect(review.availabilityChecks, 0);
     model.gate!.complete(FakeModelManager.files);
@@ -2181,9 +2194,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     await tester.pumpAndSettle();
-    // Burn succeeded: captioned video saved, done shown, prompt asked.
+    // Burn succeeded: the captioned video is the take's ONE gallery
+    // save, done shown, prompt asked.
     expect(captions.done, isNotEmpty);
-    expect(galleryCalls.where((call) => call == 'putVideo').length, 2);
+    expect(find.text('Video saved to gallery'), findsOneWidget);
+    expect(galleryCalls.where((call) => call == 'putVideo').length, 1);
     expect(review.requests, 1);
     expect(tester.takeException(), isNull);
   });

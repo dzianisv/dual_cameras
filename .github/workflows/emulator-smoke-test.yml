@@ -349,6 +349,8 @@ jobs:
             echo 'gallery proof (smoke): recording exists in the gallery with duration > 0'
             python3 tools/mapburn_check.py || (echo 'MAP BURN FAILED (issue #49): see mapburn.log + the MAPBURN logcat lines below'; adb logcat -d | grep -i -E "MAPBURN|CaptionBurner|MapRenderer" | tail -40 || true; exit 1)
             echo 'map burn (issue #49): burned video carries the map top-left'
+            python3 tools/gallery_single_check.py --rec-start-file /tmp/smoke-rec-start.txt || (echo 'SINGLE GALLERY VIDEO FAILED (issue #284): see gallery-single.log'; exit 1)
+            echo 'single gallery video (issue #284): exactly one gallery video for the recording, carrying the map'
             adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
             sleep 5
             adb shell am start -n app.storycam/.MainActivity
@@ -637,6 +639,10 @@ jobs:
             mapburn-burned.png
             mapburn-original.mp4
             mapburn-burned.mp4
+            gallery-single.log
+            gallery-single.png
+            gallery-single-original.png
+            gallery-single.mp4
             longrec-*.png
             logcat-full.txt
             logcat-storycam.txt

@@ -200,16 +200,36 @@ Future<void> runCaptionJob({
         mapManifest: manifest,
       );
       checkCancelled();
-      // The burned file is the recorded video: save it to the
-      // gallery, exactly like the foreground burn does
-      // (main.dart _captionVideo). Without this the background
-      // burn's output lives only in the app cache and the gallery
-      // keeps showing the original — the map (and the captions)
-      // never appear on the recorded video. A save failure throws
-      // into the job's catch below, so the job fails honestly
-      // instead of reporting success for a video nobody can see.
-      await Gal.putVideo(output, album: 'StoryCam'); // lever 54
-      logStage('burned video saved to gallery');
+      // Issue #284: the take must reach the gallery exactly once,
+      // as the burned video. _stop already saved the raw take at
+      // record time (save-first, issue #87), so inserting the burn
+      // as a second video — the pre-#284 behavior — made every
+      // recording appear twice: first without the map, then with
+      // it. The worker instead delivers the burn by REPLACING the
+      // raw take's gallery row content with the burned bytes (same
+      // row, same name), or by inserting it when the take has no
+      // row (fixture jobs, row deleted mid-job). Only when native
+      // delivery reports failure does the runner fall back to
+      // inserting the burned file itself: a duplicate in that
+      // degraded case beats a burn that never reaches the gallery.
+      // A fallback failure throws into the job's catch below, so
+      // the job fails honestly instead of reporting success for a
+      // video nobody can see.
+      String? delivery;
+      try {
+        delivery = await channel.invokeMethod<String>('deliverBurned', {
+          'mp4': mp4,
+          'output': output,
+        });
+      } catch (_) {
+        delivery = null; // Channel/native failure: fall back below.
+      }
+      if (delivery == 'replaced' || delivery == 'inserted') {
+        logStage('burned video delivered to gallery ($delivery)');
+      } else {
+        await Gal.putVideo(output, album: 'StoryCam'); // lever 54
+        logStage('burned video saved to gallery (fallback insert)');
+      }
       if (manifest != null) {
         debugPrint('[MAPBURN] DONE original=$mp4 burned=$output '
             'mapFrames=${manifest.frames.length} words=${words.length}');

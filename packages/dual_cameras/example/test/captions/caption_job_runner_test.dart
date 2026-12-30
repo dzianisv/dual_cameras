@@ -118,6 +118,11 @@ void main() {
   late List<String> galSaved;
   late List<Object?> galAlbums;
   bool galFailPutVideo = false;
+  // Issue #284: the worker delivers the burn natively (replace /
+  // insert) when the runner calls `deliverBurned`; the mock answers
+  // this verdict. 'failed' (or a throw) sends the runner down its
+  // Gal fallback insert — the gal mock above then decides.
+  String fakeDelivery = 'replaced';
 
   setUp(() {
     Analytics.resetForTest();
@@ -125,11 +130,13 @@ void main() {
     galSaved = [];
     galAlbums = [];
     galFailPutVideo = false;
+    fakeDelivery = 'replaced';
     // Mock the `gal` channel (MethodChannelGal): `requestPermission`
-    // grants, `putVideo` records the saved path. The background
-    // runner must save every burn to the gallery (issue #49 flip
-    // fix) — without the mock, `flutter test` has no Gal plugin
-    // and every burn leg would throw MissingPluginException.
+    // grants, `putVideo` records the saved path. Since issue #284
+    // the runner only touches Gal on its delivery fallback (native
+    // delivery reported failure) — without the mock, `flutter test`
+    // has no Gal plugin and a fallback leg would throw
+    // MissingPluginException.
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(const MethodChannel('gal'), (call) async {
       if (call.method == 'requestPermission') return true;
@@ -183,6 +190,7 @@ void main() {
           ...readyArgs,
         };
       }
+      if (call.method == 'deliverBurned') return fakeDelivery;
       return null;
     });
     addTearDown(() => TestDefaultBinaryMessengerBinding
@@ -261,9 +269,15 @@ void main() {
     expect(calls.last.method, 'complete');
     expect(calls.last.arguments['path'], '/tmp/fake-captioned.mp4');
     expect(calls.last.arguments['noSpeech'], isFalse);
-    // Issue #49 flip fix: the burn is saved to the gallery.
-    expect(galSaved, ['/tmp/fake-captioned.mp4']);
-    expect(galAlbums, ['StoryCam']); // lever 54: branded album
+    // Issue #284: the burn is delivered by the worker replacing
+    // the raw take's gallery row — the runner must NOT insert a
+    // second gallery video itself.
+    final deliver =
+        calls.where((call) => call.method == 'deliverBurned').toList();
+    expect(deliver, hasLength(1));
+    expect(deliver.single.arguments['mp4'], '/tmp/story.mp4');
+    expect(deliver.single.arguments['output'], '/tmp/fake-captioned.mp4');
+    expect(galSaved, isEmpty);
   });
 
   test('background job emits nothing without a key', () async {
@@ -354,9 +368,12 @@ void main() {
     expect(calls.last.arguments['noSpeech'], isFalse);
     expect(calls.last.arguments['mapOnly'], isTrue);
     expect(seen.where((event) => event.$1 == 'captions_done'), isEmpty);
-    // Issue #49 flip fix: the map-only burn is saved to the gallery
-    // too — that is the recorded video the map was missing from.
-    expect(galSaved, ['/tmp/fake-captioned.mp4']);
+    // Issue #284: the map-only burn is delivered like every burn —
+    // the worker replaces the take's gallery row with it, so the
+    // recorded video carries the map and stays a single video.
+    expect(
+        calls.where((call) => call.method == 'deliverBurned'), hasLength(1));
+    expect(galSaved, isEmpty);
     expect(dir.existsSync(), isTrue,
         reason: 'runner leaves the frames dir for native deletion '
             'after the complete write persists (Finding 1)');
@@ -508,11 +525,14 @@ void main() {
         reason: 'no burn attempted without its snapshots');
   });
 
-  test('gallery save failure fails the job instead of reporting success',
+  test('gallery delivery failure fails the job instead of reporting success',
       () async {
-    // Issue #49 flip fix: a burn whose gallery save fails must
-    // settle failed — reporting success for a video that lives
-    // only in the app cache is the original bug.
+    // Issue #49 flip fix, #284 shape: a burn whose gallery delivery
+    // fails must settle failed — reporting success for a video that
+    // lives only in the app cache is the original bug. Native
+    // delivery reports 'failed' AND the runner's Gal fallback
+    // insert throws: nothing reached the gallery.
+    fakeDelivery = 'failed';
     galFailPutVideo = true;
     final calls = await runFakeJob();
     expect(calls.last.method, 'failed');
@@ -520,8 +540,9 @@ void main() {
     expect(galSaved, isEmpty);
   });
 
-  test('map-only gallery save failure reports mapOnly=true', () async {
+  test('map-only gallery delivery failure reports mapOnly=true', () async {
     final (dir, manifestJson) = mapManifestFixture();
+    fakeDelivery = 'failed';
     galFailPutVideo = true;
     final calls = await runFakeJob(
       readyArgs: {'captionsOn': false, 'mapManifest': manifestJson},
@@ -530,5 +551,17 @@ void main() {
     expect(calls.last.arguments['mapOnly'], isTrue);
     expect(dir.existsSync(), isTrue,
         reason: 'failed job keeps its frames dir for Retry');
+  });
+
+  test('native delivery failure falls back to the Gal insert', () async {
+    // Issue #284: when the worker cannot deliver natively, the
+    // runner inserts the burned file itself (the pre-#284 route),
+    // so the burn still reaches the gallery and the job completes.
+    fakeDelivery = 'failed';
+    final calls = await runFakeJob();
+    expect(calls.last.method, 'complete');
+    expect(calls.last.arguments['noSpeech'], isFalse);
+    expect(galSaved, ['/tmp/fake-captioned.mp4']);
+    expect(galAlbums, ['StoryCam']); // lever 54: branded album
   });
 }
