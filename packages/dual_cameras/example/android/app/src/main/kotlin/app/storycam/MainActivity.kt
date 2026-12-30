@@ -74,6 +74,15 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
             UpdateChannel.EVENTS_NAME,
         ).setStreamHandler(UpdateChannel.streamHandler)
+        // Play install-referrer attribution (lever 73): read once by
+        // Analytics on Play installs; applicationContext only, the
+        // client binds to the Play Store service.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            InstallReferrerChannel.NAME,
+        ).setMethodCallHandler { call, result ->
+            InstallReferrerChannel.handle(applicationContext, call, result)
+        }
         // Test-only probe for the camera-flow instrumentation test
         // (issue #79, Track B step 2): MediaStore query + screenshot
         // save. No product code calls this channel.
@@ -106,6 +115,9 @@ class MainActivity : FlutterActivity() {
         // Lever 63: unregister the Play install-state listener and drop
         // pending update callbacks before the engine goes away.
         UpdateChannel.detach()
+        // Lever 73: end any in-flight install-referrer connection and
+        // drop its pending results before the engine goes away.
+        InstallReferrerChannel.detach()
         super.cleanUpFlutterEngine(flutterEngine)
     }
 }

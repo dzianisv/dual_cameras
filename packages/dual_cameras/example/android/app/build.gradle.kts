@@ -127,6 +127,11 @@ dependencies {
     // is the whole integration. The -ktx artifact is not needed (plain
     // Task listeners, no coroutines).
     implementation("com.google.android.play:app-update:2.1.0")
+    // Play install-referrer attribution (lever 73): the official
+    // Install Referrer library, pure Java/Kotlin AAR (no native libs,
+    // no 16 KB page-size surface). No pub dependency —
+    // InstallReferrerChannel.kt is the whole integration.
+    implementation("com.android.installreferrer:installreferrer:2.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:runner:1.6.2")
