@@ -3579,9 +3579,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // Location chip (issue #294): always on the record screen,
           // under the title — the state (on / off / turn on location)
           // and the enable action in one visible place.
+          // No place name on the chip: the name renders exactly once,
+          // in the place pill under the map circle below.
           locationChip: LocationChip(
             state: _locationChipState,
-            placeName: _placeName,
             onTap: (_busy || value.isRecording) ? null : _onLocationChipTap,
           ),
           mapCircle: _settings.mapVisible && _locationGranted
