@@ -118,7 +118,7 @@ def main():
         ca_certs="/etc/ssl/certs/ca-certificates.crt"))
 
     dev = urllib.parse.quote(args.developer_id, safe="")
-    status, payload = call(http, "GET", f"{BASE}/developers/{dev}/users")
+    status, payload = call(http, "GET", f"{BASE}/developers/{dev}/users?page_size=-1")
     if status != 200:
         print("users.list failed; the API route cannot even read "
               "permissions with these credentials.")
@@ -162,7 +162,7 @@ def main():
         print("grant write failed; exact API error above.")
         sys.exit(3)
 
-    status, payload = call(http, "GET", f"{BASE}/developers/{dev}/users")
+    status, payload = call(http, "GET", f"{BASE}/developers/{dev}/users?page_size=-1")
     if status == 200 and has_reply_permission(
             find_self(payload, email), args.package):
         print(f"{REPLY_PERM} granted and read back for {args.package}")
