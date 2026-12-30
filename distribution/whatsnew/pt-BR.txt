@@ -1,3 +1,3 @@
 StoryCam — gravador com câmera frontal e traseira
-- Corrigido: uma gravação com o mapa ativado agora salva UM único vídeo — com o mapa já incluído (antes o mapa chegava como um segundo vídeo).
-- As legendas automáticas agora ficam desativadas por padrão; ative quando quiser em Configurações.
+- Novo: uma barra de progresso para o processamento de vídeo — quando o mapa e as legendas são adicionados após uma gravação, acompanhe o progresso na notificação e no app até concluir.
+- A mesma gravação dupla frontal e traseira, filtros e legendas offline em russo e inglês.
