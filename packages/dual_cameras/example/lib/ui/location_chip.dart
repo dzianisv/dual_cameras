@@ -59,7 +59,7 @@ class LocationChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final needs = state == LocationChipState.needsPermission;
     final background =
-        needs ? const Color(0xFFFFD23E) : Colors.black.withOpacity(0.55);
+        needs ? const Color(0xFFFFD23E) : Colors.black.withValues(alpha: 0.55);
     final foreground = needs ? const Color(0xFF111111) : Colors.white;
     final icon = switch (state) {
       LocationChipState.on => Icons.location_on,
@@ -153,7 +153,7 @@ class MapOffPlaceholder extends StatelessWidget {
                 height: 120,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.black.withOpacity(0.45),
+                  color: Colors.black.withValues(alpha: 0.45),
                   border: Border.all(color: Colors.white, width: 2),
                 ),
                 child: const Column(
