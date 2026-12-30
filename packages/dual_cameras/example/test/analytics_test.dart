@@ -301,8 +301,8 @@ void main() {
       await tester.tap(find.byTooltip('Start recording'));
       await tester.pumpAndSettle();
       expect(eventsNamed('record_started'), hasLength(1));
-      // Issue #139: captions are on by default.
-      expect(seen.last.$2['captions_on'], isTrue);
+      // Issue #285: captions are off by default.
+      expect(seen.last.$2['captions_on'], isFalse);
       expect(seen.last.$2['caption_language'], 'auto');
 
       await tester.tap(find.byTooltip('Stop recording'));

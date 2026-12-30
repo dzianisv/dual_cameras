@@ -479,17 +479,16 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   /// 4K offer: true only when the device probe passes (see _start).
   bool _supports4k = false;
 
-  // Auto-captions (v0.2.0): on-device STT + karaoke burn-in. ON by
-  // default and persisted in CameraSettings (issue #139): the model
-  // download already runs at startup and the original is always saved
-  // before captions burn, so the first session shows the feature at
-  // zero extra cost. The field starts at the first-run value (true);
-  // the settings load in initState applies a stored value, and the
-  // camera auto-init awaits that load, so a stored off lands before
-  // any recording can start. Caption processing state lives in a
-  // system notification (v0.5.3), never as in-app text: there is no
-  // _captionStatus anymore.
-  bool _captions = true;
+  // Auto-captions (v0.2.0): on-device STT + karaoke burn-in. OFF by
+  // default (issue #285; the #139 default was ON) and persisted in
+  // CameraSettings: a fresh install records plain video until the
+  // user turns captions on. The field starts at the first-run value
+  // (false); the settings load in initState applies a stored value,
+  // and the camera auto-init awaits that load, so a stored value
+  // lands before any recording can start. Caption processing state
+  // lives in a system notification (v0.5.3), never as in-app text:
+  // there is no _captionStatus anymore.
+  bool _captions = false;
   String? _captionedFile;
   // Issue #49 (N-G): the map-only burn's output. The map-only pass must
   // not take the caption label, so it gets its own twin fields: Delete
@@ -954,13 +953,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   }
 
   /// Request POST_NOTIFICATIONS once per session on the background
-  /// path (Stage 4 Finding 5). Captions default ON, so the toggle-on
-  /// request alone never fires for a fresh install — the pre-flip
+  /// path (Stage 4 Finding 5). The toggle-on path requests too, but
+  /// a job can also be enqueued in a session where the toggle was
+  /// never touched (a stored captions-on from an earlier install),
+  /// so the first enqueue requests as well — the pre-flip
   /// foreground notifier requested at first use, and the background
-  /// path mirrors that at the first enqueue. A denial (or a request
-  /// failure) never blocks a job: jobs still run and the in-app
-  /// cards still show progress; only the toggle-on path surfaces
-  /// the error.
+  /// path mirrors that. A denial (or a request failure) never
+  /// blocks a job: jobs still run and the in-app cards still show
+  /// progress; only the toggle-on path surfaces the error.
   Future<void> _ensureBackgroundNotificationPermission(
       {bool surfaceError = false}) async {
     if (!_usesBackgroundJobs || _notificationPermissionRequested) return;
