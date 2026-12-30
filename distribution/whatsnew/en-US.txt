@@ -1,3 +1,3 @@
 StoryCam — front and back camera recorder
-- Maintenance release — same StoryCam, refreshed store listing.
-- Same dual front+back recording, filters, and offline Russian/English captions.
+- Fixed: a recording with the map on now saves ONE video — with the map already in it (before, the map arrived as a second video).
+- Auto-captions are now off by default; turn them on any time in Settings.

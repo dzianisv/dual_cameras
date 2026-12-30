@@ -1,3 +1,3 @@
 StoryCam — perekam kamera depan dan belakang
-- Rilis pemeliharaan — StoryCam yang sama, tampilan halaman toko diperbarui.
-- Rekaman dua kamera sekaligus yang sama, filter, dan teks offline dalam bahasa Rusia dan Inggris.
+- Diperbaiki: rekaman dengan peta aktif kini tersimpan sebagai SATU video — petanya sudah termasuk di dalamnya (sebelumnya peta datang sebagai video kedua).
+- Teks otomatis kini nonaktif secara default; aktifkan kapan saja di Pengaturan.
