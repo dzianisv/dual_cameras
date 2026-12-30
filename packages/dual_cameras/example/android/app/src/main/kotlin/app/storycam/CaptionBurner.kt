@@ -39,6 +39,13 @@ object CaptionBurner {
      *   a full CPU decode-draw-re-encode to AVC). When [mapManifestJson]
      *   is null the existing captions-only path runs, unchanged; when
      *   [wordsJson] is "[]" it is a map-only pass.
+     * @param onProgress real burn progress (issue #291): invoked with
+     *   the fraction of the source timeline burned so far — the
+     *   current frame's PTS over the source duration — throttled to
+     *   whole-percent changes, and once with exactly 1.0 when the
+     *   burn completes. Never invoked when the source carries no
+     *   duration: no duration, no fabricated percent. Invoked on the
+     *   burn thread; the caller marshals to wherever it needs it.
      * @return absolute path of the burned .mp4.
      */
     fun burn(
@@ -46,6 +53,7 @@ object CaptionBurner {
         wordsJson: String,
         mapManifestJson: String?,
         outPath: String,
+        onProgress: ((Double) -> Unit)? = null,
     ): String {
         val words = parseWords(wordsJson)
         val mapFrames = MapRenderer.parseManifest(mapManifestJson)
@@ -71,6 +79,27 @@ object CaptionBurner {
         // Hoisted so the catch below can name the mime in the stall
         // abort even when setup failed before the loop started.
         var mime = ""
+        // Burn progress (issue #291): the source duration, read from
+        // the track format once setup reaches it, and the last
+        // whole percent reported. The frame block below is the only
+        // reporter, and it runs on this thread, so plain vars do.
+        var durationUs = 0L
+        var lastBurnPercent = -1
+        fun reportBurnProgress(ptsUs: Long) {
+            if (onProgress == null || durationUs <= 0L) return
+            val percent = (ptsUs * 100 / durationUs).toInt()
+                .coerceIn(0, 100)
+            if (percent == lastBurnPercent) return
+            lastBurnPercent = percent
+            if (percent % 10 == 0) {
+                Log.i(TAG, "burn progress $percent%")
+            }
+            try {
+                onProgress(percent / 100.0)
+            } catch (_: Throwable) {
+                // A progress sink must never fail the burn.
+            }
+        }
         // Atomic: the watchdog thread reads the count for its stall
         // message while the burn loop increments it.
         val framesBurned = AtomicInteger(0)
@@ -103,6 +132,11 @@ object CaptionBurner {
             val frameRate = if (srcFormat.containsKey(MediaFormat.KEY_FRAME_RATE))
                 srcFormat.getInteger(MediaFormat.KEY_FRAME_RATE) else 30
             mime = srcFormat.getString(MediaFormat.KEY_MIME)!!
+            // Burn progress denominator (issue #291). Absent on
+            // some containers; reportBurnProgress stays silent then.
+            if (srcFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                durationUs = srcFormat.getLong(MediaFormat.KEY_DURATION)
+            }
             Log.i(TAG, "input mime=$mime ${w}x$h fps=$frameRate")
             // Audio passthrough, extracted up-front (short clips; ~1-2 MB).
             val audioSamples = extractAudioSamples(mp4Path)
@@ -341,6 +375,7 @@ object CaptionBurner {
                                     val tSec = ptsUs / 1_000_000.0
                                     val burned = framesBurned.incrementAndGet()
                                     markProgress() // frame burned
+                                    reportBurnProgress(ptsUs)
                                     // Progress heartbeat: the burn is two
                                     // full-frame per-pixel Kotlin loops +
                                     // software encode per frame, so a 15 s
@@ -452,6 +487,10 @@ object CaptionBurner {
             try { bitmapToClean?.recycle() } catch (_: Throwable) {}
             MapRenderer.reset()
         }
+        // Terminal progress (issue #291): the last frame's PTS sits
+        // below the duration, so report the full duration to land
+        // the fraction on exactly 1.0 for a completed burn.
+        reportBurnProgress(durationUs)
         Log.i(TAG, "done: $outPath ($framesBurned frames)")
         return outPath
     }

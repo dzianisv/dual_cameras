@@ -2764,10 +2764,29 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       }
       if (!mounted || _captionAborted(generation)) return;
       inBurn = true;
+      var lastBurnPercent = -1;
       final burned = await _captionPipeline.burnCaptions(
         mp4Path: mp4,
         words: words,
         mapManifest: mapManifest,
+        onProgress: (fraction) {
+          // Real burn progress (issue #291): the native burner
+          // reports frame PTS / source duration while it encodes —
+          // feed the progress notification, whole-percent throttled
+          // as the notifier contract requires of its caller. Before
+          // this the notification sat at the burn stage's base for
+          // the whole encode.
+          final percent = (fraction * 100).floor();
+          if (percent == lastBurnPercent) return;
+          lastBurnPercent = percent;
+          if (!mounted || _captionAborted(generation)) return;
+          if (hasCaptions) {
+            unawaited(_captionNotifier.showProgress(
+                CaptionStage.burning, fraction));
+          } else {
+            unawaited(_captionNotifier.showMapProgress(fraction));
+          }
+        },
       );
       if (!mounted || _captionAborted(generation)) return;
       await Gal.putVideo(burned, album: 'StoryCam');

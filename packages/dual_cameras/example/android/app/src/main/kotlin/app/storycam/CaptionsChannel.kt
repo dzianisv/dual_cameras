@@ -18,7 +18,9 @@ import java.util.concurrent.Executors
  *   absolute path of the burned .mp4 (`words` = JSON array of
  *   {"text","start","end"} in seconds; `mapManifest` = issue #49
  *   map manifest JSON, or absent/null when the map was off — a
- *   map-only pass sends `words` = "[]"). Lever 52: when the source
+ *   map-only pass sends `words` = "[]"). While the burn runs, real
+ *   progress goes back to Dart as `burnProgress {fraction}` calls
+ *   on the same channel (issue #291). Lever 52: when the source
  *   carries the app's branded `StoryCam_*` name, the output derives
  *   from its stem plus `_captions`/`_map`, so the gallery copy is
  *   attributable and honestly labeled; other sources keep the
@@ -49,7 +51,18 @@ object CaptionsChannel {
     // Context, not Activity: the only use is cacheDir, and the
     // headless caption-job worker registers this handler on its own
     // engine with the application context (CaptionJobWorker).
-    fun handle(context: Context, call: MethodCall, result: MethodChannel.Result) {
+    //
+    // [channel] is the registration's own MethodChannel: while a
+    // burn is in flight the burner reports real progress (issue
+    // #291) and it goes back to Dart as `burnProgress` calls on this
+    // channel. Nullable so a registration without a channel keeps
+    // working — it just gets no progress callbacks.
+    fun handle(
+        context: Context,
+        call: MethodCall,
+        result: MethodChannel.Result,
+        channel: MethodChannel? = null,
+    ) {
         when (call.method) {
             "extractAudio" -> runBg(result) {
                 val mp4 = call.argument<String>("mp4")
@@ -75,7 +88,20 @@ object CaptionsChannel {
                     File(context.cacheDir,
                         "cap_${System.nanoTime()}_captioned.mp4")
                 }.absolutePath
-                CaptionBurner.burn(mp4, words, mapManifest, out)
+                CaptionBurner.burn(mp4, words, mapManifest, out) { fraction ->
+                    // Burn progress (issue #291): forward to Dart
+                    // on the captions channel. Channel calls must
+                    // land on the main thread; a progress failure
+                    // must never fail the burn.
+                    if (channel != null) {
+                        mainHandler.post {
+                            try {
+                                channel.invokeMethod("burnProgress", fraction)
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
+                }
             }
             else -> result.notImplemented()
         }
