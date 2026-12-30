@@ -1,0 +1,37 @@
+name: Play reply permission
+
+# Probe or grant the Play Console "Reply to reviews" permission
+# for the repo service account via the Android Publisher API
+# users/grants endpoints (tools/play_reply_permission.py).
+# Manual dispatch only. Inputs reach the script through env
+# vars, never shell interpolation.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe (read only) or grant (add CAN_REPLY_TO_REVIEWS)"
+        required: true
+        default: "probe"
+
+permissions:
+  contents: read
+
+jobs:
+  permission:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Install Google API client
+        run: python3 -m pip install --quiet google-api-python-client google-auth
+
+      - name: Probe or grant reply permission
+        env:
+          PLAY_STORE_SERVICE_ACCOUNT_JSON: ${{ secrets.PLAY_STORE_SERVICE_ACCOUNT_JSON }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 tools/play_reply_permission.py "$MODE" \
+            --developer-id 8842655543970815326 \
+            --package app.storycam
