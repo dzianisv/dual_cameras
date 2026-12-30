@@ -1,3 +1,3 @@
 StoryCam — Recorder für Front- und Rückkamera
-- Behoben: Das fertige Video ersetzt nach der Verarbeitung jetzt zuverlässig das Original in Ihrer Galerie — kein Duplikat und kein falsches Video bleibt zurück.
+- Neu: Der Standort lässt sich jetzt leicht einschalten — tippen Sie auf den Standort-Chip auf dem Aufnahmebildschirm. Wenn der Standort aus ist, zeigt der Kartenbereich das an, statt still nichts zu zeigen.
 - Weiterhin gleichzeitige Aufnahme mit Front- und Rückkamera, Filter und Offline-Untertitel auf Russisch und Englisch.

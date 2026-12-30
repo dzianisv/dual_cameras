@@ -1,3 +1,3 @@
 StoryCam — gravador com câmera frontal e traseira
-- Corrigido: o vídeo finalizado agora substitui de forma confiável o original na sua galeria após o processamento — sem duplicados ou vídeos errados.
+- Novo: agora é fácil ativar a localização — toque no chip de localização na tela de gravação. Se a localização estiver desligada, o espaço do mapa avisa em vez de ficar vazio em silêncio.
 - A mesma gravação dupla frontal e traseira, filtros e legendas offline em russo e inglês.

@@ -1,3 +1,3 @@
 StoryCam — perekam kamera depan dan belakang
-- Diperbaiki: video yang selesai kini dengan andal menggantikan video asli di galeri Anda setelah pemrosesan — tidak ada duplikat atau video yang salah tertinggal.
+- Baru: lokasi kini mudah dinyalakan — ketuk chip lokasi di layar rekam. Jika lokasi mati, slot peta akan menyatakannya, bukan diam-diam kosong.
 - Tetap perekaman ganda depan dan belakang, filter, dan teks offline Rusia/Inggris.

@@ -173,7 +173,7 @@ jobs:
           echo "AAB OK: app.storycam + arm64-v8a, $(du -h "$AAB" | cut -f1)"
 
       # APK asset name is storycam-<version>-arm64.apk (versionName from
-      # pubspec.yaml). The static paths below name 0.5.33 literally — on a
+      # pubspec.yaml). The static paths below name 0.5.34 literally — on a
       # version bump, update them here, in the release files list, and in
       # website/latest.html, exactly as the release checklist already does.
       - name: Prepare APK artifact
@@ -191,9 +191,9 @@ jobs:
       - name: Upload StoryCam APK
         uses: actions/upload-artifact@v4
         with:
-          name: storycam-0.5.33-arm64-${{ github.sha }}
+          name: storycam-0.5.34-arm64-${{ github.sha }}
           path: |
-            packages/dual_cameras/example/storycam-0.5.33-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.34-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/storycam-play-release.aab
             packages/dual_cameras/example/SHA256SUMS.aab
@@ -212,23 +212,41 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            packages/dual_cameras/example/storycam-0.5.33-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.34-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/build-info.txt
           body: |
-            StoryCam 0.5.33 is a dual camera recorder. This release fixes gallery delivery after processing: the finished video now reliably replaces the original in your gallery, without picking the wrong video, blocking the app while it copies, or leaving a corrupt file if saving fails.
+            StoryCam 0.5.34 is a dual camera recorder. This release makes location easy to turn on: a location chip on the record screen shows whether location is on, off, or still needs permission, and the system permission is asked at the moment you tap — no more hunting through Settings. If location is off, the map slot now says so in place instead of silently showing nothing.
 
-            ## What's new in 0.5.33
+            ## What's new in 0.5.34
 
-            - Gallery fix: the finished video now reliably replaces the original in your gallery after processing — no duplicate or wrong video left behind.
+            - Location UX: turn location on from the record-screen chip (the Settings switch "Place & map on videos" is the same single switch); a denied permission routes to the system settings and the grant is picked up when you return.
             - Same dual front+back recording, filters, and offline Russian/English captions.
+
+            ### Location UX (issue #294) — emulator captures
+
+            Record screen, location off — the chip and the map slot say so:
+
+            ![Location off](https://github.com/dzianisv/dual_cameras/blob/v0.5.34/docs/smoke-screenshots/v0.5.34/locux-record-off.png?raw=true)
+
+            The system permission ask, fired by the chip tap:
+
+            ![Permission ask](https://github.com/dzianisv/dual_cameras/blob/v0.5.34/docs/smoke-screenshots/v0.5.34/locux-permission.png?raw=true)
+
+            Granted — chip reads "Location on", the map circle is live:
+
+            ![Location on](https://github.com/dzianisv/dual_cameras/blob/v0.5.34/docs/smoke-screenshots/v0.5.34/locux-record-on.png?raw=true)
+
+            The same switch in Settings ("Place & map on videos"):
+
+            ![Settings switch](https://github.com/dzianisv/dual_cameras/blob/v0.5.34/docs/smoke-screenshots/v0.5.34/locux-settings.png?raw=true)
 
             ## StoryCam ${{ github.ref_name }}
 
             StoryCam records dual front+back portrait video in one take, with live filters and exposure controls. It adds on-device captions in Russian and English only, with an Auto/Russian/English language setting.
 
             ### Install
-            1. Download `storycam-0.5.33-arm64.apk` below.
+            1. Download `storycam-0.5.34-arm64.apk` below.
             2. Sideload it (allow "install unknown apps" when prompted).
             3. Open StoryCam and grant Camera and Microphone.
 
