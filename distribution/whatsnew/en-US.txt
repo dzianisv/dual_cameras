@@ -1,3 +1,3 @@
 StoryCam — front and back camera recorder
-- New: a progress bar for video processing — when the map and captions are added after a recording, watch the progress in the notification and in the app until it is done.
+- Fixed: the finished video now reliably replaces the original in your gallery after processing — no duplicate or wrong video left behind.
 - Same dual front+back recording, filters, and offline Russian/English captions.
