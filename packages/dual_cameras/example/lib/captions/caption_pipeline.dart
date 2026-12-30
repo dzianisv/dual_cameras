@@ -27,29 +27,51 @@ class CaptionPipeline {
   /// when [mapManifest] is present, the map circle too (issue #49, one
   /// pass: map first, then captions). Returns the burned mp4 path. The
   /// original file is left untouched.
+  ///
+  /// [onProgress] (issue #291): while the burn runs, the native
+  /// burner reports the real fraction burned (frame PTS / source
+  /// duration) back on this channel as `burnProgress` calls,
+  /// throttled natively to whole-percent changes, ending at exactly
+  /// 1.0 on success. A source with no duration reports nothing —
+  /// no fabricated percent.
   Future<String> burnCaptions({
     required String mp4Path,
     required List<CaptionWord> words,
     MapBurnManifest? mapManifest,
+    void Function(double fraction)? onProgress,
   }) async {
     final wordsJson = jsonEncode(words.map((w) => w.toJson()).toList());
-    final out = await _channel.invokeMethod<String>(
-      'burnCaptions',
-      {
-        'mp4': mp4Path,
-        'words': wordsJson,
-        // Lever 52: honest burned-file name suffix — a map-only
-        // burn (no words) must not land in the gallery labeled
-        // as captioned (N-G parity with the notifications).
-        'outputSuffix': words.isNotEmpty ? 'captions' : 'map',
-        'mapManifest':
-            mapManifest == null ? null : jsonEncode(mapManifest.toJson()),
-      },
-    );
-    if (out == null || out.isEmpty) {
-      throw StateError('burnCaptions returned no path');
+    if (onProgress != null) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'burnProgress') {
+          final fraction = (call.arguments as num?)?.toDouble();
+          if (fraction != null) {
+            onProgress(fraction.clamp(0.0, 1.0).toDouble());
+          }
+        }
+      });
     }
-    return out;
+    try {
+      final out = await _channel.invokeMethod<String>(
+        'burnCaptions',
+        {
+          'mp4': mp4Path,
+          'words': wordsJson,
+          // Lever 52: honest burned-file name suffix — a map-only
+          // burn (no words) must not land in the gallery labeled
+          // as captioned (N-G parity with the notifications).
+          'outputSuffix': words.isNotEmpty ? 'captions' : 'map',
+          'mapManifest':
+              mapManifest == null ? null : jsonEncode(mapManifest.toJson()),
+        },
+      );
+      if (out == null || out.isEmpty) {
+        throw StateError('burnCaptions returned no path');
+      }
+      return out;
+    } finally {
+      if (onProgress != null) _channel.setMethodCallHandler(null);
+    }
   }
 }
 

@@ -97,6 +97,7 @@ class FakePipeline extends CaptionPipeline {
     required String mp4Path,
     required List<CaptionWord> words,
     MapBurnManifest? mapManifest,
+    void Function(double fraction)? onProgress,
   }) async {
     burns.add((words, mapManifest));
     burnFramesPresent.add(mapManifest != null &&

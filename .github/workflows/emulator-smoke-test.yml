@@ -351,6 +351,8 @@ jobs:
             echo 'map burn (issue #49): burned video carries the map top-left'
             python3 tools/gallery_single_check.py --rec-start-file /tmp/smoke-rec-start.txt || (echo 'SINGLE GALLERY VIDEO FAILED (issue #284): see gallery-single.log'; exit 1)
             echo 'single gallery video (issue #284): exactly one gallery video for the recording, carrying the map'
+            python3 tools/burn_progress_check.py || (echo 'BURN PROGRESS FAILED (issue #291): see burn-progress.log'; exit 1)
+            echo 'burn progress (issue #291): the progress bar moved during the burn and the job completed'
             adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
             sleep 5
             adb shell am start -n app.storycam/.MainActivity
@@ -640,6 +642,7 @@ jobs:
             mapburn-original.mp4
             mapburn-burned.mp4
             gallery-single.log
+            burn-progress.log
             gallery-single.png
             gallery-single-original.png
             gallery-single.mp4

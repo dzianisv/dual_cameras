@@ -23,11 +23,15 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(
+        val captionsChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             CaptionsChannel.NAME,
-        ).setMethodCallHandler { call, result ->
-            CaptionsChannel.handle(applicationContext, call, result)
+        )
+        captionsChannel.setMethodCallHandler { call, result ->
+            // The channel itself goes in so burn progress can flow
+            // back to Dart while a burn runs (issue #291).
+            CaptionsChannel.handle(
+                applicationContext, call, result, captionsChannel)
         }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,

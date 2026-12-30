@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -178,8 +179,9 @@ Future<void> runCaptionJob({
       final mapOnly = words.isEmpty;
       inBurn = true;
       burnMapOnly = mapOnly;
-      await progress(
-          mapOnly ? 'Adding map to video' : 'Adding captions to video', 75);
+      final burnStage =
+          mapOnly ? 'Adding map to video' : 'Adding captions to video';
+      await progress(burnStage, 75);
       if (manifest != null) {
         // Honest-failure guard (Stage 4 Finding 1c): a retry runs
         // the persisted manifest, whose frames dir may be gone
@@ -198,8 +200,18 @@ Future<void> runCaptionJob({
         mp4Path: mp4,
         words: words,
         mapManifest: manifest,
+        onProgress: (fraction) {
+          // Real burn progress (issue #291): the native burner
+          // reports frame PTS / source duration while it encodes.
+          // Map it onto 75-95 under the burn stage so the delivery
+          // below (97) and `complete` (100) stay distinct — before
+          // this, the bar sat at 75 for the whole burn, the longest
+          // phase of the job.
+          unawaited(progress(burnStage, 75 + (fraction * 20).floor()));
+        },
       );
       checkCancelled();
+      await progress('Saving to gallery', 97);
       // Issue #284: the take must reach the gallery exactly once,
       // as the burned video. _stop already saved the raw take at
       // record time (save-first, issue #87), so inserting the burn

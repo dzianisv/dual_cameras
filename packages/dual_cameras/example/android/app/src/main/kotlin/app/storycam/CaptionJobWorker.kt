@@ -36,7 +36,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - Dart calls `ready` -> native replies `{mp4, language, cancelled,
  *   captionsOn, mapManifest}`.
  * - Dart calls `progress {stage, progress}` -> record + foreground
- *   notification update.
+ *   notification update + WorkManager progress (setProgressAsync,
+ *   issue #291). During the burn the runner forwards the burner's
+ *   real per-frame fraction (frame PTS / source duration, relayed
+ *   by CaptionsChannel as `burnProgress`), mapped onto the burn
+ *   stage's 75-95 band, so the bar moves through the encode instead
+ *   of sitting at 75 until `complete`.
  * - Dart calls `deliverBurned {mp4, output}` after a successful burn
  *   -> [GalleryDelivery] replaces the raw take's gallery row content
  *   with the burned video (or inserts it when the take has no row),
@@ -62,6 +67,12 @@ class CaptionJobWorker(
 
     companion object {
         const val KEY_JOB_ID = "jobId"
+
+        // WorkManager progress keys (issue #291): the runner's
+        // stage/progress, published via setProgressAsync so the
+        // WorkInfo carries the same progress as the record.
+        const val KEY_STAGE = "stage"
+        const val KEY_PROGRESS = "progress"
         private const val TAG = "CaptionJobs"
 
         // How long a stop waits for the Dart runner to acknowledge
@@ -328,7 +339,11 @@ class CaptionJobWorker(
                 )
                 captionsChannel = captions
                 captions.setMethodCallHandler { call, result ->
-                    CaptionsChannel.handle(applicationContext, call, result)
+                    // The channel itself goes in so burn progress
+                    // can flow back to the runner while a burn runs
+                    // (issue #291).
+                    CaptionsChannel.handle(
+                        applicationContext, call, result, captions)
                 }
                 // Same reasoning for the storage preflight (#153):
                 // the runner's ModelManager probes free space before
@@ -522,6 +537,19 @@ class CaptionJobWorker(
                     // Fire-and-forget: the Dart runner already dedups
                     // to whole-percent changes, so this cannot spam.
                     setForegroundAsync(foregroundInfo(updated))
+                    // WorkManager progress (issue #291): the same
+                    // stage/progress the record carries, published
+                    // on the WorkInfo — before this, the work itself
+                    // reported no progress at all, only the record
+                    // and the notification moved.
+                    if (progress != null) {
+                        setProgressAsync(
+                            androidx.work.Data.Builder()
+                                .putString(KEY_STAGE, updated.stage)
+                                .putInt(KEY_PROGRESS, updated.progress)
+                                .build(),
+                        )
+                    }
                 }
                 result.success(null)
             }
