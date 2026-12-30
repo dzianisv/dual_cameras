@@ -875,7 +875,18 @@ jobs:
             sleep 3
             adb exec-out screencap -p > locux-settings.png
             dump_ok=0; for dump_attempt in 1 2 3 4; do adb shell rm -f /data/local/tmp/ui-locux.xml; rm -f ui-locux-sheet.xml; adb shell uiautomator dump /data/local/tmp/ui-locux.xml && adb pull /data/local/tmp/ui-locux.xml ui-locux-sheet.xml && test -s ui-locux-sheet.xml && dump_ok=1 && break; if [ "$dump_attempt" -lt 4 ]; then echo "LOCUX SHEET dump attempt $dump_attempt/4 failed - retrying dump only"; sleep 3; fi; done; [ "$dump_ok" -eq 1 ] || (echo 'LOCUX DUMP FAILED: uiautomator dump failed after 4 attempts (settings entry check)'; exit 1)
-            grep -q 'Place & map on videos' ui-locux-sheet.xml || (echo 'LOCUX FAILED: Settings sheet has no "Place & map on videos" switch'; exit 1)
+            # XML-ESCAPE RULE (run 52708595131): uiautomator dump
+            # escapes & as &amp;, so a raw grep for the literal
+            # 'Place & map on videos' can never match the dump —
+            # that run failed here although the sheet was open at
+            # the Map section with the switch on screen (Switch
+            # checked=true, bounds [20,290][300,390]). Parse the
+            # XML instead (ElementTree unescapes entities) and
+            # require an actual checked switch node carrying the
+            # label, reading ON after the grant — the same matcher
+            # the SHEET86 leg above uses for this switch, and
+            # stronger than the grep it replaces, not weaker.
+            python3 -c "import sys,xml.etree.ElementTree as ET; root=ET.parse('ui-locux-sheet.xml').getroot(); states=[n.get('checked') for n in root.iter('node') if ((n.get('text') or '').startswith('Place & map on videos') or (n.get('content-desc') or '').startswith('Place & map on videos')) and n.get('checked') is not None]; print('LOCUX Place & map on videos switch checked states in Settings:', states); sys.exit(0 if states and all(s=='true' for s in states) else 1)" || (echo 'LOCUX FAILED: Settings sheet has no "Place & map on videos" switch reading ON after the grant'; exit 1)
             echo 'LOCUX PASS: enable-location flow works from the record screen (issue #294)'
 
       - name: Upload location UX evidence
