@@ -1,3 +1,3 @@
 StoryCam — Recorder für Front- und Rückkamera
-- Behoben: Eine Aufnahme mit eingeschalteter Karte speichert jetzt EIN Video — mit der Karte bereits darin (vorher kam die Karte als zweites Video).
-- Automatische Untertitel sind jetzt standardmäßig aus; jederzeit in den Einstellungen einschaltbar.
+- Neu: ein Fortschrittsbalken für die Videoverarbeitung — wenn Karte und Untertitel nach einer Aufnahme hinzugefügt werden, sehen Sie den Fortschritt in der Benachrichtigung und in der App bis zur Fertigstellung.
+- Weiterhin gleichzeitige Aufnahme mit Front- und Rückkamera, Filter und Offline-Untertitel auf Russisch und Englisch.
