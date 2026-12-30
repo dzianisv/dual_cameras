@@ -1,3 +1,3 @@
 StoryCam — grabadora con cámara frontal y trasera
-- Nuevo: una barra de progreso para el procesamiento de video — cuando el mapa y los subtítulos se añaden tras una grabación, sigue el progreso en la notificación y en la app hasta que termine.
+- Corregido: el video terminado ahora reemplaza de forma fiable el original en tu galería tras el procesamiento, sin duplicados ni videos equivocados.
 - La misma grabación doble frontal y trasera, filtros y subtítulos sin conexión en ruso e inglés.

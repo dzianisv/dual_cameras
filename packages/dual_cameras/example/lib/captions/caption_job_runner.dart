@@ -62,7 +62,10 @@ Future<void> runCaptionJob({
   // isolate's init does not carry over — init here. With no key this is
   // a no-op (same contract as the foreground path): no init, no network,
   // no event. A failing init leaves the job unaffected.
-  await Analytics.init();
+  // Lever 73: the headless engine has no MainActivity channel
+  // registration and must never write referrer state — load the
+  // persisted campaign fields only, never resolve here.
+  await Analytics.init(resolveInstallReferrer: false);
   await _breadcrumb('analytics-init-done');
   const channel = CaptionJobs.channel;
   final modelManager = models ?? ModelManager();
