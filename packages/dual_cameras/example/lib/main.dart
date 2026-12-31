@@ -3574,8 +3574,12 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // slot silently — the placeholder below says the map is off
           // and offers the enable action in place (still no crash, no
           // repeated prompt).
-          // Issue #49: wrapped in a RepaintBoundary (stable State key,
-          // N-H) so the 2 fps snapshot tick can capture it for the burn.
+          // Issue #49: the 2 fps snapshot tick captures it for the
+          // burn through a RepaintBoundary (stable State key, N-H).
+          // Issue #302: that boundary wraps ONLY the circle, inside
+          // MapCircle (boundaryKey) — the place pill and attribution
+          // below the circle stay outside it, so the snapshot is
+          // square and the burned circle stays round.
           // Location chip (issue #294): always on the record screen,
           // under the title — the state (on / off / turn on location)
           // and the enable action in one visible place.
@@ -3586,20 +3590,21 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             onTap: (_busy || value.isRecording) ? null : _onLocationChipTap,
           ),
           mapCircle: _settings.mapVisible && _locationGranted
-              ? RepaintBoundary(
-                  key: _mapBoundaryKey,
-                  child: MapCircle(
-                    position: _position,
-                    headingDeg: _heading,
-                    mode: _settings.compassMode,
-                    zoom: _settings.mapZoom,
-                    placeName: _placeName,
-                    onZoomChanged: (z) =>
-                        _updateSettings(_settings.copyWith(mapZoom: z)),
-                    // No tile fetches under `flutter test` (hermetic; the
-                    // disc + dot + N arrow still render).
-                    showTiles: Platform.environment['FLUTTER_TEST'] != 'true',
-                  ),
+              ? MapCircle(
+                  position: _position,
+                  headingDeg: _heading,
+                  mode: _settings.compassMode,
+                  zoom: _settings.mapZoom,
+                  placeName: _placeName,
+                  onZoomChanged: (z) =>
+                      _updateSettings(_settings.copyWith(mapZoom: z)),
+                  // No tile fetches under `flutter test` (hermetic; the
+                  // disc + dot + N arrow still render).
+                  showTiles: Platform.environment['FLUTTER_TEST'] != 'true',
+                  // Issue #302: the snapshot boundary sits on the
+                  // circle inside MapCircle, not around the whole
+                  // column — see MapCircle.boundaryKey.
+                  boundaryKey: _mapBoundaryKey,
                 )
               : _settings.mapVisible
                   // Issue #294: the feature is on but location is

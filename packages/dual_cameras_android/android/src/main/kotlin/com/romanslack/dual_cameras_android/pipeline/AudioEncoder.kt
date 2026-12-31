@@ -20,6 +20,18 @@ import androidx.annotation.RequiresPermission
  * epoch — the SAME CLOCK_MONOTONIC base the GL thread uses to stamp video
  * frames — so the two tracks line up. PTS is clamped monotonic per track.
  *
+ * The anchor the PTS formula maps through MUST be latched in [begin],
+ * before the read loop starts (issue #302). It used to latch lazily at
+ * the first computePtsUs — i.e. after the first read() returned — and
+ * on the emulator HAL (smoke run 52879972726) the first timestamp then
+ * described a point +1.87 s after the epoch with framePosition ~0, so
+ * the WHOLE audio track landed shifted by the first-read delay: the
+ * file's head plays with the tracks offset by that much and its last
+ * ~2.5 s have no video frames at all — players hold the last frame
+ * frozen (the static tail). Latching in begin() — capture has just
+ * started, the first frames are in flight — pins the anchor to the
+ * epoch instead.
+ *
  * Setup is split in two so the epoch can be taken AFTER the expensive
  * part: [prepare] creates/configures/starts the codec and builds the
  * [AudioRecord] (no capture yet); [begin] receives the epoch, starts
@@ -110,7 +122,42 @@ class AudioEncoder(
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     fun begin(epochNanos: Long) {
         startNanos = epochNanos
-        record?.startRecording()
+        val rec = record ?: return
+        rec.startRecording()
+        // Latch the (framePosition, nanoTime) anchor NOW, before the
+        // read loop's first read() can delay it (issue #302 — see the
+        // class doc). Bounded spin on the caller's thread: capture
+        // has just started, so a healthy HAL answers within a few ms;
+        // the cap only bounds a HAL that never answers, and the
+        // fallback below still starts the track at ~0.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val deadlineNs = System.nanoTime() + 100_000_000L
+            val ts = AudioTimestamp()
+            var latched = false
+            while (System.nanoTime() < deadlineNs) {
+                if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) ==
+                    AudioRecord.SUCCESS
+                ) {
+                    anchorFrames = ts.framePosition
+                    anchorNanos = ts.nanoTime
+                    latched = true
+                    break
+                }
+                try {
+                    Thread.sleep(2)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+            if (!latched) {
+                // Frame-count clock from now: capture started within
+                // the last ~100 ms, so frame 0 maps to ~the epoch and
+                // the track still starts at ~0 instead of inheriting
+                // the first read's delay.
+                anchorFrames = 0
+                anchorNanos = System.nanoTime()
+            }
+        }
         running = true
         thread = Thread(::loop, "dcr-audio").apply { start() }
     }
@@ -156,6 +203,10 @@ class AudioEncoder(
                 AudioRecord.SUCCESS
             ) {
                 if (anchorFrames < 0) {
+                    // Safety net only: begin() latches the anchor
+                    // before the loop starts (issue #302). Reaching
+                    // this means begin() never ran its latch (the
+                    // pre-#302 lazy path, with its first-read delay).
                     anchorFrames = ts.framePosition
                     anchorNanos = ts.nanoTime
                 }
