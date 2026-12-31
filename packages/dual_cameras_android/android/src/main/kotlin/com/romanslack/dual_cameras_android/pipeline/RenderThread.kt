@@ -268,6 +268,13 @@ class RenderThread(
                 lastDistinctSubmitPtsUs = -1
                 videoSkippedBacklog = 0
                 recording = true
+                // Submit the current composite immediately (issue
+                // #302): waiting for the next back-camera frame made
+                // firstSubmitPts 102 ms on the emulator (gate
+                // <=100 ms); the preview composite is already the
+                // latest camera frame, so it is a legitimate first
+                // encoder frame at PTS ~0.
+                drawFrame()
             } catch (t: Throwable) {
                 Log.e(TAG, "startRecording failed; recording not started", t)
                 try { aenc?.stop() } catch (_: Throwable) {}
@@ -541,7 +548,10 @@ class RenderThread(
             // (preview still draws). An unbounded input-surface
             // queue drops tail frames inside the codec — smoke run
             // 52895041502 submitted 133, wrote 124, last submitted
-            // PTS 27.13 s vs file video end 25.50 s. Skipped frames
+            // PTS 27.13 s vs file video end 25.50 s. Backlog 7 (not
+            // 4): encoder warmup delays first output ~1 s, and a
+            // tighter cap starved submits into a 0.749 s PTS gap in
+            // the first 3 s (run 52897801596). Skipped frames
             // are counted, never submitted, so submitted==written
             // stays measurable by the gate.
             val backlog = videoSubmitted - (muxer?.consumedVideo ?: 0L)
@@ -641,6 +651,6 @@ class RenderThread(
     companion object {
         private const val MSG_DRAW = 1
         private const val TAG = "DualCam"
-        private const val MAX_ENCODER_BACKLOG = 4L
+        private const val MAX_ENCODER_BACKLOG = 7L
     }
 }

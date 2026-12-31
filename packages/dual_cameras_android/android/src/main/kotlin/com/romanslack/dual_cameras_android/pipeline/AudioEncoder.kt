@@ -131,9 +131,17 @@ class AudioEncoder(
             codec.start()
             setupWatchdog.markProgress() // start completed
 
+            // Buffer well above the read chunk (issue #302): with
+            // readSize*2 (85 ms) the HAL buffer overran during
+            // load stalls and frames vanished silently — retained
+            // duration fell 0.317 s short of wall over a 27 s take
+            // (run 52897801596, desync gate (b) margin 0.033 s).
+            // 32 KB (~341 ms) absorbs stalls; read() still returns
+            // per readSize chunk, so start latency is unchanged.
             val rec = AudioRecord(
                 MediaRecorder.AudioSource.CAMCORDER,
-                sampleRate, channelConfig, audioFormat, readSize * 2,
+                sampleRate, channelConfig, audioFormat,
+                maxOf(readSize * 8, 32_768),
             )
             record = rec
             rec.startRecording()
