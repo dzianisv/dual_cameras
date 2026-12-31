@@ -30,14 +30,19 @@ import androidx.annotation.RequiresPermission
  *    (framePosition, nanoTime): no better (+0.82 / +1.92 s, run
  *    52892536950) — that nanoTime is the HAL's own clock domain on
  *    the emulator, not System.nanoTime's.
- * What survives every HAL is a FIT: each read() return pairs the
- * cumulative frame counter with System.nanoTime(); the mapping
- * frame -> wall time is the line through the first and latest
- * pairs, its slope the HAL's measured rate. Read latency, burst
- * delivery and a fast/slow sample clock all cancel out of the
- * fit; on a healthy device the measured rate is the nominal one
- * and this reduces to the textbook formula. PTS is clamped
- * monotonic per track.
+ * What survives every HAL is a RATE FIT: each read() return pairs
+ * the cumulative frame counter with System.nanoTime(); the
+ * ns-per-frame rate is fitted through the first and latest pairs,
+ * and frame 0 is anchored at the epoch itself (capture starts in
+ * [begin], immediately after the epoch is taken). Read latency
+ * and burst delivery cancel out of the slope; on a healthy
+ * device the measured rate is the nominal one and this reduces
+ * to the textbook formula. And the tail is bounded by
+ * construction, not by clock quality: stop() receives a PTS
+ * ceiling = the last video frame RenderThread stamped (+100 ms)
+ * and drops every chunk starting past it — the file can never
+ * carry seconds of audio past the final picture, which is the
+ * frozen tail Den reported. PTS is clamped monotonic per track.
  *
  * Setup is split in two so the epoch can be taken AFTER the expensive
  * part: [prepare] creates/configures/starts the codec and builds the
@@ -72,14 +77,19 @@ class AudioEncoder(
     private val bufferInfo = MediaCodec.BufferInfo()
     private var lastPtsUs = -1L
 
-    // Wall-clock fit state (issue #302): (cumulative frames,
+    // Wall-clock rate-fit state (issue #302): (cumulative frames,
     // System.nanoTime) pairs from the first and latest read()
-    // returns; computePtsUs maps frames through their line.
+    // returns; their slope is the HAL's measured ns-per-frame.
     private var calFirstFrame = -1L
     private var calFirstWallNs = 0L
     private var calLastFrame = 0L
     private var calLastWallNs = 0L
     private var totalFramesRead = 0L
+
+    // Stop ceiling (issue #302): set by stop() before the loop
+    // winds down; chunks starting at/past it are dropped, so the
+    // audio track never extends past the last video frame.
+    @Volatile private var ptsCeilingUs = Long.MAX_VALUE
 
     /**
      * Expensive setup half: configure/start the codec and build the
@@ -152,8 +162,13 @@ class AudioEncoder(
             // and exit the loop quietly instead; the recording
             // ends, the app does not.
             try {
-                queueInput(pcm, read, ptsUs, endOfStream = false)
-                drain()
+                // ptsUs < 0: the chunk starts past the stop ceiling
+                // (issue #302) — drop it; the track ends at the
+                // last video frame instead of running past it.
+                if (ptsUs >= 0) {
+                    queueInput(pcm, read, ptsUs, endOfStream = false)
+                    drain()
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "audio codec failed; ending audio loop", t)
                 return
@@ -161,7 +176,10 @@ class AudioEncoder(
         }
         // Flush EOS.
         try {
-            queueInput(pcm, 0, computePtsUs(0), endOfStream = true)
+            val eosPts = computePtsUs(0)
+            queueInput(pcm, 0,
+                if (eosPts >= 0) eosPts else lastPtsUs.coerceAtLeast(0),
+                endOfStream = true)
             drain()
         } catch (t: Throwable) {
             Log.e(TAG, "audio codec failed on EOS flush; ending audio loop", t)
@@ -169,32 +187,26 @@ class AudioEncoder(
     }
 
     private fun computePtsUs(framesInRead: Int): Long {
-        val nowNs = System.nanoTime()
         val chunkStartFrame = totalFramesRead
         totalFramesRead += framesInRead
         if (calFirstFrame < 0) {
             calFirstFrame = totalFramesRead
-            calFirstWallNs = nowNs
+            calFirstWallNs = System.nanoTime()
         }
         calLastFrame = totalFramesRead
-        calLastWallNs = nowNs
+        calLastWallNs = System.nanoTime()
         val windowNs = calLastWallNs - calFirstWallNs
         val windowFrames = calLastFrame - calFirstFrame
-        val relNs = if (windowFrames > 0 && windowNs >= 200_000_000L) {
-            // Fitted rate: frames -> System.nanoTime through the
-            // first/latest read pairs (see the class doc).
-            calFirstWallNs +
-                (chunkStartFrame - calFirstFrame) * windowNs / windowFrames -
-                startNanos
+        // Rate from the fitted slope once the window is usable;
+        // nominal until then (the first chunks span < 200 ms, so
+        // the nominal-rate error there is bounded by the window).
+        val rateNsPerFrame = if (windowFrames > 0 && windowNs >= 200_000_000L) {
+            windowNs.toDouble() / windowFrames
         } else {
-            // Calibration window still too small to fit a rate
-            // (first ~200 ms): nominal rate from the first read's
-            // wall time — the same line the fit converges to.
-            calFirstWallNs +
-                (chunkStartFrame - calFirstFrame) * 1_000_000_000L / sampleRate -
-                startNanos
+            1_000_000_000.0 / sampleRate
         }
-        var ptsUs = relNs / 1000
+        var ptsUs = (chunkStartFrame * rateNsPerFrame / 1000.0).toLong()
+        if (ptsUs >= ptsCeilingUs) return -1
         if (ptsUs < 0) ptsUs = 0
         if (ptsUs <= lastPtsUs) ptsUs = lastPtsUs + 1
         lastPtsUs = ptsUs
@@ -228,7 +240,10 @@ class AudioEncoder(
         }
     }
 
-    fun stop() {
+    fun stop(ceilingUs: Long = Long.MAX_VALUE) {
+        // Ceiling FIRST (issue #302): chunks the loop still drains
+        // while winding down must already see it.
+        ptsCeilingUs = ceilingUs
         running = false
         thread?.join(500)
         try {

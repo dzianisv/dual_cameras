@@ -56,6 +56,11 @@ class RenderThread(
     private var muxer: Muxer? = null
     @Volatile private var recording = false
     private var startNanos = 0L
+    // PTS (ns, epoch-relative) of the most recent frame handed to
+    // the encoder surface. stopRecordingResult turns it into the
+    // audio stop ceiling (issue #302): the file must not carry
+    // audio past the last picture.
+    private var lastVideoPtsNs = 0L
     private var outputPath = ""
 
     @Volatile var listener: Listener? = null
@@ -257,7 +262,10 @@ class RenderThread(
             muxer = null
             val aenc = audioEncoder
             audioEncoder = null
-            aenc?.stop()
+            // Audio ceiling (issue #302): the last video frame's
+            // PTS + 100 ms. Sound past the final picture is the
+            // frozen-tail defect, whatever the clocks did.
+            aenc?.stop(ceilingUs = lastVideoPtsNs / 1000 + 100_000)
             venc?.signalEndOfStream()
             val path = outputPath
             // Give the encoder a moment to flush EOS before tearing down.
@@ -400,6 +408,7 @@ class RenderThread(
                 // (the camera SurfaceTexture clock is a different base on some
                 // devices — e.g. ~38h offset on Pixel 8).
                 val ptsNanos = System.nanoTime() - startNanos
+                lastVideoPtsNs = ptsNanos
                 egl.setPresentationTime(surface, ptsNanos)
                 egl.swapBuffers(surface)
                 if (encoderFrameCount == 0L) {
