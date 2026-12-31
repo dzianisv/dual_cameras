@@ -270,11 +270,11 @@ class RenderThread(
                 recording = true
                 // Submit the current composite immediately (issue
                 // #302): waiting for the next back-camera frame made
-                // firstSubmitPts 102 ms on the emulator (gate
+                // firstSubmitPts 82-102 ms on the emulator (gate
                 // <=100 ms); the preview composite is already the
                 // latest camera frame, so it is a legitimate first
                 // encoder frame at PTS ~0.
-                drawFrame()
+                submitEncoderFrame(force = true)
             } catch (t: Throwable) {
                 Log.e(TAG, "startRecording failed; recording not started", t)
                 try { aenc?.stop() } catch (_: Throwable) {}
@@ -292,6 +292,11 @@ class RenderThread(
 
     fun stopRecordingResult(done: (String) -> Unit) {
         handler.post {
+            // Final frame at the stop instant (issue #302): without
+            // it the last submitted frame can be ~0.5 s old under
+            // backlog pacing and the video track ends short of the
+            // audio track (duration diff 0.404 s, run 52903151435).
+            if (recording) submitEncoderFrame(force = true)
             recording = false
             // Capture this recording's objects into locals first: the
             // teardown below must release THEM, never a newer
@@ -541,64 +546,77 @@ class RenderThread(
             }
         }
 
-        if (recording) {
-            // Encoder backlog pacing (issue #302): if submitted
-            // frames run more than MAX_ENCODER_BACKLOG ahead of
-            // encoder output consumption, skip this encoder submit
-            // (preview still draws). An unbounded input-surface
-            // queue drops tail frames inside the codec — smoke run
-            // 52895041502 submitted 133, wrote 124, last submitted
-            // PTS 27.13 s vs file video end 25.50 s. Backlog 7 (not
-            // 4): encoder warmup delays first output ~1 s, and a
-            // tighter cap starved submits into a 0.749 s PTS gap in
-            // the first 3 s (run 52897801596). Skipped frames
-            // are counted, never submitted, so submitted==written
-            // stays measurable by the gate.
-            val backlog = videoSubmitted - (muxer?.consumedVideo ?: 0L)
-            if (backlog > MAX_ENCODER_BACKLOG) {
-                videoSkippedBacklog++
-            } else encoderSurface?.let { surface ->
-                egl.makeCurrent(surface)
-                compositor.blit(width, height)
-                // Video + audio must share ONE clock/epoch or the muxer emits a
-                // bogus duration and the tracks drift. AudioEncoder is based on
-                // System.nanoTime()-startNanos, so the video frame uses the same
-                // (the camera SurfaceTexture clock is a different base on some
-                // devices — e.g. ~38h offset on Pixel 8).
-                val ptsNanos = System.nanoTime() - startNanos
-                egl.setPresentationTime(surface, ptsNanos)
-                egl.swapBuffers(surface)
-                if (encoderFrameCount == 0L) {
-                    // Proof line for the first-frame freeze: this PTS
-                    // must be ~0-50 ms, not ~500-1000 ms.
-                    Log.i(TAG, "first ENCODER frame written ptsMs=${ptsNanos / 1_000_000}")
-                }
-                encoderFrameCount++
-                // Per-take VIDEO-START evidence (issue #302 §A3):
-                // distinct back-camera timestamps in the first
-                // second prove new visual content reached the
-                // encoder — PTS cadence alone passes on a frozen
-                // camera image because the GL loop re-submits.
-                val ptsUs = ptsNanos / 1000
-                videoSubmitted++
-                if (firstVideoPtsUs < 0) firstVideoPtsUs = ptsUs
-                lastVideoPtsUs = ptsUs
-                if (ptsUs <= 1_000_000L) {
-                    submittedFirst1s++
-                    val camTs = backSt.timestamp
-                    if (camTs != lastDistinctCamTs) {
-                        distinctCamTsFirst1s++
-                        if (lastDistinctSubmitPtsUs >= 0) {
-                            val gapMs =
-                                (ptsUs - lastDistinctSubmitPtsUs) / 1000
-                            if (gapMs > maxDistinctGapMsFirst1s) {
-                                maxDistinctGapMsFirst1s = gapMs
-                            }
-                        }
-                        lastDistinctCamTs = camTs
-                        lastDistinctSubmitPtsUs = ptsUs
+        if (recording) submitEncoderFrame(force = false)
+        egl.makeCurrent(bootstrapSurface!!)
+    }
+
+    /**
+     * Blit the current composite to the encoder surface and stamp it
+     * (GL thread only). [force] submits regardless of backlog pacing:
+     * the first frame at the epoch and the final frame at stop, so
+     * the video track spans the whole take.
+     */
+    private fun submitEncoderFrame(force: Boolean) {
+        val surface = encoderSurface ?: return
+        val ptsNanos = System.nanoTime() - startNanos
+        val ptsUs = ptsNanos / 1000
+        // Encoder backlog pacing (issue #302): if submitted frames
+        // run more than MAX_ENCODER_BACKLOG ahead of encoder output
+        // consumption, skip this submit (preview still draws). An
+        // unbounded input-surface queue drops tail frames inside
+        // the codec — smoke run 52895041502 submitted 133, wrote
+        // 124, last submitted PTS 27.13 s vs file video end
+        // 25.50 s. Pacing alone starved submits into 0.53-0.75 s
+        // PTS gaps during encoder warmup/stalls (runs 52897801596,
+        // 52903151435), so a submit is forced at least every
+        // MAX_SUBMIT_GAP_US: cadence stays bounded, backlog grows
+        // by at most a frame or two per stall. Skipped frames are
+        // counted, never submitted, so submitted==written stays
+        // measurable by the gate.
+        val backlog = videoSubmitted - (muxer?.consumedVideo ?: 0L)
+        val gapUs = if (lastVideoPtsUs >= 0) ptsUs - lastVideoPtsUs else 0L
+        if (!force && backlog > MAX_ENCODER_BACKLOG &&
+            gapUs < MAX_SUBMIT_GAP_US
+        ) {
+            videoSkippedBacklog++
+            return
+        }
+        egl.makeCurrent(surface)
+        compositor.blit(width, height)
+        // Video + audio must share ONE clock/epoch or the muxer emits a
+        // bogus duration and the tracks drift. Audio PTS is frame-count
+        // from the same epoch, so the video frame uses it too (the
+        // camera SurfaceTexture clock is a different base on some
+        // devices — e.g. ~38h offset on Pixel 8).
+        egl.setPresentationTime(surface, ptsNanos)
+        egl.swapBuffers(surface)
+        if (encoderFrameCount == 0L) {
+            // Proof line for the first-frame freeze: this PTS
+            // must be ~0-50 ms, not ~500-1000 ms.
+            Log.i(TAG, "first ENCODER frame written ptsMs=${ptsNanos / 1_000_000}")
+        }
+        encoderFrameCount++
+        // Per-take VIDEO-START evidence (issue #302 §A3): distinct
+        // back-camera timestamps in the first second prove new
+        // visual content reached the encoder — PTS cadence alone
+        // passes on a frozen camera image because the GL loop
+        // re-submits.
+        videoSubmitted++
+        if (firstVideoPtsUs < 0) firstVideoPtsUs = ptsUs
+        lastVideoPtsUs = ptsUs
+        if (ptsUs <= 1_000_000L) {
+            submittedFirst1s++
+            val camTs = backSt.timestamp
+            if (camTs != lastDistinctCamTs) {
+                distinctCamTsFirst1s++
+                if (lastDistinctSubmitPtsUs >= 0) {
+                    val gapMs = (ptsUs - lastDistinctSubmitPtsUs) / 1000
+                    if (gapMs > maxDistinctGapMsFirst1s) {
+                        maxDistinctGapMsFirst1s = gapMs
                     }
                 }
+                lastDistinctCamTs = camTs
+                lastDistinctSubmitPtsUs = ptsUs
             }
         }
         egl.makeCurrent(bootstrapSurface!!)
@@ -651,6 +669,7 @@ class RenderThread(
     companion object {
         private const val MSG_DRAW = 1
         private const val TAG = "DualCam"
-        private const val MAX_ENCODER_BACKLOG = 7L
+        private const val MAX_ENCODER_BACKLOG = 4L
+        private const val MAX_SUBMIT_GAP_US = 400_000L
     }
 }
