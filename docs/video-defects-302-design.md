@@ -3,8 +3,16 @@
 **Status:** Stage 2 design PASS (verdict 8242697364, head `452f94f`),
 merged to main `a5b186b`; Stage 3 implemented in PR #305, emulator
 proof run 52921405994 (head `892228a`): 6 s raw+burned and long-take
-video-defects gates PASS (numbers below); issue stays open for the
-Stage 6 phone check · **Issue:** #302 · **Base:** main `395a7e6` ·
+video-defects gates PASS (numbers below). Stage 4 FAIL verdict
+8248082641 (head `2810117`) findings addressed on the PR branch
+(guarded forced submits/EOS signals, start-state reset, docs
+aligned); re-proof run 52929099763 on head `ecad80a` fully green
+(all jobs success): 6 s raw+burned containerEnd=25.680 s,
+videoEnd=25.671 s, audioStart=0.016 s, audioEnd=25.680 s, snapshot
+315x315, gate B diff 0.008 s, submitted=written, dropped/clamp=0;
+long take containerEnd=videoEnd=63.529 s, audioStart=0.009 s,
+audioEnd=63.519 s, gate B diff 0.010 s; gallery duration=25680.
+Issue stays open for the Stage 6 phone check · **Issue:** #302 · **Base:** main `395a7e6` ·
 **Skill:** eng-workflow (inheriting lead c4bcd26e claim comment
 8241737299; no re-claim)
 
@@ -640,7 +648,8 @@ non-square snapshot can never distort. Snapshot size logged on START.
       long takes with metrics printed, incl. §A1 desync gate and §A3
       first-second content gate from logcat; MAPBURN/GALLERY-SINGLE/BURN
       PROGRESS/longrec gates unchanged green. (Run 52921405994, head
-      `892228a`; re-run on the Stage 4 fix head recorded on the PR.)
+      `892228a`; Stage 4 fix head `ecad80a` re-proof run 52929099763
+      fully green, numbers in Status above.)
 - [x] Logcat: `AUDIO-SYNC` + `VIDEO-START` every take; first audio PTS
       and first video PTS ≤250 ms; clamp count 0; muxer dropped 0.
       (Run 52921405994: audioStart 0.005/0.007 s, submitted=written,
