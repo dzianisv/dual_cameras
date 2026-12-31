@@ -1,3 +1,4 @@
 StoryCam — front and back camera recorder
-- New: location is now easy to turn on — tap the location chip on the record screen. If location is off, the map slot says so instead of silently showing nothing.
+- Fixed: videos no longer lag at the start or freeze at the end — audio and video stay in sync.
+- Fixed: the map circle burned into videos is round again, without the place label.
 - Same dual front+back recording, filters, and offline Russian/English captions.
