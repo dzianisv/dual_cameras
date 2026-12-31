@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import java.util.concurrent.CountDownLatch
 
 /**
  * H.264 (default) / HEVC surface-input encoder. The GL thread draws composited
@@ -53,6 +54,11 @@ class VideoEncoder(
     private val bufferInfo = MediaCodec.BufferInfo()
 
     @Volatile private var endOfStream = false
+    @Volatile private var eosDrained = false
+
+    /** Counted down when the drain loop exits (EOS flag, exception,
+     *  or force-release) — teardown waits on it (issue #302 §A6). */
+    val doneLatch = CountDownLatch(1)
 
     init {
         val format = MediaFormat.createVideoFormat(mime, width, height).apply {
@@ -105,6 +111,10 @@ class VideoEncoder(
     }
 
     private fun drain() {
+        if (eosDrained) {
+            doneLatch.countDown()
+            return
+        }
         // Containment (issue #139): recovery from a wedged dequeue
         // is release() from another thread, which makes the
         // blocked codec call throw here — an uncaught throw on
@@ -115,7 +125,11 @@ class VideoEncoder(
                 val index = codec.dequeueOutputBuffer(bufferInfo, DRAIN_TIMEOUT_US)
                 when {
                     index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                        if (!endOfStream) handler.postDelayed(::drain, 4)
+                        // Reschedule even after EOS (issue #302 §A6):
+                        // returning here without rescheduling lost EOS
+                        // output that arrived later. The loop ends on
+                        // the EOS flag, an exception, or force-release.
+                        handler.postDelayed(::drain, 4)
                         return
                     }
                     index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
@@ -126,6 +140,8 @@ class VideoEncoder(
                         if (buf != null) muxer.writeVideo(buf, bufferInfo)
                         codec.releaseOutputBuffer(index, false)
                         if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) {
+                            eosDrained = true
+                            doneLatch.countDown()
                             return
                         }
                     }
@@ -133,6 +149,7 @@ class VideoEncoder(
             }
         } catch (t: Throwable) {
             Log.e(TAG, "video codec failed; ending drain", t)
+            doneLatch.countDown()
         }
     }
 
@@ -147,6 +164,8 @@ class VideoEncoder(
     }
 
     fun release() {
+        eosDrained = true
+        doneLatch.countDown()
         // Disarm first: release() is also the cleanup path for a
         // never-started encoder, whose setup watchdog is still
         // armed (issue #139).

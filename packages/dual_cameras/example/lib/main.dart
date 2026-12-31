@@ -447,6 +447,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   DateTime? _mapSnapInFlightStart;
   int _mapSnapMaxMs = 0;
   int _mapSnapOverruns = 0;
+  // Issue #302 §A3: first-snapshot timing vs the Dart record call
+  // (the only Dart-side reference; Dart has no native epoch signal)
+  // and the snapshot size, logged per take on the STOP line.
+  DateTime? _mapRecordCallAt;
+  int _mapFirstSnapStartMs = -1;
+  int _mapFirstSnapDurMs = -1;
+  int _mapSnapWidth = 0;
+  int _mapSnapHeight = 0;
   // Track: (take-relative tMs, mapVisible, file) — one sample per snapshot
   // plus one on every map toggle (N-D: the tick skips capture when the
   // boundary is unmounted, i.e. map toggled off, but still records the
@@ -1570,6 +1578,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapInFlightStart = null;
     _mapSnapMaxMs = 0;
     _mapSnapOverruns = 0;
+    _mapFirstSnapStartMs = -1;
+    _mapFirstSnapDurMs = -1;
+    _mapSnapWidth = 0;
+    _mapSnapHeight = 0;
     _mapTrack.clear();
     try {
       final cache = await getTemporaryDirectory();
@@ -1696,10 +1708,27 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       return;
     }
     _mapSnapAttempted++;
+    final snapStart = DateTime.now();
     try {
       final image = await boundary.toImage(pixelRatio: _mapPixelRatio);
+      if (_mapSnapWidth == 0) {
+        // Snapshot size logged once per take (issue #302): must be
+        // square — the boundary wraps the circle only.
+        _mapSnapWidth = image.width;
+        _mapSnapHeight = image.height;
+        debugPrint('[MAPBURN] SNAPSHOT SIZE takeId=$takeId '
+            'width=${image.width} height=${image.height}');
+      }
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
+      if (_mapFirstSnapStartMs < 0) {
+        final recordCall = _mapRecordCallAt;
+        _mapFirstSnapStartMs = recordCall == null
+            ? tMs
+            : snapStart.difference(recordCall).inMilliseconds;
+        _mapFirstSnapDurMs =
+            DateTime.now().difference(snapStart).inMilliseconds;
+      }
       if (byteData == null) {
         _mapSnapFailed++;
         return;
@@ -1787,6 +1816,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     final capHit = _mapCapHit;
     final snapMaxMs = _mapSnapMaxMs;
     final overruns = _mapSnapOverruns;
+    final firstSnapStartMs = _mapFirstSnapStartMs;
+    final firstSnapDurMs = _mapFirstSnapDurMs;
+    final snapWidth = _mapSnapWidth;
+    final snapHeight = _mapSnapHeight;
     // Re-read the frames dir: a snapshot may have written its file but
     // not yet run its bookkeeping continuation (captured++ + track add)
     // when stop finalizes — the file on disk is the ground truth, and
@@ -1851,6 +1884,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapInFlightStart = null;
     _mapSnapMaxMs = 0;
     _mapSnapOverruns = 0;
+    _mapFirstSnapStartMs = -1;
+    _mapFirstSnapDurMs = -1;
+    _mapSnapWidth = 0;
+    _mapSnapHeight = 0;
     _mapTrack.clear();
     if (takeId == null || dir == null) return null;
     // snapMaxMs/snapOverruns go AFTER dir: tools/mapburn_check.py's
@@ -1860,7 +1897,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         'durationMs=$durationMs attempted=$attempted captured=$captured '
         'failed=$failed bytes=$bytes capHit=$capHit '
         'trackSamples=${track.length} dir=${dir.path} '
-        'snapMaxMs=$snapMaxMs snapOverruns=$overruns');
+        'snapMaxMs=$snapMaxMs snapOverruns=$overruns '
+        'firstSnapStartMs=$firstSnapStartMs '
+        'firstSnapDurMs=$firstSnapDurMs '
+        'snapWidth=$snapWidth snapHeight=$snapHeight');
     if (captured == 0) return null;
     return MapBurnManifest(
       framesDir: dir.path,
@@ -3499,6 +3539,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       if (_controller.value.isRecording) {
         await _stop();
       } else {
+        _mapRecordCallAt = DateTime.now();
         await _cameraCommand(_controller.startRecording);
         // Issue #49: start the 2 fps map snapshot tick.
         unawaited(_mapStartCapture());
@@ -3574,8 +3615,11 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // slot silently — the placeholder below says the map is off
           // and offers the enable action in place (still no crash, no
           // repeated prompt).
-          // Issue #49: wrapped in a RepaintBoundary (stable State key,
-          // N-H) so the 2 fps snapshot tick can capture it for the burn.
+          // Issue #49: the 2 fps snapshot tick captures the circle
+          // for the burn. Issue #302: the RepaintBoundary (stable
+          // State key, N-H) wraps ONLY the circle inside MapCircle —
+          // wrapping the whole Column made snapshots non-square and
+          // squashed the burned disc.
           // Location chip (issue #294): always on the record screen,
           // under the title — the state (on / off / turn on location)
           // and the enable action in one visible place.
@@ -3586,20 +3630,18 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
             onTap: (_busy || value.isRecording) ? null : _onLocationChipTap,
           ),
           mapCircle: _settings.mapVisible && _locationGranted
-              ? RepaintBoundary(
-                  key: _mapBoundaryKey,
-                  child: MapCircle(
-                    position: _position,
-                    headingDeg: _heading,
-                    mode: _settings.compassMode,
-                    zoom: _settings.mapZoom,
-                    placeName: _placeName,
-                    onZoomChanged: (z) =>
-                        _updateSettings(_settings.copyWith(mapZoom: z)),
-                    // No tile fetches under `flutter test` (hermetic; the
-                    // disc + dot + N arrow still render).
-                    showTiles: Platform.environment['FLUTTER_TEST'] != 'true',
-                  ),
+              ? MapCircle(
+                  position: _position,
+                  headingDeg: _heading,
+                  mode: _settings.compassMode,
+                  zoom: _settings.mapZoom,
+                  placeName: _placeName,
+                  onZoomChanged: (z) =>
+                      _updateSettings(_settings.copyWith(mapZoom: z)),
+                  // No tile fetches under `flutter test` (hermetic; the
+                  // disc + dot + N arrow still render).
+                  showTiles: Platform.environment['FLUTTER_TEST'] != 'true',
+                  boundaryKey: _mapBoundaryKey,
                 )
               : _settings.mapVisible
                   // Issue #294: the feature is on but location is

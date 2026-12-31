@@ -8,8 +8,10 @@ import '../map/camera_settings.dart';
 
 /// Live map circle, top-left of the camera screen (issue #20, v5).
 ///
-/// A Flutter overlay over the video Texture — preview-only, never burned
-/// into the recording. The map rotates with the compass in heading-up mode
+/// A Flutter overlay over the video Texture. The circle itself is
+/// burned into the recording from 2 fps snapshots (issue #49); the
+/// place pill and OSM attribution below it are preview-only, never
+/// burned. The map rotates with the compass in heading-up mode
 /// (default); the blue dot stays centered on the current location. Offline
 /// or without a position yet, the circle is a plain disc with the N arrow
 /// — never a crash, never a spinner.
@@ -38,6 +40,7 @@ class MapCircle extends StatefulWidget {
     this.onZoomChanged,
     this.size = 120,
     this.showTiles = true,
+    this.boundaryKey,
   });
 
   /// Current location; null until the first fix (plain disc meanwhile).
@@ -67,6 +70,14 @@ class MapCircle extends StatefulWidget {
   /// False in widget tests: no tile fetches, disc only (keeps tests
   /// hermetic — no network in `flutter test`).
   final bool showTiles;
+
+  /// Snapshot boundary for the burn (issue #302): when set, a
+  /// [RepaintBoundary] wraps ONLY the 120x120 circle — never the
+  /// whole Column. Wrapping the Column (circle + place pill +
+  /// attribution, ~120x160) made snapshots non-square, and drawing
+  /// them into the square burn rect squashed the disc to a 315x263
+  /// ellipse with the pill burned in.
+  final GlobalKey? boundaryKey;
 
   @override
   State<MapCircle> createState() => _MapCircleState();
@@ -157,6 +168,15 @@ class _MapCircleState extends State<MapCircle> {
     }
   }
 
+  /// Wrap [circle] in the snapshot [RepaintBoundary] when a
+  /// [MapCircle.boundaryKey] is set (issue #302: circle only, so
+  /// snapshots are exactly square); preview layout is unchanged.
+  Widget _circleBoundary(Widget circle) {
+    final key = widget.boundaryKey;
+    if (key == null) return circle;
+    return RepaintBoundary(key: key, child: circle);
+  }
+
   @override
   Widget build(BuildContext context) {
     final headingRad = widget.headingDeg * math.pi / 180;
@@ -174,7 +194,7 @@ class _MapCircleState extends State<MapCircle> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
+          _circleBoundary(SizedBox(
             key: const Key('map-circle'),
             width: widget.size,
             height: widget.size,
@@ -248,11 +268,12 @@ class _MapCircleState extends State<MapCircle> {
                 ],
               ),
             ),
-          ),
+          )),
           // Place pill (issue #47, D7): below the circle, never inside the
           // SizedBox/ClipOval above (there it would be clipped to the
-          // circle / overflow 120 px). Preview-only, never burned into
-          // the recording — same as the map itself.
+          // circle / overflow 120 px) and outside the snapshot
+          // boundary (issue #302). Preview-only, never burned into
+          // the recording.
           if (widget.placeName != null) ...[
             const SizedBox(height: 4),
             ConstrainedBox(

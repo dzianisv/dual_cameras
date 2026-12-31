@@ -15,6 +15,9 @@ import com.romanslack.dual_cameras_android.gl.CompositeLayout
 import com.romanslack.dual_cameras_android.gl.DualCompositor
 import com.romanslack.dual_cameras_android.gl.EglCore
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns the sole GL thread and EGLContext (ARCHITECTURE.md §4). Holds the two
@@ -69,6 +72,24 @@ class RenderThread(
     private var backFrameCount = 0L
     private var frontFrameCount = 0L
     private var encoderFrameCount = 0L
+
+    // Per-take video evidence (issue #302 §A3 VIDEO-START + §A1
+    // AUDIO-SYNC video fields), reset in startRecording, updated on
+    // the GL thread in drawFrame, snapshotted at stop.
+    private var videoSubmitted = 0L
+    private var firstVideoPtsUs = -1L
+    private var lastVideoPtsUs = -1L
+    private var submittedFirst1s = 0L
+    private var distinctCamTsFirst1s = 0L
+    private var maxDistinctGapMsFirst1s = 0L
+    private var lastDistinctCamTs = Long.MIN_VALUE
+    private var lastDistinctSubmitPtsUs = -1L
+
+    // Teardown runs off the GL thread (issue #302 §A6): the GL thread
+    // never blocks on drain, preview continues during teardown.
+    private val teardownExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dcr-teardown").apply { isDaemon = true }
+    }
 
     init {
         val latch = CountDownLatch(1)
@@ -193,6 +214,16 @@ class RenderThread(
             try {
                 val m = Muxer(outputPath, expectAudio = recordAudio)
                 mux = m
+                if (recordAudio) {
+                    @Suppress("MissingPermission")
+                    val a = AudioEncoder(m)
+                    aenc = a
+                    // Capture starts FIRST, in discard mode (issue
+                    // #302 §A1): video-encoder setup below absorbs
+                    // AudioRecord HAL start latency pre-epoch instead
+                    // of it becoming a permanent audio offset.
+                    a.prepare()
+                }
                 // Bitrate scales with canvas pixels (720p keeps its 4 Mbps;
                 // 1080p ~9 Mbps, 4K ~36 Mbps) — a fixed 4 Mbps would starve 4K.
                 val bitRate =
@@ -205,27 +236,35 @@ class RenderThread(
                 venc = v
                 encSurface = egl.createWindowSurface(v.inputSurface)
                 v.start()
-                if (recordAudio) {
-                    @Suppress("MissingPermission")
-                    val a = AudioEncoder(m)
-                    aenc = a
-                    // Expensive half (codec configure/start, AudioRecord
-                    // construction) runs BEFORE the epoch; capture itself
-                    // starts in begin(), after it.
-                    a.prepare()
-                }
-                // Shared A/V epoch: taken only now, with both encoders
-                // built and started, so the first video frame and the
-                // first audio chunk both land at PTS ~0 instead of
-                // ~setup-duration. Moving this earlier (or moving only
-                // the video side) either freezes the first frame or
-                // breaks A/V sync by the setup time.
+                // Bounded flowing-wait (issue #302 §A1): if no
+                // discard read has returned yet, wait up to 300 ms
+                // before the epoch. Worst case the preview freezes
+                // <=300 ms at the record press, pre-epoch, so no
+                // A/V offset is created; on timeout we proceed on
+                // the honest-PTS fallback, never shift to hide it.
+                val flowingWaitMs = aenc?.awaitFlowing(300) ?: 0L
+                // Shared A/V epoch: taken only now, with capture
+                // flowing (or the wait timed out) and both encoders
+                // started, so the first video frame and the first
+                // retained audio frame both land at PTS ~0.
                 startNanos = System.nanoTime()
-                aenc?.begin(startNanos)
+                aenc?.begin(startNanos, flowingWaitMs)
                 encoderSurface = encSurface
                 videoEncoder = v
                 audioEncoder = aenc
                 muxer = m
+                // Per-take evidence reset: the first-frame proof and
+                // VIDEO-START stats log every take, not once per
+                // process (issue #302).
+                encoderFrameCount = 0
+                videoSubmitted = 0
+                firstVideoPtsUs = -1
+                lastVideoPtsUs = -1
+                submittedFirst1s = 0
+                distinctCamTsFirst1s = 0
+                maxDistinctGapMsFirst1s = 0
+                lastDistinctCamTs = Long.MIN_VALUE
+                lastDistinctSubmitPtsUs = -1
                 recording = true
             } catch (t: Throwable) {
                 Log.e(TAG, "startRecording failed; recording not started", t)
@@ -245,10 +284,9 @@ class RenderThread(
     fun stopRecordingResult(done: (String) -> Unit) {
         handler.post {
             recording = false
-            // Capture this recording's objects into locals first: the delayed
-            // teardown below must release THEM, never a newer recording's.
-            // A second recording started within the 150 ms flush window used
-            // to get its encoder/muxer released out from under it (v0.5.2).
+            // Capture this recording's objects into locals first: the
+            // teardown below must release THEM, never a newer
+            // recording's (v0.5.2 guard; issue #302 §A6 locals rule).
             val venc = videoEncoder
             videoEncoder = null
             val encSurface = encoderSurface
@@ -257,16 +295,114 @@ class RenderThread(
             muxer = null
             val aenc = audioEncoder
             audioEncoder = null
-            aenc?.stop()
-            venc?.signalEndOfStream()
             val path = outputPath
-            // Give the encoder a moment to flush EOS before tearing down.
-            handler.postDelayed({
-                venc?.release()
-                encSurface?.let { egl.releaseSurface(it) }
-                mux?.stopAndRelease()
-                done(path)
-            }, 150)
+            // Snapshot per-take video evidence on the GL thread:
+            // recording=false on this same handler queue serializes
+            // after the last frame draw, so these counts are final.
+            val submitted = videoSubmitted
+            val firstPtsUs = firstVideoPtsUs
+            val lastPtsUs = lastVideoPtsUs
+            val subFirst1s = submittedFirst1s
+            val distinctFirst1s = distinctCamTsFirst1s
+            val maxGapFirst1s = maxDistinctGapMsFirst1s
+            // Signal both EOS concurrently, non-blocking (§A6): audio
+            // requestStop unblocks a parked read; video EOS starts
+            // its drain-to-EOS-flag loop. The GL thread never blocks
+            // on drain — teardown runs on its own executor.
+            aenc?.requestStop()
+            venc?.signalEndOfStream()
+            val doneFired = AtomicBoolean(false)
+            teardownExecutor.execute {
+                try {
+                    // Common 2 s deadline from the stop signal for
+                    // BOTH drain latches (parallel waits: each await
+                    // gets only the remaining time).
+                    val deadlineNanos =
+                        System.nanoTime() + 2_000_000_000L
+                    fun awaitLatch(latch: CountDownLatch?): Boolean {
+                        if (latch == null) return true
+                        val remainingMs =
+                            (deadlineNanos - System.nanoTime()) / 1_000_000L
+                        if (remainingMs <= 0) return latch.count == 0L
+                        return try {
+                            latch.await(remainingMs, TimeUnit.MILLISECONDS)
+                        } catch (_: InterruptedException) {
+                            latch.count == 0L
+                        }
+                    }
+                    val audioDone = awaitLatch(aenc?.doneLatch)
+                    val videoDone = awaitLatch(venc?.doneLatch)
+                    if (!audioDone || !videoDone) {
+                        Log.e(TAG, "teardown drain deadline: " +
+                            "audioDone=$audioDone videoDone=$videoDone " +
+                            "videoSubmitted=$submitted " +
+                            "videoWritten=${mux?.writtenVideo} " +
+                            "muxerDroppedVideo=${mux?.droppedVideo} " +
+                            "muxerDroppedAudio=${mux?.droppedAudio}")
+                    }
+                    // Muxer stop only after both latches or deadline
+                    // expiry; encoders released after muxer stop
+                    // (force-release on timeout is this same release,
+                    // cross-thread, which unblocks a wedged dequeue).
+                    mux?.stopAndRelease()
+                    venc?.release()
+                    aenc?.release()
+                    // Per-take evidence lines (issue #302 §A1/§A3),
+                    // logged after drain so every field is final.
+                    Log.i(TAG, "VIDEO-START firstSubmitPtsUs=$firstPtsUs " +
+                        "submittedFirst1s=$subFirst1s " +
+                        "distinctCamTsFirst1s=$distinctFirst1s " +
+                        "maxDistinctGapMsFirst1s=$maxGapFirst1s " +
+                        "writtenFirst1s=${mux?.writtenVideoFirst1s ?: 0} " +
+                        "muxerDroppedVideo=${mux?.droppedVideo ?: 0} " +
+                        "muxerDroppedAudio=${mux?.droppedAudio ?: 0}")
+                    if (aenc != null) {
+                        Log.i(TAG, "AUDIO-SYNC epochNanos=${aenc.epochNanos} " +
+                            "prepareStartNanos=${aenc.prepareStartNanos} " +
+                            "startRecordingReturnNanos=${aenc.startRecordingReturnNanos} " +
+                            "firstReadReturnNanos=${aenc.firstReadReturnNanos} " +
+                            "audioFlowingWaitMs=${aenc.audioFlowingWaitMs} " +
+                            "audioLateStart=${aenc.audioLateStart} " +
+                            "sampleRate=${aenc.sampleRate} " +
+                            "readSizeBytes=${aenc.readSizeBytes} " +
+                            "discardedFramesPreEpoch=${aenc.discardedFramesPreEpoch} " +
+                            "retainedFrames=${aenc.retainedFrames} " +
+                            "totalFramesRead=${aenc.totalFramesRead} " +
+                            "framesInFirstRetainedRead=${aenc.framesInFirstRetainedRead} " +
+                            "firstRetainedPtsUs=${aenc.firstRetainedPtsUs} " +
+                            "lastReadReturnNanos=${aenc.lastReadReturnNanos} " +
+                            "stopCallNanos=${aenc.stopCallNanos} " +
+                            "anchorFramePosition=${aenc.anchorFramePosition} " +
+                            "anchorNanos=${aenc.anchorNanos} " +
+                            "anchorFrame0DeltaMs=${aenc.anchorFrame0DeltaMs} " +
+                            "videoSubmitted=$submitted " +
+                            "videoWritten=${mux?.writtenVideo ?: 0} " +
+                            "firstVideoPtsUs=$firstPtsUs " +
+                            "lastVideoPtsUs=$lastPtsUs " +
+                            "muxerDroppedVideo=${mux?.droppedVideo ?: 0} " +
+                            "muxerDroppedAudio=${mux?.droppedAudio ?: 0} " +
+                            "clampCount=${aenc.clampCount} " +
+                            "inputBufferDropped=${aenc.inputBufferDropped}")
+                    }
+                    // EGL encoder surface is GL-context-owned: post
+                    // its release back to the GL handler, no waiting.
+                    if (encSurface != null) {
+                        handler.post {
+                            try { egl.releaseSurface(encSurface) }
+                            catch (_: Throwable) {}
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "teardown failed; still completing stop", t)
+                } finally {
+                    // done(path) exactly once, always (§A6): it gates
+                    // save-first, so a drain hang/timeout/exception
+                    // must never skip the save.
+                    if (doneFired.compareAndSet(false, true)) {
+                        done(path)
+                    }
+                }
+            }
         }
     }
 
@@ -408,6 +544,31 @@ class RenderThread(
                     Log.i(TAG, "first ENCODER frame written ptsMs=${ptsNanos / 1_000_000}")
                 }
                 encoderFrameCount++
+                // Per-take VIDEO-START evidence (issue #302 §A3):
+                // distinct back-camera timestamps in the first
+                // second prove new visual content reached the
+                // encoder — PTS cadence alone passes on a frozen
+                // camera image because the GL loop re-submits.
+                val ptsUs = ptsNanos / 1000
+                videoSubmitted++
+                if (firstVideoPtsUs < 0) firstVideoPtsUs = ptsUs
+                lastVideoPtsUs = ptsUs
+                if (ptsUs <= 1_000_000L) {
+                    submittedFirst1s++
+                    val camTs = backSt.timestamp
+                    if (camTs != lastDistinctCamTs) {
+                        distinctCamTsFirst1s++
+                        if (lastDistinctSubmitPtsUs >= 0) {
+                            val gapMs =
+                                (ptsUs - lastDistinctSubmitPtsUs) / 1000
+                            if (gapMs > maxDistinctGapMsFirst1s) {
+                                maxDistinctGapMsFirst1s = gapMs
+                            }
+                        }
+                        lastDistinctCamTs = camTs
+                        lastDistinctSubmitPtsUs = ptsUs
+                    }
+                }
             }
         }
         egl.makeCurrent(bootstrapSurface!!)
