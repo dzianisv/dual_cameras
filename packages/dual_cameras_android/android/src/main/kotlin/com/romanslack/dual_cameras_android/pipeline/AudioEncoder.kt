@@ -3,35 +3,41 @@ package com.romanslack.dual_cameras_android.pipeline
 import android.Manifest
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
-import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresPermission
 
 /**
  * Mic capture ([AudioRecord]) -> AAC ([MediaCodec]) on its own thread.
  *
- * The crux is A/V sync (ARCHITECTURE.md §5): audio PTS is derived from
- * `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` minus the shared startNanos
- * epoch — the SAME CLOCK_MONOTONIC base the GL thread uses to stamp video
- * frames — so the two tracks line up. PTS is clamped monotonic per track.
- *
- * Two anchor rules keep the audio on the video's clock (issue #302).
- * The anchor is first latched in [begin], before the read loop starts:
- * the pre-#302 code latched it lazily at the first computePtsUs —
- * after the first read() returned — and the whole track landed
- * shifted by the first-read delay (+1.87 s on baseline smoke run
- * 52879972726; the file's last ~2.5 s then have no video frames at
- * all, and players hold the last frame frozen — the static tail).
- * And computePtsUs RE-anchors on every chunk through the current
- * (framePosition, nanoTime) pair, so a HAL whose sample clock drifts
- * against the wall clock (the emulator's runs ~3.7% fast: 24.43 s of
- * samples inside a 23.56 s take, run 52886629082) cannot accumulate
- * that drift into the track's duration.
+ * The crux is A/V sync (ARCHITECTURE.md §5): the video track is
+ * stamped from System.nanoTime() minus the shared startNanos epoch,
+ * so the audio PTS are built on System.nanoTime() too — NOT on
+ * AudioRecord.getTimestamp. Issue #302 killed the timestamp-based
+ * schemes one by one on the emulator smoke rig:
+ *  - anchor latched lazily at the first computePtsUs (pre-#302):
+ *    the whole track shifted by the first-read delay (+1.87 s at
+ *    the head, +2.54 s at the tail, run 52879972726);
+ *  - anchor latched in begin(): head fixed (+0.45 s), but the HAL's
+ *    sample clock runs ~3.7% fast against the wall clock there
+ *    (24.43 s of samples inside a 23.56 s take), so frame-counting
+ *    still stretched the track +1.32 s past the video (run
+ *    52886629082);
+ *  - re-anchoring every chunk through getTimestamp's
+ *    (framePosition, nanoTime): no better (+0.82 / +1.92 s, run
+ *    52892536950) — that nanoTime is the HAL's own clock domain on
+ *    the emulator, not System.nanoTime's.
+ * What survives every HAL is a FIT: each read() return pairs the
+ * cumulative frame counter with System.nanoTime(); the mapping
+ * frame -> wall time is the line through the first and latest
+ * pairs, its slope the HAL's measured rate. Read latency, burst
+ * delivery and a fast/slow sample clock all cancel out of the
+ * fit; on a healthy device the measured rate is the nominal one
+ * and this reduces to the textbook formula. PTS is clamped
+ * monotonic per track.
  *
  * Setup is split in two so the epoch can be taken AFTER the expensive
  * part: [prepare] creates/configures/starts the codec and builds the
@@ -66,9 +72,13 @@ class AudioEncoder(
     private val bufferInfo = MediaCodec.BufferInfo()
     private var lastPtsUs = -1L
 
-    // Anchor from the first getTimestamp(): frames -> nanoTime mapping.
-    private var anchorFrames = -1L
-    private var anchorNanos = 0L
+    // Wall-clock fit state (issue #302): (cumulative frames,
+    // System.nanoTime) pairs from the first and latest read()
+    // returns; computePtsUs maps frames through their line.
+    private var calFirstFrame = -1L
+    private var calFirstWallNs = 0L
+    private var calLastFrame = 0L
+    private var calLastWallNs = 0L
     private var totalFramesRead = 0L
 
     /**
@@ -123,42 +133,7 @@ class AudioEncoder(
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     fun begin(epochNanos: Long) {
         startNanos = epochNanos
-        val rec = record ?: return
-        rec.startRecording()
-        // Latch the (framePosition, nanoTime) anchor NOW, before the
-        // read loop's first read() can delay it (issue #302 — see the
-        // class doc). Bounded spin on the caller's thread: capture
-        // has just started, so a healthy HAL answers within a few ms;
-        // the cap only bounds a HAL that never answers, and the
-        // fallback below still starts the track at ~0.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val deadlineNs = System.nanoTime() + 100_000_000L
-            val ts = AudioTimestamp()
-            var latched = false
-            while (System.nanoTime() < deadlineNs) {
-                if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) ==
-                    AudioRecord.SUCCESS
-                ) {
-                    anchorFrames = ts.framePosition
-                    anchorNanos = ts.nanoTime
-                    latched = true
-                    break
-                }
-                try {
-                    Thread.sleep(2)
-                } catch (_: InterruptedException) {
-                    break
-                }
-            }
-            if (!latched) {
-                // Frame-count clock from now: capture started within
-                // the last ~100 ms, so frame 0 maps to ~the epoch and
-                // the track still starts at ~0 instead of inheriting
-                // the first read's delay.
-                anchorFrames = 0
-                anchorNanos = System.nanoTime()
-            }
-        }
+        record?.startRecording()
         running = true
         thread = Thread(::loop, "dcr-audio").apply { start() }
     }
@@ -169,7 +144,7 @@ class AudioEncoder(
         while (running) {
             val read = rec.read(pcm, 0, pcm.size)
             if (read <= 0) continue
-            val ptsUs = computePtsUs(rec, framesInRead = read / 2)
+            val ptsUs = computePtsUs(framesInRead = read / 2)
             // Contain codec exceptions (issue #139): recovery from
             // a wedged dequeue is stop()'s cross-thread release,
             // which makes the blocked codec call throw here — an
@@ -186,42 +161,41 @@ class AudioEncoder(
         }
         // Flush EOS.
         try {
-            queueInput(pcm, 0, computePtsUs(rec, 0), endOfStream = true)
+            queueInput(pcm, 0, computePtsUs(0), endOfStream = true)
             drain()
         } catch (t: Throwable) {
             Log.e(TAG, "audio codec failed on EOS flush; ending audio loop", t)
         }
     }
 
-    private fun computePtsUs(rec: AudioRecord, framesInRead: Int): Long {
+    private fun computePtsUs(framesInRead: Int): Long {
+        val nowNs = System.nanoTime()
         val chunkStartFrame = totalFramesRead
         totalFramesRead += framesInRead
-
-        var ptsNs: Long
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val ts = AudioTimestamp()
-            if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) ==
-                AudioRecord.SUCCESS
-            ) {
-                // Re-anchor on EVERY chunk (issue #302): this chunk
-                // is mapped through the CURRENT (framePosition,
-                // nanoTime) pair, so sample-clock drift against the
-                // wall clock cannot accumulate over the take — the
-                // residual error is one chunk's extrapolation. The
-                // latch-once version let the emulator HAL's ~3.7%
-                // fast sample clock stretch the audio track +1.32 s
-                // past the video (run 52886629082).
-                anchorFrames = ts.framePosition
-                anchorNanos = ts.nanoTime
-                ptsNs = anchorNanos +
-                    (chunkStartFrame - anchorFrames) * 1_000_000_000L / sampleRate
-            } else {
-                ptsNs = startNanos + chunkStartFrame * 1_000_000_000L / sampleRate
-            }
-        } else {
-            ptsNs = startNanos + chunkStartFrame * 1_000_000_000L / sampleRate
+        if (calFirstFrame < 0) {
+            calFirstFrame = totalFramesRead
+            calFirstWallNs = nowNs
         }
-        var ptsUs = (ptsNs - startNanos) / 1000
+        calLastFrame = totalFramesRead
+        calLastWallNs = nowNs
+        val windowNs = calLastWallNs - calFirstWallNs
+        val windowFrames = calLastFrame - calFirstFrame
+        val relNs = if (windowFrames > 0 && windowNs >= 200_000_000L) {
+            // Fitted rate: frames -> System.nanoTime through the
+            // first/latest read pairs (see the class doc).
+            calFirstWallNs +
+                (chunkStartFrame - calFirstFrame) * windowNs / windowFrames -
+                startNanos
+        } else {
+            // Calibration window still too small to fit a rate
+            // (first ~200 ms): nominal rate from the first read's
+            // wall time — the same line the fit converges to.
+            calFirstWallNs +
+                (chunkStartFrame - calFirstFrame) * 1_000_000_000L / sampleRate -
+                startNanos
+        }
+        var ptsUs = relNs / 1000
+        if (ptsUs < 0) ptsUs = 0
         if (ptsUs <= lastPtsUs) ptsUs = lastPtsUs + 1
         lastPtsUs = ptsUs
         return ptsUs
