@@ -173,7 +173,7 @@ jobs:
           echo "AAB OK: app.storycam + arm64-v8a, $(du -h "$AAB" | cut -f1)"
 
       # APK asset name is storycam-<version>-arm64.apk (versionName from
-      # pubspec.yaml). The static paths below name 0.5.35 literally — on a
+      # pubspec.yaml). The static paths below name 0.5.36 literally — on a
       # version bump, update them here, in the release files list, and in
       # website/latest.html, exactly as the release checklist already does.
       - name: Prepare APK artifact
@@ -191,9 +191,9 @@ jobs:
       - name: Upload StoryCam APK
         uses: actions/upload-artifact@v4
         with:
-          name: storycam-0.5.35-arm64-${{ github.sha }}
+          name: storycam-0.5.36-arm64-${{ github.sha }}
           path: |
-            packages/dual_cameras/example/storycam-0.5.35-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.36-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/storycam-play-release.aab
             packages/dual_cameras/example/SHA256SUMS.aab
@@ -212,16 +212,16 @@ jobs:
           prerelease: true
           fail_on_unmatched_files: true
           files: |
-            packages/dual_cameras/example/storycam-0.5.35-arm64.apk
+            packages/dual_cameras/example/storycam-0.5.36-arm64.apk
             packages/dual_cameras/example/SHA256SUMS
             packages/dual_cameras/example/build-info.txt
           body: |
-            StoryCam 0.5.35 is a dual camera recorder. This release fixes three video defects reported on 0.5.34: recordings no longer lag at the start or end with seconds of frozen picture (the audio track could start late and run past the end of the video; both tracks are now stamped from one shared clock), and the map circle burned into videos is round again instead of squashed (the burn snapshot no longer sweeps in the preview-only place label and attribution).
+            StoryCam 0.5.36 is a dual camera recorder. This release completes the video start/end and map fixes from PR #305: recordings now capture audio from the very start and drain cleanly to the end, so there is no lag at the start and no frozen picture at the end, and the map snapshot burned into videos is square, so the map circle is round again without the place label.
 
-            ## What's new in 0.5.35
+            ## What's new in 0.5.36
 
-            - Fixed: start-of-video lag and frozen end-of-video — audio and video stay on one clock (issue #302).
-            - Fixed: the burned-in map circle was vertically squashed and carried the place pill; it is a true circle again (issue #302).
+            - Fixed further: start-of-video lag and frozen end-of-video — audio is captured from the start and the recording drains cleanly to the end (PR #305).
+            - Fixed: the burned-in map circle was vertically squashed and carried the place pill; it is a true circle again (PR #305).
             - Same dual front+back recording, filters, and offline Russian/English captions.
 
             ## StoryCam ${{ github.ref_name }}
@@ -229,7 +229,7 @@ jobs:
             StoryCam records dual front+back portrait video in one take, with live filters and exposure controls. It adds on-device captions in Russian and English only, with an Auto/Russian/English language setting.
 
             ### Install
-            1. Download `storycam-0.5.35-arm64.apk` below.
+            1. Download `storycam-0.5.36-arm64.apk` below.
             2. Sideload it (allow "install unknown apps" when prompted).
             3. Open StoryCam and grant Camera and Microphone.
 

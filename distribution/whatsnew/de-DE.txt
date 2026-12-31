@@ -1,4 +1,4 @@
 StoryCam — Recorder für Front- und Rückkamera
-- Behoben: Videos hängen nicht mehr am Anfang und frieren am Ende nicht mehr ein — Ton und Bild bleiben synchron.
+- Weiter behoben: Videos starten sofort und enden sauber — kein Hängen am Anfang, kein eingefrorenes Bild am Ende, Ton und Bild synchron.
 - Behoben: Der in Videos eingebrannte Kartenkreis ist wieder rund, ohne Ortslabel.
 - Weiterhin gleichzeitige Aufnahme mit Front- und Rückkamera, Filter und Offline-Untertitel auf Russisch und Englisch.

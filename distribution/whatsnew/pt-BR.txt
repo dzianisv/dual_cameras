@@ -1,4 +1,4 @@
 StoryCam — gravador com câmera frontal e traseira
-- Corrigido: os vídeos não travam mais no início nem congelam no fim — áudio e vídeo permanecem sincronizados.
+- Corrigido ainda mais: os vídeos começam na hora e terminam limpos — sem travar no início nem imagem congelada no fim, áudio e vídeo sincronizados.
 - Corrigido: o círculo do mapa gravado nos vídeos voltou a ser redondo, sem o rótulo do local.
 - A mesma gravação dupla frontal e traseira, filtros e legendas offline em russo e inglês.

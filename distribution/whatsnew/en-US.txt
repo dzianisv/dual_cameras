@@ -1,4 +1,4 @@
 StoryCam — front and back camera recorder
-- Fixed: videos no longer lag at the start or freeze at the end — audio and video stay in sync.
+- Fixed further: videos start right away and end cleanly — no lag at the start, no frozen picture at the end, audio and video in sync.
 - Fixed: the map circle burned into videos is round again, without the place label.
 - Same dual front+back recording, filters, and offline Russian/English captions.
