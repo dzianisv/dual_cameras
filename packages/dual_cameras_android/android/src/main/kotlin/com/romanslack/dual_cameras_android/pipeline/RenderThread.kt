@@ -296,7 +296,17 @@ class RenderThread(
             // it the last submitted frame can be ~0.5 s old under
             // backlog pacing and the video track ends short of the
             // audio track (duration diff 0.404 s, run 52903151435).
-            if (recording) submitEncoderFrame(force = true)
+            if (recording) {
+                submitEncoderFrame(force = true)
+                // Duplicate final frame 2 ms later (issue #302):
+                // MediaMuxer derives the last sample's duration
+                // from the previous frame interval (~0.3-0.4 s at
+                // emulator frame rates), inflating video end past
+                // audio end (diff 0.406 s, run 52917216756). The
+                // duplicate caps the final interval at 2 ms so the
+                // track ends at the stop instant.
+                submitEncoderFrame(force = true, ptsOffsetUs = 2_000L)
+            }
             recording = false
             // Capture this recording's objects into locals first: the
             // teardown below must release THEM, never a newer
@@ -556,9 +566,9 @@ class RenderThread(
      * the first frame at the epoch and the final frame at stop, so
      * the video track spans the whole take.
      */
-    private fun submitEncoderFrame(force: Boolean) {
+    private fun submitEncoderFrame(force: Boolean, ptsOffsetUs: Long = 0L) {
         val surface = encoderSurface ?: return
-        val ptsNanos = System.nanoTime() - startNanos
+        val ptsNanos = System.nanoTime() - startNanos + ptsOffsetUs * 1000L
         val ptsUs = ptsNanos / 1000
         // Encoder backlog pacing (issue #302): if submitted frames
         // run more than MAX_ENCODER_BACKLOG ahead of encoder output
@@ -669,7 +679,7 @@ class RenderThread(
     companion object {
         private const val MSG_DRAW = 1
         private const val TAG = "DualCam"
-        private const val MAX_ENCODER_BACKLOG = 4L
+        private const val MAX_ENCODER_BACKLOG = 2L
         private const val MAX_SUBMIT_GAP_US = 400_000L
     }
 }
