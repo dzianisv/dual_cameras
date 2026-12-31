@@ -436,6 +436,13 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   int _mapSnapFailed = 0;
   int _mapSnapBytes = 0;
   int _mapSnapMaxBytes = 0;
+  // Issue #302: pixel size of the take's first snapshot, reported on
+  // the STOP line as snapSize=WxH — the burn stretches the snapshot
+  // into the square design rect, so a non-square snapshot IS the
+  // squashed map circle; the smoke gate asserts squareness from this
+  // line (the PNGs themselves are deleted when the burn succeeds).
+  int _mapSnapWidth = 0;
+  int _mapSnapHeight = 0;
   int _mapCapHit = 0;
   // Issue #81 instrumentation: the 500 ms tick has no backpressure — it
   // fires whether or not the previous snapshot finished. When a tick
@@ -1566,6 +1573,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapFailed = 0;
     _mapSnapBytes = 0;
     _mapSnapMaxBytes = 0;
+    _mapSnapWidth = 0;
+    _mapSnapHeight = 0;
     _mapCapHit = 0;
     _mapSnapInFlightStart = null;
     _mapSnapMaxMs = 0;
@@ -1698,6 +1707,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapAttempted++;
     try {
       final image = await boundary.toImage(pixelRatio: _mapPixelRatio);
+      if (_mapSnapWidth == 0) {
+        _mapSnapWidth = image.width;
+        _mapSnapHeight = image.height;
+      }
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
       if (byteData == null) {
@@ -1787,6 +1800,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     final capHit = _mapCapHit;
     final snapMaxMs = _mapSnapMaxMs;
     final overruns = _mapSnapOverruns;
+    final snapW = _mapSnapWidth;
+    final snapH = _mapSnapHeight;
     // Re-read the frames dir: a snapshot may have written its file but
     // not yet run its bookkeeping continuation (captured++ + track add)
     // when stop finalizes — the file on disk is the ground truth, and
@@ -1847,6 +1862,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapFailed = 0;
     _mapSnapBytes = 0;
     _mapSnapMaxBytes = 0;
+    _mapSnapWidth = 0;
+    _mapSnapHeight = 0;
     _mapCapHit = 0;
     _mapSnapInFlightStart = null;
     _mapSnapMaxMs = 0;
@@ -1860,7 +1877,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         'durationMs=$durationMs attempted=$attempted captured=$captured '
         'failed=$failed bytes=$bytes capHit=$capHit '
         'trackSamples=${track.length} dir=${dir.path} '
-        'snapMaxMs=$snapMaxMs snapOverruns=$overruns');
+        'snapMaxMs=$snapMaxMs snapOverruns=$overruns '
+        'snapSize=${snapW}x${snapH}');
     if (captured == 0) return null;
     return MapBurnManifest(
       framesDir: dir.path,

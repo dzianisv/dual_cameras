@@ -34,14 +34,17 @@ mapburn_check; the runner has no ffprobe):
     T4 first-frame duration; T5 max frame gap in the first 2 s;
     T6 last-frame duration (the Dec first-frame freeze guards)
   map:
-    M1 the take's first snapshot PNG (pulled from the device using
-       the [MAPBURN] STOP line's dir) is square within 2% — the burn
-       draws snapshots into a square rect, so a non-square snapshot
-       IS the broken map ratio;
+    M1 the take's snapshot size, logged on the [MAPBURN] STOP line
+       as snapSize=WxH (issue #302 instrumentation in main.dart), is
+       square within 2% and matches the design diameter (w*120/412)
+       within 20% — the burn draws snapshots into a square rect, so
+       a non-square snapshot IS the broken map ratio (baseline:
+       315x420, circle + place pill + attribution; the PNG files
+       are deleted when the burn succeeds, so the logged size is
+       the durable evidence);
     M2 in the burned t=2 s frame, the changed region inside the
-       design square covers >= 10% of the square and its width
-       matches the design diameter (w*120/412) within 20% — the map
-       is present at design size.
+       design square covers >= 10% of the square — the map is
+       present in the output.
 
 Usage: python3 tools/video_timing_check.py \
     [--original mapburn-original.mp4] [--burned mapburn-burned.mp4]
@@ -70,11 +73,7 @@ AFRAME_RE = re.compile(
     r"n:\s*\d+ pts:\s*\d+ pts_time:\s*([\d.]+)\s+.*?rate:\s*(\d+)\s+"
     r"nb_samples:\s*(\d+)")
 DURATION_RE = re.compile(r"Duration: (\d+):(\d+):([\d.]+)")
-STOP_RE = re.compile(
-    r"\[MAPBURN\] STOP takeId=(?P<take>\d+) durationMs=(?P<dur>\d+) "
-    r"attempted=(?P<att>\d+) captured=(?P<cap>\d+) "
-    r"failed=(?P<fail>\d+) bytes=(?P<bytes>\d+) capHit=(?P<cap_hit>\d+) "
-    r"trackSamples=(?P<track>\d+) dir=(?P<dir>\S+)")
+)
 
 
 def run(cmd, **kw):
@@ -182,66 +181,37 @@ def check_timing(ff, mp4, label, note):
     return ok
 
 
-def pull(device_path, local_name):
-    """adb pull, falling back to a copy via /sdcard (same as
-    mapburn_check: the app cache dir needs root on some images)."""
-    r = run(["adb", "pull", device_path, local_name])
-    if r.returncode == 0:
-        return True
-    base = device_path.rsplit("/", 1)[-1]
-    run(["adb", "shell", "cp", device_path, f"/sdcard/{base}"])
-    r = run(["adb", "pull", f"/sdcard/{base}", local_name])
-    return r.returncode == 0
-
-
-def first_snapshot(note):
-    """Pull the take's first map snapshot PNG from the device.
-    Returns the local path or None."""
-    r = run(["adb", "logcat", "-d"])
-    if r.returncode != 0:
-        note("MAP CHECK BROKEN: logcat read failed (adb transport)")
-        return None
-    stops = list(STOP_RE.finditer(r.stdout))
-    if not stops:
-        note("MAP CHECK BROKEN: no [MAPBURN] STOP line in logcat")
-        return None
-    dir_path = stops[-1].group("dir")
-    r = run(["adb", "shell", "ls", dir_path])
-    names = []
-    for ln in r.stdout.splitlines():
-        m = re.fullmatch(r"map_(\d+)\.png", ln.strip())
-        if m:
-            names.append((int(m.group(1)), ln.strip()))
-    if not names:
-        note(f"MAP CHECK BROKEN: no map_*.png in {dir_path}")
-        return None
-    names.sort()
-    src = f"{dir_path}/{names[0][1]}"
-    if not pull(src, "video-timing-snapshot.png"):
-        note(f"MAP CHECK BROKEN: could not pull snapshot {src}")
-        return None
-    return "video-timing-snapshot.png"
-
-
 def check_map(ff, orig, burned, note):
     from PIL import Image
 
     ok = True
-    snap = first_snapshot(note)
-    if snap is None:
+    # M1: snapshot geometry from the take's STOP line (snapSize=WxH,
+    # logged by main.dart at capture time, issue #302).
+    r = run(["adb", "logcat", "-d"])
+    if r.returncode != 0:
+        note("MAP CHECK BROKEN: logcat read failed (adb transport)")
         return False
-    im = Image.open(snap)
-    w, h = im.size
-    skew = abs(w - h) / max(w, h)
-    note(f"map snapshot {snap}: {w}x{h}px, |w-h|/max {skew:.3f} "
+    size = None
+    for ln in r.stdout.splitlines():
+        if "[MAPBURN] STOP " not in ln:
+            continue
+        m = re.search(r"snapSize=(\d+)x(\d+)", ln)
+        cap = re.search(r"captured=(\d+)", ln)
+        if m and cap and int(cap.group(1)) >= 1:
+            size = (int(m.group(1)), int(m.group(2)))
+    if size is None:
+        note("MAP CHECK BROKEN: no [MAPBURN] STOP line with snapSize "
+             "and captured>=1 — snapshot geometry unproven")
+        return False
+    sw, sh = size
+    skew = abs(sw - sh) / max(sw, sh) if max(sw, sh) else 1.0
+    note(f"map snapshot size {sw}x{sh}px, |w-h|/max {skew:.3f} "
          f"(tol {SNAPSHOT_ASPECT_TOL})")
     if skew > SNAPSHOT_ASPECT_TOL:
-        note(f"MAP FAIL: map snapshot is {w}x{h}, not square — the "
+        note(f"MAP FAIL: map snapshot is {sw}x{sh}, not square — the "
              "burn stretches it into the square design rect, so the "
              "map circle lands squashed (issue #302 defect 3)")
         ok = False
-    else:
-        note("MAP snapshot is square (M1 pass)")
 
     if not extract_frame(ff, orig, "video-timing-map-orig.png", 2.0):
         note("MAP FAIL: no original frame at t=2s")
@@ -256,26 +226,24 @@ def check_map(ff, orig, burned, note):
         return False
     W, _H = a.size
     d = int(round(W * 120 / 412.0))
+    if abs(sw - d) > d * MAP_DIAMETER_TOL:
+        note(f"MAP FAIL: snapshot width {sw}px vs design diameter "
+             f"{d}px for a {W}px-wide frame — burned map wrong size")
+        ok = False
     pad = int(round(W * 16 / 412.0))
     pa = list(a.crop((pad, pad, pad + d, pad + d)).getdata())
     pb = list(b.crop((pad, pad, pad + d, pad + d)).getdata())
     diff = [abs(p[0] - q[0]) + abs(p[1] - q[1]) + abs(p[2] - q[2])
             for p, q in zip(pa, pb)]
     frac = sum(1 for v in diff if v > 30) / len(diff)
-    xs = [i % d for i, v in enumerate(diff) if v > 30]
-    width = (max(xs) - min(xs) + 1) if xs else 0
     note(f"map in-frame: diff fraction in design square {frac:.3f} "
-         f"(min {MAP_MIN_DIFF_FRACTION}), changed width {width}px "
-         f"vs design diameter {d}px (tol {MAP_DIAMETER_TOL})")
+         f"(min {MAP_MIN_DIFF_FRACTION})")
     if frac < MAP_MIN_DIFF_FRACTION:
         note("MAP FAIL: burned frame's map square barely differs "
              "from the original — map missing or tiny")
         ok = False
-    if xs and abs(width - d) > d * MAP_DIAMETER_TOL:
-        note(f"MAP FAIL: map width {width}px vs design {d}px")
-        ok = False
     if ok:
-        note("MAP PASS: square snapshot, map present at design size")
+        note("MAP PASS: square snapshot at design size, map present")
     return ok
 
 

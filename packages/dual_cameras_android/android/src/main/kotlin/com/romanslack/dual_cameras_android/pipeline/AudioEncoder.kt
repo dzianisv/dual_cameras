@@ -20,17 +20,18 @@ import androidx.annotation.RequiresPermission
  * epoch — the SAME CLOCK_MONOTONIC base the GL thread uses to stamp video
  * frames — so the two tracks line up. PTS is clamped monotonic per track.
  *
- * The anchor the PTS formula maps through MUST be latched in [begin],
- * before the read loop starts (issue #302). It used to latch lazily at
- * the first computePtsUs — i.e. after the first read() returned — and
- * on the emulator HAL (smoke run 52879972726) the first timestamp then
- * described a point +1.87 s after the epoch with framePosition ~0, so
- * the WHOLE audio track landed shifted by the first-read delay: the
- * file's head plays with the tracks offset by that much and its last
- * ~2.5 s have no video frames at all — players hold the last frame
- * frozen (the static tail). Latching in begin() — capture has just
- * started, the first frames are in flight — pins the anchor to the
- * epoch instead.
+ * Two anchor rules keep the audio on the video's clock (issue #302).
+ * The anchor is first latched in [begin], before the read loop starts:
+ * the pre-#302 code latched it lazily at the first computePtsUs —
+ * after the first read() returned — and the whole track landed
+ * shifted by the first-read delay (+1.87 s on baseline smoke run
+ * 52879972726; the file's last ~2.5 s then have no video frames at
+ * all, and players hold the last frame frozen — the static tail).
+ * And computePtsUs RE-anchors on every chunk through the current
+ * (framePosition, nanoTime) pair, so a HAL whose sample clock drifts
+ * against the wall clock (the emulator's runs ~3.7% fast: 24.43 s of
+ * samples inside a 23.56 s take, run 52886629082) cannot accumulate
+ * that drift into the track's duration.
  *
  * Setup is split in two so the epoch can be taken AFTER the expensive
  * part: [prepare] creates/configures/starts the codec and builds the
@@ -202,14 +203,16 @@ class AudioEncoder(
             if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) ==
                 AudioRecord.SUCCESS
             ) {
-                if (anchorFrames < 0) {
-                    // Safety net only: begin() latches the anchor
-                    // before the loop starts (issue #302). Reaching
-                    // this means begin() never ran its latch (the
-                    // pre-#302 lazy path, with its first-read delay).
-                    anchorFrames = ts.framePosition
-                    anchorNanos = ts.nanoTime
-                }
+                // Re-anchor on EVERY chunk (issue #302): this chunk
+                // is mapped through the CURRENT (framePosition,
+                // nanoTime) pair, so sample-clock drift against the
+                // wall clock cannot accumulate over the take — the
+                // residual error is one chunk's extrapolation. The
+                // latch-once version let the emulator HAL's ~3.7%
+                // fast sample clock stretch the audio track +1.32 s
+                // past the video (run 52886629082).
+                anchorFrames = ts.framePosition
+                anchorNanos = ts.nanoTime
                 ptsNs = anchorNanos +
                     (chunkStartFrame - anchorFrames) * 1_000_000_000L / sampleRate
             } else {

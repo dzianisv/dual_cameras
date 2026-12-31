@@ -139,11 +139,12 @@
 # overhang <= 0.6 s (a longer audio track leaves the file tail with
 # no video frames — players freeze the last frame: the static tail),
 # first-frame / early-gap / last-frame duration guards, and the map
-# snapshot pulled from the device must be square within 2% (the burn
-# stretches it into the square design rect, so a non-square snapshot
-# IS the squashed map circle). Baseline (run 52879972726, unfixed
-# main): audio +1.87 s at the head, +2.54 s at the tail, snapshot
-# ~315x420 with the place pill + attribution burned in.
+# snapshot size logged on the [MAPBURN] STOP line (snapSize=WxH) must
+# be square within 2% (the burn stretches it into the square design
+# rect, so a non-square snapshot IS the squashed map circle).
+# Baseline (run 52879972726, unfixed main): audio +1.87 s at the
+# head, +2.54 s at the tail, snapshot 315x420 with the place pill +
+# attribution burned in.
 name: StoryCam emulator smoke test
 
 on:
@@ -664,7 +665,6 @@ jobs:
             video-timing-map.png
             video-timing-map-orig.png
             video-timing-tail.png
-            video-timing-snapshot.png
             gallery-single.png
             gallery-single-original.png
             gallery-single.mp4
