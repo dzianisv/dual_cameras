@@ -84,6 +84,7 @@ class RenderThread(
     private var maxDistinctGapMsFirst1s = 0L
     private var lastDistinctCamTs = Long.MIN_VALUE
     private var lastDistinctSubmitPtsUs = -1L
+    private var videoSkippedBacklog = 0L
 
     // Teardown runs off the GL thread (issue #302 §A6): the GL thread
     // never blocks on drain, preview continues during teardown.
@@ -265,6 +266,7 @@ class RenderThread(
                 maxDistinctGapMsFirst1s = 0
                 lastDistinctCamTs = Long.MIN_VALUE
                 lastDistinctSubmitPtsUs = -1
+                videoSkippedBacklog = 0
                 recording = true
             } catch (t: Throwable) {
                 Log.e(TAG, "startRecording failed; recording not started", t)
@@ -305,6 +307,7 @@ class RenderThread(
             val subFirst1s = submittedFirst1s
             val distinctFirst1s = distinctCamTsFirst1s
             val maxGapFirst1s = maxDistinctGapMsFirst1s
+            val skippedBacklog = videoSkippedBacklog
             // Signal both EOS concurrently, non-blocking (§A6): audio
             // requestStop unblocks a parked read; video EOS starts
             // its drain-to-EOS-flag loop. The GL thread never blocks
@@ -332,6 +335,8 @@ class RenderThread(
                     }
                     val audioDone = awaitLatch(aenc?.doneLatch)
                     val videoDone = awaitLatch(venc?.doneLatch)
+                    val audioDrainTimeout = !audioDone
+                    val videoDrainTimeout = !videoDone
                     if (!audioDone || !videoDone) {
                         Log.e(TAG, "teardown drain deadline: " +
                             "audioDone=$audioDone videoDone=$videoDone " +
@@ -382,7 +387,10 @@ class RenderThread(
                             "muxerDroppedVideo=${mux?.droppedVideo ?: 0} " +
                             "muxerDroppedAudio=${mux?.droppedAudio ?: 0} " +
                             "clampCount=${aenc.clampCount} " +
-                            "inputBufferDropped=${aenc.inputBufferDropped}")
+                            "inputBufferDropped=${aenc.inputBufferDropped} " +
+                            "videoSkippedBacklog=$skippedBacklog " +
+                            "audioDrainTimeout=$audioDrainTimeout " +
+                            "videoDrainTimeout=$videoDrainTimeout")
                     }
                     // EGL encoder surface is GL-context-owned: post
                     // its release back to the GL handler, no waiting.
@@ -527,7 +535,19 @@ class RenderThread(
         }
 
         if (recording) {
-            encoderSurface?.let { surface ->
+            // Encoder backlog pacing (issue #302): if submitted
+            // frames run more than MAX_ENCODER_BACKLOG ahead of
+            // encoder output consumption, skip this encoder submit
+            // (preview still draws). An unbounded input-surface
+            // queue drops tail frames inside the codec — smoke run
+            // 52895041502 submitted 133, wrote 124, last submitted
+            // PTS 27.13 s vs file video end 25.50 s. Skipped frames
+            // are counted, never submitted, so submitted==written
+            // stays measurable by the gate.
+            val backlog = videoSubmitted - (muxer?.consumedVideo ?: 0L)
+            if (backlog > MAX_ENCODER_BACKLOG) {
+                videoSkippedBacklog++
+            } else encoderSurface?.let { surface ->
                 egl.makeCurrent(surface)
                 compositor.blit(width, height)
                 // Video + audio must share ONE clock/epoch or the muxer emits a
@@ -621,5 +641,6 @@ class RenderThread(
     companion object {
         private const val MSG_DRAW = 1
         private const val TAG = "DualCam"
+        private const val MAX_ENCODER_BACKLOG = 4L
     }
 }

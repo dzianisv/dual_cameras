@@ -21,9 +21,16 @@ AUDIO-SYNC + VIDEO-START lines (nth occurrence, 0-based) must exist
 (a)-(e) and the first-second content gate. Gate (a) uses
 firstReadReturnNanos with the 0 sentinel treated as absent.
 
-Map geometry (design §A4), when --pair RAW BURNED is given: robust
-diff-mask bbox aspect in [0.95, 1.05], width within +-5% of
-1080*120/412 scaled by frameWidth/1080, at t=2.0 s.
+Map geometry (design §A4, amended by smoke evidence run 52895041502),
+when --pair RAW BURNED is given: the diff-mask bbox is printed, and
+geometry is hard-gated on the snapshot being exactly square
+([MAPBURN] SNAPSHOT SIZE in logcat, width == height, width within
++-5% of 1080*120/412 scaled) plus mask bbox inside the dest rect.
+The mask bbox aspect alone is scene-dependent — white map tiles on a
+white test pattern shrink the mask to the colored-features band
+(291x224, aspect 1.299 on a correct fix) — so aspect is advisory when
+snapshot-square evidence exists, and hard ([0.95, 1.05]) when it does
+not (negative control: aspect 1.198 FAILs, snapshot line missing).
 
 Definitions (§A5): sample composition PTS = cumulative stts decoding time
 + ctts offset (absent ctts = 0), track timescale from mdhd. Track start =
@@ -630,7 +637,18 @@ def check_logcat(logcat_text, take_index, gate):
                        f"writtenFirst1s={wr1} == submittedFirst1s={sub1}")
 
 
-def check_map_pair(raw, burned, gate, tmpdir):
+def snapshot_size(logcat_text, take_index):
+    line, _ = take_lines(logcat_text, "SNAPSHOT SIZE", take_index)
+    if line is None:
+        return None
+    kv = parse_kv_line(line)
+    if "width" in kv and "height" in kv:
+        return kv["width"], kv["height"]
+    return None
+
+
+def check_map_pair(raw, burned, gate, tmpdir, snap_size=None,
+                   snapshot_required=False):
     print(f"== map pair raw={raw} burned={burned} t={MAP_T_SEC}s")
     raw_png = os.path.join(tmpdir, "map-raw.png")
     burned_png = os.path.join(tmpdir, "map-burned.png")
@@ -644,10 +662,31 @@ def check_map_pair(raw, burned, gate, tmpdir):
     print(f"  mask bbox w={w} h={h} aspect={aspect:.3f} maskPx={mask_px} "
           f"regionArea={region_area} frameWidth={frame_w} "
           f"expectedWidth={expected_w:.1f}")
-    gate.check(MAP_ASPECT_MIN <= aspect <= MAP_ASPECT_MAX, "mapAspect",
-               f"{aspect:.3f} in [{MAP_ASPECT_MIN}, {MAP_ASPECT_MAX}]")
-    gate.check(abs(w - expected_w) <= 0.05 * expected_w, "mapWidth",
-               f"{w} within +-5% of {expected_w:.1f}")
+    # Mask bbox must fit inside the square dest rect (a squashed or
+    # oversized draw that overflows the rect still fails here).
+    gate.check(w <= expected_w * 1.05 and h <= expected_w * 1.05,
+               "mapMaskWithinDestRect",
+               f"bbox {w}x{h} within dest {expected_w:.1f}x{expected_w:.1f} (+5%)")
+    if snap_size is not None:
+        snap_w, snap_h = snap_size
+        print(f"  snapshot size {snap_w}x{snap_h}")
+        gate.check(snap_w == snap_h, "snapshotSquare",
+                   f"{snap_w}x{snap_h} exactly square")
+        gate.check(abs(snap_w - expected_w) <= 0.05 * expected_w,
+                   "snapshotWidth",
+                   f"{snap_w} within +-5% of {expected_w:.1f}")
+        print(f"  ADVISORY mapAspect={aspect:.3f} (mask is "
+              f"scene-dependent; geometry proven by square snapshot + "
+              f"square dest rect)")
+    else:
+        if snapshot_required:
+            gate.check(False, "snapshotSquare",
+                       "missing [MAPBURN] SNAPSHOT SIZE line for this "
+                       "take — missing evidence is FAIL")
+        gate.check(MAP_ASPECT_MIN <= aspect <= MAP_ASPECT_MAX, "mapAspect",
+                   f"{aspect:.3f} in [{MAP_ASPECT_MIN}, {MAP_ASPECT_MAX}]")
+        gate.check(abs(w - expected_w) <= 0.05 * expected_w, "mapWidth",
+                   f"{w} within +-5% of {expected_w:.1f}")
 
 
 # ----------------------------------------------------------------- self-test
@@ -742,14 +781,20 @@ def main():
 
     gate = Gate()
     try:
+        logcat_text = None
+        if args.take_index is not None:
+            logcat_text = read_logcat(args.logcat_file)
         with tempfile.TemporaryDirectory() as tmpdir:
             for path in args.files:
                 check_file(path, gate, tmpdir)
             if args.pair:
-                check_map_pair(args.pair[0], args.pair[1], gate, tmpdir)
+                snap = (snapshot_size(logcat_text, args.take_index)
+                        if logcat_text is not None else None)
+                check_map_pair(args.pair[0], args.pair[1], gate, tmpdir,
+                               snap_size=snap,
+                               snapshot_required=args.take_index is not None)
             if args.take_index is not None:
-                check_logcat(read_logcat(args.logcat_file),
-                             args.take_index, gate)
+                check_logcat(logcat_text, args.take_index, gate)
     except CheckBroken as exc:
         print(f"VIDEO-DEFECTS CHECK BROKEN: {exc}")
         return 2

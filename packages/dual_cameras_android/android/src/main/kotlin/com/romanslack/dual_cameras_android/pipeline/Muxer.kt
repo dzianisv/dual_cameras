@@ -13,11 +13,15 @@ import java.nio.ByteBuffer
  * added; all calls serialized under one lock; `stop()` only after both streams
  * signalled end-of-stream.
  *
- * Samples that arrive before start (or after stop) are COUNTED as
- * dropped, never silently discarded (issue #302 design §A3): the
- * counters land in the AUDIO-SYNC/VIDEO-START log lines and the smoke
- * gate requires them to be 0. Codec-config and empty (EOS) buffers are
- * not drops.
+ * Samples that arrive before start are BUFFERED and flushed in PTS
+ * order when the muxer starts (issue #302 design §A3 buffer-and-flush,
+ * enabled after smoke run 52895041502 proved the drop count non-zero:
+ * muxerDroppedAudio=48 — the video output format arrived ~1 s after
+ * the epoch on the emulator, and dropping those audio samples was the
+ * head offset). Samples after stop, or beyond the buffer cap, are
+ * COUNTED as dropped, never silently discarded: the counters land in
+ * the AUDIO-SYNC/VIDEO-START log lines and the smoke gate requires
+ * them to be 0. Codec-config and empty (EOS) buffers are not drops.
  */
 class Muxer(outputPath: String, private val expectAudio: Boolean) {
 
@@ -43,6 +47,23 @@ class Muxer(outputPath: String, private val expectAudio: Boolean) {
     val writtenVideoFirst1s: Long
         get() = synchronized(lock) { writtenVideoFirst1sCount }
 
+    /** Written + pre-start-buffered video samples: encoder output
+     *  consumption, for GL backlog pacing (issue #302). */
+    val consumedVideo: Long
+        get() = synchronized(lock) {
+            writtenVideoCount + buffered.count { it.isVideo }
+        }
+
+    private class BufferedSample(
+        val track: Int,
+        val isVideo: Boolean,
+        val bytes: ByteArray,
+        val info: MediaCodec.BufferInfo,
+    )
+
+    private val buffered = mutableListOf<BufferedSample>()
+    private var bufferedBytes = 0L
+
     fun addVideoTrack(format: MediaFormat) = synchronized(lock) {
         if (videoTrack < 0) videoTrack = muxer.addTrack(format)
         maybeStart()
@@ -60,6 +81,25 @@ class Muxer(outputPath: String, private val expectAudio: Boolean) {
         if (videoReady && audioReady) {
             muxer.start()
             started = true
+            // Flush pre-start samples in PTS order (stable across
+            // tracks; per-track order is preserved by construction).
+            val pending = buffered.sortedBy { it.info.presentationTimeUs }
+            buffered.clear()
+            bufferedBytes = 0
+            for (sample in pending) {
+                muxer.writeSampleData(
+                    sample.track, ByteBuffer.wrap(sample.bytes), sample.info)
+                countWritten(sample.isVideo, sample.info.presentationTimeUs)
+            }
+        }
+    }
+
+    private fun countWritten(isVideo: Boolean, ptsUs: Long) {
+        if (isVideo) {
+            writtenVideoCount++
+            if (ptsUs <= 1_000_000L) writtenVideoFirst1sCount++
+        } else {
+            writtenAudioCount++
         }
     }
 
@@ -80,19 +120,36 @@ class Muxer(outputPath: String, private val expectAudio: Boolean) {
                 info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 ||
                     info.size <= 0
             if (!isConfigOrEmpty) {
-                if (!started || stopped || track < 0) {
-                    if (isVideo) droppedVideoCount++ else droppedAudioCount++
-                } else {
-                    buffer.position(info.offset)
-                    buffer.limit(info.offset + info.size)
-                    muxer.writeSampleData(track, buffer, info)
-                    if (isVideo) {
-                        writtenVideoCount++
-                        if (info.presentationTimeUs <= 1_000_000L) {
-                            writtenVideoFirst1sCount++
+                when {
+                    stopped || track < 0 -> {
+                        if (isVideo) droppedVideoCount++
+                        else droppedAudioCount++
+                    }
+                    !started -> {
+                        // Buffer-and-flush (see class doc): copy the
+                        // sample; the codec reuses its output buffer.
+                        if (bufferedBytes + info.size > MAX_BUFFERED_BYTES) {
+                            if (isVideo) droppedVideoCount++
+                            else droppedAudioCount++
+                        } else {
+                            val bytes = ByteArray(info.size)
+                            buffer.position(info.offset)
+                            buffer.limit(info.offset + info.size)
+                            buffer.get(bytes)
+                            val copy = MediaCodec.BufferInfo().apply {
+                                set(0, info.size,
+                                    info.presentationTimeUs, info.flags)
+                            }
+                            buffered.add(
+                                BufferedSample(track, isVideo, bytes, copy))
+                            bufferedBytes += info.size
                         }
-                    } else {
-                        writtenAudioCount++
+                    }
+                    else -> {
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        muxer.writeSampleData(track, buffer, info)
+                        countWritten(isVideo, info.presentationTimeUs)
                     }
                 }
             }
@@ -102,6 +159,13 @@ class Muxer(outputPath: String, private val expectAudio: Boolean) {
     fun stopAndRelease() = synchronized(lock) {
         if (stopped) return
         stopped = true
+        // Buffered samples that never flushed (muxer never started)
+        // are drops, counted as such.
+        for (sample in buffered) {
+            if (sample.isVideo) droppedVideoCount++ else droppedAudioCount++
+        }
+        buffered.clear()
+        bufferedBytes = 0
         try {
             if (started) muxer.stop()
         } catch (_: Throwable) {
@@ -111,3 +175,5 @@ class Muxer(outputPath: String, private val expectAudio: Boolean) {
         }
     }
 }
+
+private const val MAX_BUFFERED_BYTES = 16L * 1024 * 1024

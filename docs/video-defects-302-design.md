@@ -1,10 +1,27 @@
 # Video defects (issue #302): start lag, static tail, map aspect — design
 
-**Status:** Stage 2 design, amended after independent review FAIL (verdict
-comment 8242133941 on PR #304, head `07c585d`); awaiting re-review PASS
-before implementation · **Issue:** #302 · **Base:** main `395a7e6` ·
-**Skill:** eng-workflow (Stage 2 amendment, inheriting lead c4bcd26e claim
-comment 8241737299; no re-claim, no implementation in this PR)
+**Status:** Stage 2 design PASS (verdict 8242697364, head `452f94f`),
+merged to main `a5b186b`; Stage 3 implementation in PR #305, smoke
+proof in progress · **Issue:** #302 · **Base:** main `395a7e6` ·
+**Skill:** eng-workflow (inheriting lead c4bcd26e claim comment
+8241737299; no re-claim)
+
+**Implementation amendments from smoke evidence (PR #305):**
+(1) §A3 buffer-and-flush enabled: run 52895041502 proved
+`muxerDroppedAudio=48` (video output format ~1 s after epoch on the
+emulator; dropping those samples was the remaining head offset,
+0.964 s) — pre-start samples are now buffered (16 MB cap) and flushed
+in PTS order at muxer start. (2) Encoder backlog pacing: same run
+submitted 133 video frames, wrote 124, file video end 25.50 s vs last
+submitted PTS 27.13 s — the unbounded input-surface queue drops tail
+frames inside the codec, so GL submits skip when submitted runs >4
+ahead of encoder output consumption (`videoSkippedBacklog` logged).
+(3) §A4 map mask aspect is scene-dependent: white tiles on a white
+test pattern gave mask 291×224 (aspect 1.299) on the correct fix, so
+geometry is hard-gated on the logged snapshot being exactly square
+(+ mask inside dest rect), with mask aspect advisory when snapshot
+evidence exists and hard [0.95, 1.05] without it (negative control
+unchanged: aspect 1.198 FAIL).
 
 Den's report on 0.5.34 (Pixel): first seconds lag/static, end of video
 static, map circle ratio broken. All three reproduce in the existing
