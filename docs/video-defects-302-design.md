@@ -1,10 +1,10 @@
 # Video defects (issue #302): start lag, static tail, map aspect — design
 
-**Status:** Stage 2 design, amended after independent review FAIL (verdict
-comment 8242133941 on PR #304, head `07c585d`); awaiting re-review PASS
-before implementation · **Issue:** #302 · **Base:** main `395a7e6` ·
-**Skill:** eng-workflow (Stage 2 amendment, inheriting lead c4bcd26e claim
-comment 8241737299; no re-claim, no implementation in this PR)
+**Status:** IMPLEMENTED — shipped in v0.5.35+42 (PR #303, merge
+`205a7c4b`; tag `v0.5.35` on `c3db9aa1`), live on Play production; issue
+#302 closed. This doc remains the pre-implementation design record — the
+binding as-built record is `ARCHITECTURE.md` §13. · **Issue:** #302 ·
+**Base:** main `395a7e6`
 
 Den's report on 0.5.34 (Pixel): first seconds lag/static, end of video
 static, map circle ratio broken. All three reproduce in the existing
@@ -14,6 +14,41 @@ Amendment map (review findings 1–6 → sections below): 1 → §A1, 2 → §A2
 3 → §A3, 4 → §A4, 5 → §A5, 6 → §A6. Map fix, drain defect list, gate
 thresholds, docs plan, 0.5.35 + Stage 6 phone check are unchanged from the
 reviewed head except where §A1–§A6 explicitly supersede them.
+
+## As-built outcome (what actually shipped — read before citing the plan)
+
+The shipped fix is **not** the §A1–§A6 plan. Implementation measurement
+killed the plan's premise: packet inspection showed the first audio
+sample *in the file* at PTS 0.7476 s under two different PTS schemes —
+`Muxer` was dropping every audio sample written before `muxer.start()`
+(the audio codec is ready ~0.75 s before the video track), so the loss
+was in the muxer, not only in the clock. Shipped instead (ARCHITECTURE.md
+§13 is the full record):
+
+- **Audio PTS:** epoch-anchored **rate fit** in `AudioEncoder.kt`
+  (frame 0 = the shared epoch; ns-per-frame fitted from first/latest
+  (frames, `System.nanoTime`) read pairs). The §A1 capture-before-epoch
+  + discard/trim scheme and the §A2 frame-count PTS were not built; the
+  §A6 drain-to-EOS rework was not needed.
+- **Stop ceiling:** `RenderThread.stopRecordingResult` passes the last
+  stamped video PTS + 100 ms to `AudioEncoder.stop(ceilingUs)`.
+- **Muxer bound:** `Muxer.kt` queues audio samples and flushes each
+  only once the video track's last written PTS covers it (+300 ms
+  slack); at stop, queued samples past the bound are dropped. Head and
+  tail alignment are file-level guarantees, independent of HAL clocks.
+- **Map:** as planned in Fix 3 — `MapCircle.boundaryKey` wraps the
+  circle only; snapshot 315×420 → **315×315**; `[MAPBURN] STOP` logs
+  `snapSize=WxH` as the durable gate evidence.
+- **Gate:** shipped as `tools/video_timing_check.py` (T1 audio start
+  ≤0.50 s, T2 A/V end delta ≤0.60 s, T3 overhang ≤0.60 s, T4–T6
+  first-frame/early-gap/last-frame guards, M1 snapshot square within
+  2%, M2 in-frame map presence), not the planned
+  `video_defects_check.py`; it runs in the smoke leg after the MAPBURN /
+  GALLERY-SINGLE / BURN-PROGRESS checks.
+
+Post-fix measurements (smoke run 52900809969; baseline run 52879972726):
+audio start offset +1.87 s → **−0.06 s**; A/V end delta +2.54 s →
+**+0.23 s**; file overhang +2.54 s → **+0.23 s**.
 
 ## Context brief
 
