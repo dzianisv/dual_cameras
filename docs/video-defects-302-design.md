@@ -151,10 +151,16 @@ the read loop in discard mode); build/start `VideoEncoder`; then take
 the epoch and call `AudioEncoder.begin(epoch)`. Video-encoder setup time
 is therefore HAL start latency absorbed before the epoch, not after it.
 The discard-mode loop reads and counts frames, timestamps every read
-return (`System.nanoTime()`), and queues nothing to the codec. It also
-lets the AAC output format arrive and `Muxer.addAudioTrack` happen
-before the epoch, so the muxer can start on the video format (see drop
-counters in §A3).
+return (`System.nanoTime()`), and queues nothing to the codec. It does
+NOT make the AAC output format arrive before the epoch: the loop never
+drains the codec in discard mode, and `Muxer.addAudioTrack` is only
+called from `drain()` on `INFO_OUTPUT_FORMAT_CHANGED`
+(`AudioEncoder.kt:186-192`), so no format can be received pre-epoch.
+The design therefore does not rely on pre-epoch `addAudioTrack` (no
+`drain()` polling is added to discard mode): the audio track is added
+after the first retained chunk is queued post-epoch, the same timing
+as today, and any sample dropped before muxer start is caught by the
+drop-counter gate (§A1(d)/§A3), not assumed away.
 
 **Bounded flowing-wait before the epoch.** After video setup, if no
 discard read has returned yet, wait for the first discard read up to
@@ -186,25 +192,93 @@ the offset exceeds 0.25 s — a late HAL start surfaces as a failed gate
 to fix (earlier capture start), never as silent desync.
 
 **Discriminator evidence, logged every take** (one `AUDIO-SYNC` line at
-stop, plus first-read fields at begin): epoch, `prepareStart`,
-`startRecordingReturn`, `firstReadReturn`, `audioFlowingWaitMs`,
-`discardedFramesPreEpoch`, `framesInFirstRetainedRead`, anchor
-`framePosition`/`nanoTime`/implied-frame-0 delta, `totalFramesRead`,
-`lastReadReturn`, `stopCall`, video frames submitted (GL encoder blits
-while recording) vs written to muxer, first/last video PTS, muxer
-dropped-sample counters (§A3), monotonic-clamp count (§A2). Reset
-`encoderFrameCount` in `startRecording` so the first-video-frame proof
-logs every take (unchanged from reviewed head).
+stop carrying the final value of every field below, plus the
+first-read fields at begin). Exact field definitions — name, unit, and
+when captured; retained and discarded frame counters are separate and
+never summed into a gate input:
+
+- `epochNanos` (ns, `System.nanoTime()` clock): the shared A/V epoch,
+  captured when taken after video setup, before `begin(epoch)`.
+- `prepareStartNanos` (ns): entry to `AudioEncoder.prepare()`.
+- `startRecordingReturnNanos` (ns): return of
+  `AudioRecord.startRecording()` inside `prepare()`.
+- `firstReadReturnNanos` (ns): return of the first discard-mode read
+  that returned >0 frames; 0 if none returned before the epoch.
+- `audioFlowingWaitMs` (ms, duration): time spent in the bounded
+  flowing-wait above; 0 if capture was already flowing.
+- `audioLateStart` (bool): true on the fallback path (capture not
+  flowing by epoch + 300 ms), false on the flowing path.
+- `sampleRate` (Hz): configured capture rate (48000 today).
+- `readSizeBytes` (bytes): the read buffer size (`readSize`,
+  `AudioEncoder.kt:39,120`); bounds HAL buffer lag (§A2).
+- `discardedFramesPreEpoch` (frames): frames read and NOT retained —
+  every whole chunk whose read returned at/before the epoch, plus the
+  `preEpochFrames` trimmed from the straddling chunk's head (§A2).
+  Incremented as each discard/trim happens. This is the only counter
+  the discard window (video-encoder setup time, unbounded by design)
+  can grow.
+- `retainedFrames` (frames): frames retained for the take — the
+  straddling chunk's post-epoch remainder plus every frame of every
+  later read (including the final partial chunk), counted when read,
+  before queueing. Excludes everything in `discardedFramesPreEpoch`
+  by construction. A chunk later dropped by the §A2 clamp rule was
+  counted here when read; that take FAILs on gate (d) regardless.
+- `totalFramesRead` (frames): the existing counter
+  (`AudioEncoder.kt:59,149-150`), every frame of every read, retained
+  and discarded. Diagnostic only — never a gate input (see gate (b)).
+  Invariant, asserted by the checker:
+  `totalFramesRead == discardedFramesPreEpoch + retainedFrames`.
+- `framesInFirstRetainedRead` (frames): total frames `n` in the read
+  containing the first retained frame, before the §A2 head trim (the
+  retained portion of that read is `n − preEpochFrames` on the flowing
+  path, `n` on the fallback path).
+- `firstRetainedPtsUs` (µs, media time): PTS assigned to the first
+  retained frame (§A2 flowing path, §A1 fallback offset otherwise).
+- `lastReadReturnNanos` (ns): return of the last read that returned
+  >0 frames (including the final partial chunk), captured in the loop
+  before queueing; 0 if no retained read ever returned.
+- `stopCallNanos` (ns): when stop was signalled to the audio encoder.
+- `anchorFramePosition` (frames), `anchorNanos` (ns),
+  `anchorFrame0DeltaMs` (ms, signed): the once-sampled `getTimestamp`
+  anchor and its implied frame-0 time minus the epoch; cross-check
+  only, never moves PTS.
+- `videoSubmitted` / `videoWritten` (frames): GL encoder blits while
+  recording vs samples written to the muxer, final counts at stop
+  after drain.
+- `firstVideoPtsUs` / `lastVideoPtsUs` (µs, media time): first/last
+  submitted video PTS.
+- `muxerDroppedVideo` / `muxerDroppedAudio` (samples): muxer
+  dropped-sample counters (§A3), final counts at stop.
+- `clampCount` (chunks): §A2 monotonic-clamp drops, final count.
+
+Reset `encoderFrameCount` in `startRecording` so the first-video-frame
+proof logs every take (unchanged from reviewed head).
 
 **Desync gate (smoke, logcat + mp4; offset alone is not proof).** The
 checker parses `AUDIO-SYNC` for the smoke takes and hard-FAILs unless
 all hold: (a) `discardedFramesPreEpoch > 0` OR
 `firstReadReturn − epoch ≤ 250 ms` (capture proven flowing at/near the
 epoch — a PTS shift over a genuinely late capture cannot satisfy this);
-(b) captured-duration vs wall: `|totalFramesRead/sampleRate −
-(lastReadReturn − captureStartEstimate)| ≤ 0.35 s`, where
-`captureStartEstimate` is epoch on the flowing path and the fallback
-first-chunk start otherwise (catches frame-count/PTS compression);
+(b) retained-duration vs wall:
+`|retainedFrames/sampleRate − (lastReadReturnNanos −
+captureStartEstimateNanos)/1e9| ≤ 0.35 s`, where
+`captureStartEstimateNanos` is `epochNanos` on the flowing path and
+`epochNanos + firstRetainedPtsUs×1000` on the fallback path (catches
+frame-count/PTS compression). Gate (b) uses RETAINED frames only:
+`totalFramesRead` includes pre-epoch discarded frames
+(`AudioEncoder.kt:59,149-150`) while the wall interval starts at the
+epoch, and the discard window is video-encoder setup time —
+unbounded by design and routinely >0.35 s on the emulator — so gating
+on `totalFramesRead` would hard-FAIL a correct, in-sync take by
+exactly the discard duration. The discard window is therefore
+accounted for by exclusion from both sides of (b) (retained frames
+against the post-epoch wall interval; residual difference is HAL
+read lag, bounded by the `readSizeBytes×2` buffer, §A2), carries no
+threshold of its own, and is reported for diagnosis as
+`discardedFramesPreEpoch/sampleRate` seconds. The checker also
+asserts the counter invariant
+`totalFramesRead == discardedFramesPreEpoch + retainedFrames`;
+a violated invariant is FAIL (inconsistent evidence).
 (c) `|audioDuration − videoDuration| ≤ 0.35 s` from the mp4 (§A5
 definitions; catches tail/head asymmetry); (d) clamp count = 0 and
 muxer dropped counts = 0 (§A2/§A3); (e) video submitted−written ≤
@@ -230,7 +304,7 @@ Exact policy, sample-granular (48 kHz mono PCM16, 2 bytes/frame):
   duration)`. If the remainder is 0 frames, drop the chunk and apply
   the same rule to the next. Residual error is HAL buffer lag (frames
   captured pre-epoch but read post-epoch), bounded by the AudioRecord
-  buffer (`readSize × 2` bytes; log `readSize` in `AUDIO-SYNC`), and is
+  buffer (`readSizeBytes × 2` bytes; §A1 logs `readSizeBytes`), and is
   inside the 0.25 s offset tolerance; it is not corrected by shifting.
 - Every later chunk: `ptsUs = retainedFrameIndex × 1_000_000 /
   sampleRate`, where `retainedFrameIndex` counts retained frames from
@@ -278,8 +352,10 @@ that path instead of assuming it away:
   first submit PTS ≤100 ms; distinct camera timestamps in first 1 s
   ≥3 (emulator floor; Pixel 30 fps expects ~30); max distinct-frame
   submit gap in first 1 s ≤500 ms (emulator; cadence today 0.331 s max
-  gap first 3 s); written-with-PTS≤1 s = submitted-with-PTS≤1 s minus
-  at most 1 (no early frames silently dropped pre-muxer-start).
+  gap first 3 s); written-with-PTS≤1 s = submitted-with-PTS≤1 s
+  exactly, counted at stop after drain (no early frames silently
+  dropped pre-muxer-start; this is the same bound as §A1(d)
+  dropped = 0, the stricter bound — there is no minus-1 allowance).
   Distinct camera timestamps are the point: the GL loop re-submits the
   composited frame every draw, so PTS cadence alone passes even if the
   camera image is frozen; distinct source timestamps prove new visual
@@ -290,21 +366,30 @@ that path instead of assuming it away:
   Buffer-and-flush pre-start samples only if a device log proves the
   count non-zero after the §A1 ordering change.
 - **Combined start-lag gate fails today:** audio offset ≤0.25 s AND
-  empty-edit ≤0.25 s (§A5) AND the content gate above with evidence
+  audio-track empty edit ≤0.25 s (§A5) AND the content gate above
+  with evidence
   present. Today's artifact FAILs on offset (0.99–1.87 s) and has no
   `VIDEO-START`/`AUDIO-SYNC` evidence — FAIL, not pass-by-absence.
-- **Snapshot/GL-load hypothesis:** snapshot tick already starts after
-  `startRecording` returns, so it cannot delay the epoch; it can only
-  compete during the take. The map boundary fix (§Fix 3) shrinks each
-  snapshot from the full Column to the 120×120 circle, reducing
-  `toImage()` cost. Log per take: first snapshot start/duration
-  relative to epoch and `snapMaxMs` (existing) alongside
+- **Snapshot/GL-load hypothesis:** the snapshot tick starting after
+  Dart's `startRecording` returns does NOT prove it cannot affect the
+  epoch or the first second: the plugin posts to the GL handler and
+  returns immediately (`DualCamerasPlugin.kt:190-192`), the epoch is
+  taken inside that handler post (`RenderThread.kt:223`), so the tick
+  (`main.dart:3502-3504`, first tick `main.dart:1631`) can run during
+  encoder setup and the first second, and Dart has no epoch signal to
+  log against or defer from. The `VIDEO-START` distinct-frame gap
+  measurement above still covers the effect. The map boundary fix
+  (§Fix 3) shrinks each snapshot from the full Column to the 120×120
+  circle, reducing `toImage()` cost. Log per take: first snapshot
+  start/duration relative to the Dart record call (the only Dart-side
+  reference available) and `snapMaxMs` (existing) alongside
   `VIDEO-START`; if the distinct-frame submit gap in the first 1 s
   exceeds 500 ms on emulator or 100 ms in a Pixel log, the follow-up
-  fix is to defer the first snapshot tick to epoch+750 ms — recorded
-  here as the pre-decided remedy, not improvised later. No deferral is
-  shipped pre-emptively: it would remove the map from the burned first
-  second, a user-visible regression bought with unproven benefit.
+  fix is to defer the first snapshot tick to epoch+750 ms, which first
+  requires plumbing a native epoch signal to Dart — recorded here as
+  the pre-decided remedy, not improvised later. No deferral is shipped
+  pre-emptively: it would remove the map from the burned first second,
+  a user-visible regression bought with unproven benefit.
 - **Stage 6 controlled-motion proof (Pixel):** Den starts a take and
   immediately moves a hand/phone in frame during the first second,
   claps once visibly+audibly near start and once near end; playback
@@ -391,7 +476,8 @@ case; the substitution and reason are recorded in the PR. A checker
 that has not reproduced the negative control cannot PASS the fix head.
 
 **Hard gates (thresholds unchanged from reviewed head):**
-- audio start offset ≤ **0.25 s**; empty edit ≤0.25 s (now 0.99–1.87)
+- audio start offset ≤ **0.25 s**; audio-track empty edit ≤0.25 s
+  (now 0.99–1.87)
 - container end − video end ≤ **0.35 s** (now 1.67–3.20)
 - |audio end − video end| ≤ **0.35 s**
 - first video PTS ≤0.10 s; ≥3 frames in first 1 s; max video PTS gap
