@@ -437,7 +437,15 @@ def read_logcat(path):
 
 
 def take_lines(logcat_text, marker, take_index):
+    # take_index -1 = last occurrence: the long leg's logcat-full.txt
+    # may have rotated the 6 s take's lines out of the buffer, so the
+    # long take is the last (often only) AUDIO-SYNC present
+    # (run 52907801542: 1 present, the long take's).
     lines = [ln for ln in logcat_text.splitlines() if marker in ln]
+    if not lines:
+        return None, 0
+    if take_index == -1:
+        return lines[-1], len(lines)
     if take_index >= len(lines):
         return None, len(lines)
     return lines[take_index], len(lines)
@@ -765,7 +773,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*")
     ap.add_argument("--pair", nargs=2, metavar=("RAW", "BURNED"))
-    ap.add_argument("--take-index", type=int, default=None)
+    ap.add_argument("--take-index", type=int, default=None,
+                    help="nth AUDIO-SYNC/VIDEO-START occurrence, "
+                         "0-based; -1 = last")
     ap.add_argument("--logcat-file", default=None)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
