@@ -38,6 +38,7 @@ class MapCircle extends StatefulWidget {
     this.onZoomChanged,
     this.size = 120,
     this.showTiles = true,
+    this.boundaryKey,
   });
 
   /// Current location; null until the first fix (plain disc meanwhile).
@@ -67,6 +68,15 @@ class MapCircle extends StatefulWidget {
   /// False in widget tests: no tile fetches, disc only (keeps tests
   /// hermetic — no network in `flutter test`).
   final bool showTiles;
+
+  /// Repaint boundary for the burn snapshot (issue #302): when set,
+  /// ONLY the circle is wrapped in the boundary — the place pill and
+  /// the OSM attribution below it stay outside. The boundary used to
+  /// wrap this whole column (~120x160 logical px once the pill and
+  /// attribution render), and the burn stretches the snapshot into
+  /// the square design rect: the circle landed squashed vertically
+  /// and the preview-only pill was burned into the video.
+  final GlobalKey? boundaryKey;
 
   @override
   State<MapCircle> createState() => _MapCircleState();
@@ -166,6 +176,81 @@ class _MapCircleState extends State<MapCircle> {
     final position = widget.position;
     final tilesShown = position != null && widget.showTiles;
     _mapBuilt = tilesShown;
+    final circle = SizedBox(
+      key: const Key('map-circle'),
+      width: widget.size,
+      height: widget.size,
+      child: ClipOval(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Rotating layer: tiles (or the plain disc) + nothing else.
+            Transform.rotate(
+              angle: mapRotation,
+              child: tilesShown
+                  ? FlutterMap(
+                      mapController: _controller,
+                      options: MapOptions(
+                        initialCenter: position,
+                        initialZoom: widget.zoom,
+                        minZoom: CameraSettings.minMapZoom,
+                        maxZoom: CameraSettings.maxMapZoom,
+                        interactionOptions: const InteractionOptions(
+                          flags: InteractiveFlag.pinchZoom |
+                              InteractiveFlag.doubleTapZoom,
+                        ),
+                        onMapEvent: _onMapEvent,
+                      ),
+                      children: [
+                        TileLayer(
+                          urlTemplate:
+                              'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          userAgentPackageName: 'app.storycam',
+                          maxNativeZoom: 19,
+                        ),
+                      ],
+                    )
+                  : Container(color: const Color(0xFFE8F0E4)),
+            ),
+            // N badge: travels around the circle edge to where north is
+            // (heading-up) and stays at the top in north-up; the letter
+            // itself is counter-rotated so it never reads upside-down.
+            Transform.rotate(
+              angle: mapRotation,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Transform.rotate(
+                    angle: -mapRotation,
+                    child: const Text('N',
+                        style: TextStyle(
+                            color: Color(0xFFFF526D),
+                            fontWeight: FontWeight.w800,
+                            fontSize: 13)),
+                  ),
+                ),
+              ),
+            ),
+            // Blue dot, centered, unrotated with the map.
+            if (position != null) ...[
+              const Center(
+                child: DecoratedBox(
+                  key: Key('map-dot'),
+                  decoration: BoxDecoration(
+                    color: Color(0xFF2F80ED),
+                    shape: BoxShape.circle,
+                    border: Border.fromBorderSide(
+                        BorderSide(color: Colors.white, width: 2)),
+                  ),
+                  child: SizedBox(width: 12, height: 12),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
     return Semantics(
       label: position == null
           ? 'Map, waiting for location'
@@ -174,81 +259,10 @@ class _MapCircleState extends State<MapCircle> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            key: const Key('map-circle'),
-            width: widget.size,
-            height: widget.size,
-            child: ClipOval(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Rotating layer: tiles (or the plain disc) + nothing else.
-                  Transform.rotate(
-                    angle: mapRotation,
-                    child: tilesShown
-                        ? FlutterMap(
-                            mapController: _controller,
-                            options: MapOptions(
-                              initialCenter: position,
-                              initialZoom: widget.zoom,
-                              minZoom: CameraSettings.minMapZoom,
-                              maxZoom: CameraSettings.maxMapZoom,
-                              interactionOptions: const InteractionOptions(
-                                flags: InteractiveFlag.pinchZoom |
-                                    InteractiveFlag.doubleTapZoom,
-                              ),
-                              onMapEvent: _onMapEvent,
-                            ),
-                            children: [
-                              TileLayer(
-                                urlTemplate:
-                                    'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                userAgentPackageName: 'app.storycam',
-                                maxNativeZoom: 19,
-                              ),
-                            ],
-                          )
-                        : Container(color: const Color(0xFFE8F0E4)),
-                  ),
-                  // N badge: travels around the circle edge to where north is
-                  // (heading-up) and stays at the top in north-up; the letter
-                  // itself is counter-rotated so it never reads upside-down.
-                  Transform.rotate(
-                    angle: mapRotation,
-                    child: Align(
-                      alignment: Alignment.topCenter,
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 5),
-                        child: Transform.rotate(
-                          angle: -mapRotation,
-                          child: const Text('N',
-                              style: TextStyle(
-                                  color: Color(0xFFFF526D),
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 13)),
-                        ),
-                      ),
-                    ),
-                  ),
-                  // Blue dot, centered, unrotated with the map.
-                  if (position != null) ...[
-                    const Center(
-                      child: DecoratedBox(
-                        key: Key('map-dot'),
-                        decoration: BoxDecoration(
-                          color: Color(0xFF2F80ED),
-                          shape: BoxShape.circle,
-                          border: Border.fromBorderSide(
-                              BorderSide(color: Colors.white, width: 2)),
-                        ),
-                        child: SizedBox(width: 12, height: 12),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
+          if (widget.boundaryKey != null)
+            RepaintBoundary(key: widget.boundaryKey, child: circle)
+          else
+            circle,
           // Place pill (issue #47, D7): below the circle, never inside the
           // SizedBox/ClipOval above (there it would be clipped to the
           // circle / overflow 120 px). Preview-only, never burned into

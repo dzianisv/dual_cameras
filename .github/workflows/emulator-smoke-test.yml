@@ -130,6 +130,21 @@
 # instrumentation instead; issue #81 stays OPEN, gated on a phone-side
 # repro. #87 owns the root-cause fix for the missing files; this leg is
 # one of the gates that must prove it.
+#
+# VIDEO TIMING + MAP GEOMETRY GATE (issue #302, permanent): after the
+# burn checks in the first step, tools/video_timing_check.py gates the
+# 6 s take's original + burned pair on the file TIMING structure (the
+# emulator's test pattern moves in bursts, so content diffs cannot
+# gate this): audio start offset <= 0.5 s, A/V end delta and file
+# overhang <= 0.6 s (a longer audio track leaves the file tail with
+# no video frames — players freeze the last frame: the static tail),
+# first-frame / early-gap / last-frame duration guards, and the map
+# snapshot size logged on the [MAPBURN] STOP line (snapSize=WxH) must
+# be square within 2% (the burn stretches it into the square design
+# rect, so a non-square snapshot IS the squashed map circle).
+# Baseline (run 52879972726, unfixed main): audio +1.87 s at the
+# head, +2.54 s at the tail, snapshot 315x420 with the place pill +
+# attribution burned in.
 name: StoryCam emulator smoke test
 
 on:
@@ -353,6 +368,8 @@ jobs:
             echo 'single gallery video (issue #284): exactly one gallery video for the recording, carrying the map'
             python3 tools/burn_progress_check.py || (echo 'BURN PROGRESS FAILED (issue #291): see burn-progress.log'; exit 1)
             echo 'burn progress (issue #291): the progress bar moved during the burn and the job completed'
+            python3 tools/video_timing_check.py || (echo 'VIDEO TIMING FAILED (issue #302): see video-timing.log'; exit 1)
+            echo 'video timing (issue #302): A/V head+tail alignment and map geometry OK'
             adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
             sleep 5
             adb shell am start -n app.storycam/.MainActivity
@@ -643,6 +660,11 @@ jobs:
             mapburn-burned.mp4
             gallery-single.log
             burn-progress.log
+            video-timing.log
+            video-timing-head.png
+            video-timing-map.png
+            video-timing-map-orig.png
+            video-timing-tail.png
             gallery-single.png
             gallery-single-original.png
             gallery-single.mp4

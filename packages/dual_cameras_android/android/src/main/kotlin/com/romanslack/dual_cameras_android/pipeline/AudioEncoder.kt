@@ -3,22 +3,46 @@ package com.romanslack.dual_cameras_android.pipeline
 import android.Manifest
 import android.media.AudioFormat
 import android.media.AudioRecord
-import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
-import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresPermission
 
 /**
  * Mic capture ([AudioRecord]) -> AAC ([MediaCodec]) on its own thread.
  *
- * The crux is A/V sync (ARCHITECTURE.md §5): audio PTS is derived from
- * `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` minus the shared startNanos
- * epoch — the SAME CLOCK_MONOTONIC base the GL thread uses to stamp video
- * frames — so the two tracks line up. PTS is clamped monotonic per track.
+ * The crux is A/V sync (ARCHITECTURE.md §5): the video track is
+ * stamped from System.nanoTime() minus the shared startNanos epoch,
+ * so the audio PTS are built on System.nanoTime() too — NOT on
+ * AudioRecord.getTimestamp. Issue #302 killed the timestamp-based
+ * schemes one by one on the emulator smoke rig:
+ *  - anchor latched lazily at the first computePtsUs (pre-#302):
+ *    the whole track shifted by the first-read delay (+1.87 s at
+ *    the head, +2.54 s at the tail, run 52879972726);
+ *  - anchor latched in begin(): head fixed (+0.45 s), but the HAL's
+ *    sample clock runs ~3.7% fast against the wall clock there
+ *    (24.43 s of samples inside a 23.56 s take), so frame-counting
+ *    still stretched the track +1.32 s past the video (run
+ *    52886629082);
+ *  - re-anchoring every chunk through getTimestamp's
+ *    (framePosition, nanoTime): no better (+0.82 / +1.92 s, run
+ *    52892536950) — that nanoTime is the HAL's own clock domain on
+ *    the emulator, not System.nanoTime's.
+ * What survives every HAL is a RATE FIT: each read() return pairs
+ * the cumulative frame counter with System.nanoTime(); the
+ * ns-per-frame rate is fitted through the first and latest pairs,
+ * and frame 0 is anchored at the epoch itself (capture starts in
+ * [begin], immediately after the epoch is taken). Read latency
+ * and burst delivery cancel out of the slope; on a healthy
+ * device the measured rate is the nominal one and this reduces
+ * to the textbook formula. And the tail is bounded by
+ * construction, not by clock quality: stop() receives a PTS
+ * ceiling = the last video frame RenderThread stamped (+100 ms)
+ * and drops every chunk starting past it — the file can never
+ * carry seconds of audio past the final picture, which is the
+ * frozen tail Den reported. PTS is clamped monotonic per track.
  *
  * Setup is split in two so the epoch can be taken AFTER the expensive
  * part: [prepare] creates/configures/starts the codec and builds the
@@ -53,10 +77,19 @@ class AudioEncoder(
     private val bufferInfo = MediaCodec.BufferInfo()
     private var lastPtsUs = -1L
 
-    // Anchor from the first getTimestamp(): frames -> nanoTime mapping.
-    private var anchorFrames = -1L
-    private var anchorNanos = 0L
+    // Wall-clock rate-fit state (issue #302): (cumulative frames,
+    // System.nanoTime) pairs from the first and latest read()
+    // returns; their slope is the HAL's measured ns-per-frame.
+    private var calFirstFrame = -1L
+    private var calFirstWallNs = 0L
+    private var calLastFrame = 0L
+    private var calLastWallNs = 0L
     private var totalFramesRead = 0L
+
+    // Stop ceiling (issue #302): set by stop() before the loop
+    // winds down; chunks starting at/past it are dropped, so the
+    // audio track never extends past the last video frame.
+    @Volatile private var ptsCeilingUs = Long.MAX_VALUE
 
     /**
      * Expensive setup half: configure/start the codec and build the
@@ -121,7 +154,7 @@ class AudioEncoder(
         while (running) {
             val read = rec.read(pcm, 0, pcm.size)
             if (read <= 0) continue
-            val ptsUs = computePtsUs(rec, framesInRead = read / 2)
+            val ptsUs = computePtsUs(framesInRead = read / 2)
             // Contain codec exceptions (issue #139): recovery from
             // a wedged dequeue is stop()'s cross-thread release,
             // which makes the blocked codec call throw here — an
@@ -129,8 +162,13 @@ class AudioEncoder(
             // and exit the loop quietly instead; the recording
             // ends, the app does not.
             try {
-                queueInput(pcm, read, ptsUs, endOfStream = false)
-                drain()
+                // ptsUs < 0: the chunk starts past the stop ceiling
+                // (issue #302) — drop it; the track ends at the
+                // last video frame instead of running past it.
+                if (ptsUs >= 0) {
+                    queueInput(pcm, read, ptsUs, endOfStream = false)
+                    drain()
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "audio codec failed; ending audio loop", t)
                 return
@@ -138,36 +176,38 @@ class AudioEncoder(
         }
         // Flush EOS.
         try {
-            queueInput(pcm, 0, computePtsUs(rec, 0), endOfStream = true)
+            val eosPts = computePtsUs(0)
+            queueInput(pcm, 0,
+                if (eosPts >= 0) eosPts else lastPtsUs.coerceAtLeast(0),
+                endOfStream = true)
             drain()
         } catch (t: Throwable) {
             Log.e(TAG, "audio codec failed on EOS flush; ending audio loop", t)
         }
     }
 
-    private fun computePtsUs(rec: AudioRecord, framesInRead: Int): Long {
+    private fun computePtsUs(framesInRead: Int): Long {
         val chunkStartFrame = totalFramesRead
         totalFramesRead += framesInRead
-
-        var ptsNs: Long
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val ts = AudioTimestamp()
-            if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) ==
-                AudioRecord.SUCCESS
-            ) {
-                if (anchorFrames < 0) {
-                    anchorFrames = ts.framePosition
-                    anchorNanos = ts.nanoTime
-                }
-                ptsNs = anchorNanos +
-                    (chunkStartFrame - anchorFrames) * 1_000_000_000L / sampleRate
-            } else {
-                ptsNs = startNanos + chunkStartFrame * 1_000_000_000L / sampleRate
-            }
-        } else {
-            ptsNs = startNanos + chunkStartFrame * 1_000_000_000L / sampleRate
+        if (calFirstFrame < 0) {
+            calFirstFrame = totalFramesRead
+            calFirstWallNs = System.nanoTime()
         }
-        var ptsUs = (ptsNs - startNanos) / 1000
+        calLastFrame = totalFramesRead
+        calLastWallNs = System.nanoTime()
+        val windowNs = calLastWallNs - calFirstWallNs
+        val windowFrames = calLastFrame - calFirstFrame
+        // Rate from the fitted slope once the window is usable;
+        // nominal until then (the first chunks span < 200 ms, so
+        // the nominal-rate error there is bounded by the window).
+        val rateNsPerFrame = if (windowFrames > 0 && windowNs >= 200_000_000L) {
+            windowNs.toDouble() / windowFrames
+        } else {
+            1_000_000_000.0 / sampleRate
+        }
+        var ptsUs = (chunkStartFrame * rateNsPerFrame / 1000.0).toLong()
+        if (ptsUs >= ptsCeilingUs) return -1
+        if (ptsUs < 0) ptsUs = 0
         if (ptsUs <= lastPtsUs) ptsUs = lastPtsUs + 1
         lastPtsUs = ptsUs
         return ptsUs
@@ -200,7 +240,10 @@ class AudioEncoder(
         }
     }
 
-    fun stop() {
+    fun stop(ceilingUs: Long = Long.MAX_VALUE) {
+        // Ceiling FIRST (issue #302): chunks the loop still drains
+        // while winding down must already see it.
+        ptsCeilingUs = ceilingUs
         running = false
         thread?.join(500)
         try {
