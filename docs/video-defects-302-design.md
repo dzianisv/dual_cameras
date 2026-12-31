@@ -1,8 +1,10 @@
 # Video defects (issue #302): start lag, static tail, map aspect — design
 
 **Status:** Stage 2 design PASS (verdict 8242697364, head `452f94f`),
-merged to main `a5b186b`; Stage 3 implementation in PR #305, smoke
-proof in progress · **Issue:** #302 · **Base:** main `395a7e6` ·
+merged to main `a5b186b`; Stage 3 implemented in PR #305, emulator
+proof run 52921405994 (head `892228a`): 6 s raw+burned and long-take
+video-defects gates PASS (numbers below); issue stays open for the
+Stage 6 phone check · **Issue:** #302 · **Base:** main `395a7e6` ·
 **Skill:** eng-workflow (inheriting lead c4bcd26e claim comment
 8241737299; no re-claim)
 
@@ -21,7 +23,32 @@ test pattern gave mask 291×224 (aspect 1.299) on the correct fix, so
 geometry is hard-gated on the logged snapshot being exactly square
 (+ mask inside dest rect), with mask aspect advisory when snapshot
 evidence exists and hard [0.95, 1.05] without it (negative control
-unchanged: aspect 1.198 FAIL).
+unchanged: aspect 1.198 FAIL). (4) Cadence-bound pacing + forced
+first/final frames: pacing alone starved submits into 0.53-0.75 s
+PTS gaps (runs 52897801596, 52903151435) and left the last submitted
+frame ~0.5 s old at stop (duration diff 0.404 s), so a submit is
+forced at least every 400 ms, the current composite is submitted at
+the epoch (firstSubmitPts 4-7 µs), a final frame is submitted at
+stop, and backlog cap is 2 (run 52917216756: videoDrainTimeout with
+cap 4). (5) Duplicate final frame +2 ms: MediaMuxer derives the
+last sample duration from the previous interval, inflating video end
+past audio end by 0.406 s at emulator frame rates (run 52917216756);
+the duplicate caps the final interval at 2 ms. (6) Long-leg gate
+selects the last AUDIO-SYNC in logcat-full.txt (`--take-index -1`):
+the 6 s take's lines rotate out of the logcat buffer (run
+52907801542).
+
+**Proof numbers (run 52921405994, head `892228a`):** 6 s raw+burned
+containerEnd=videoEnd=25.972 s, audioStart=0.005 s, audioEnd=25.967 s,
+snapshot 315×315, desync gates A/B/D/E PASS (gate B diff 0.004 s),
+submitted=written; long take containerEnd=videoEnd=64.477 s,
+audioStart=0.007 s, audioEnd=64.412 s, gate B diff 0.059 s,
+submitted=written. Gallery proof, MAPBURN and LONGREC PASS in the
+same run; the smoke job's only failure was the camera-flow leg
+cancelled (`The operation was canceled`). Negative control on run
+52879972726 artifacts FAILs with the Stage A numbers (audio offset
+0.986-1.868 s, container-video tail 1.665-3.202 s, map aspect
+1.198, missing AUDIO-SYNC/VIDEO-START).
 
 Den's report on 0.5.34 (Pixel): first seconds lag/static, end of video
 static, map circle ratio broken. All three reproduce in the existing
