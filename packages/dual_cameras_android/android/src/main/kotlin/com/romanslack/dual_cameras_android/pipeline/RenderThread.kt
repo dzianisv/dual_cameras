@@ -204,10 +204,9 @@ class RenderThread(
             // creation timeout, setup-watchdog force-release). A
             // throw here previously propagated out of this handler
             // post — crashing the GL thread and leaking whatever
-            // was half-built. Catch it, release the partial setup
-            // guarded, and stay not-recording: a clean no-start.
-            // Fields are only assigned on the success path, so a
-            // failed start leaves no half-live state behind.
+            // was half-built. Catch it, reset recording/fields,
+            // release the partial setup guarded, and stay
+            // not-recording: a clean no-start.
             var mux: Muxer? = null
             var venc: VideoEncoder? = null
             var aenc: AudioEncoder? = null
@@ -277,6 +276,18 @@ class RenderThread(
                 submitEncoderFrame(force = true)
             } catch (t: Throwable) {
                 Log.e(TAG, "startRecording failed; recording not started", t)
+                // Reset state FIRST (issue #302 Stage 4): a throw
+                // from the forced first submit lands here AFTER
+                // recording=true and the fields were assigned.
+                // Without this reset the released objects stay
+                // assigned and every later start is ignored as
+                // "already recording". Serialized on this handler
+                // queue, so the fields can only be this attempt's.
+                recording = false
+                encoderSurface = null
+                videoEncoder = null
+                audioEncoder = null
+                muxer = null
                 try { aenc?.stop() } catch (_: Throwable) {}
                 try { venc?.release() } catch (_: Throwable) {}
                 encSurface?.let { s ->
@@ -285,7 +296,6 @@ class RenderThread(
                 // Safe on an unstarted muxer (Muxer.stopAndRelease
                 // only stops after start()).
                 try { mux?.stopAndRelease() } catch (_: Throwable) {}
-                // recording stays false; fields were never assigned.
             }
         }
     }
@@ -297,7 +307,20 @@ class RenderThread(
             // backlog pacing and the video track ends short of the
             // audio track (duration diff 0.404 s, run 52903151435).
             if (recording) {
-                submitEncoderFrame(force = true)
+                // Guarded (issue #302 §A6, Stage 4): the final
+                // frames are an optimization, never a gate on
+                // completion. A throw here (EGL make-current/blit/
+                // swap on a wedged surface) must not skip teardown
+                // or the exactly-once done(path) in its finally —
+                // done gates save-first. Each submit is guarded
+                // separately so one failure still attempts the
+                // duplicate, and both failures still tear down.
+                try {
+                    submitEncoderFrame(force = true)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "final frame submit failed; " +
+                        "continuing to teardown", t)
+                }
                 // Duplicate final frame 2 ms later (issue #302):
                 // MediaMuxer derives the last sample's duration
                 // from the previous frame interval (~0.3-0.4 s at
@@ -305,7 +328,12 @@ class RenderThread(
                 // audio end (diff 0.406 s, run 52917216756). The
                 // duplicate caps the final interval at 2 ms so the
                 // track ends at the stop instant.
-                submitEncoderFrame(force = true, ptsOffsetUs = 2_000L)
+                try {
+                    submitEncoderFrame(force = true, ptsOffsetUs = 2_000L)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "duplicate final frame submit failed; " +
+                        "continuing to teardown", t)
+                }
             }
             recording = false
             // Capture this recording's objects into locals first: the
@@ -333,9 +361,19 @@ class RenderThread(
             // Signal both EOS concurrently, non-blocking (§A6): audio
             // requestStop unblocks a parked read; video EOS starts
             // its drain-to-EOS-flag loop. The GL thread never blocks
-            // on drain — teardown runs on its own executor.
-            aenc?.requestStop()
-            venc?.signalEndOfStream()
+            // on drain — teardown runs on its own executor. Each
+            // signal is guarded for the same reason as the final
+            // submits above: a throw must not skip teardown or
+            // done(path); the teardown deadline + force-release
+            // still bounds a drain that never got its signal.
+            try { aenc?.requestStop() } catch (t: Throwable) {
+                Log.e(TAG, "audio requestStop failed; " +
+                    "continuing to teardown", t)
+            }
+            try { venc?.signalEndOfStream() } catch (t: Throwable) {
+                Log.e(TAG, "video signalEndOfStream failed; " +
+                    "continuing to teardown", t)
+            }
             val doneFired = AtomicBoolean(false)
             teardownExecutor.execute {
                 try {

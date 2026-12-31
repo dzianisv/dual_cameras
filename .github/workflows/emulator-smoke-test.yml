@@ -138,7 +138,9 @@
 # offset + audio empty edit <= 0.25 s; container-video end and
 # |audio-video end/duration| <= 0.35 s; first video PTS <= 0.10 s;
 # >=3 frames first 1 s; max PTS gap first 3 s / last 2 s <= 0.50 s;
-# frame displayed at container_end-0.5 s; map mask aspect [0.95,1.05];
+# frame displayed at container_end-0.5 s; map geometry hard-gated on
+# exactly-square snapshot (width +-5%) + mask inside dest rect, mask
+# aspect advisory with snapshot evidence, hard [0.95,1.05] without;
 # AUDIO-SYNC desync gate (a)-(e) + VIDEO-START first-second content
 # gate from logcat (missing line = FAIL). Calibrated by negative
 # control on run 52879972726 artifacts: checker FAILs there with

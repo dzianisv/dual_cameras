@@ -16,8 +16,9 @@ emulator; dropping those samples was the remaining head offset,
 in PTS order at muxer start. (2) Encoder backlog pacing: same run
 submitted 133 video frames, wrote 124, file video end 25.50 s vs last
 submitted PTS 27.13 s — the unbounded input-surface queue drops tail
-frames inside the codec, so GL submits skip when submitted runs >4
-ahead of encoder output consumption (`videoSkippedBacklog` logged).
+frames inside the codec, so GL submits skip when submitted runs
+ahead of encoder output consumption (`videoSkippedBacklog` logged;
+cap tightened to 2 in amendment 4).
 (3) §A4 map mask aspect is scene-dependent: white tiles on a white
 test pattern gave mask 291×224 (aspect 1.299) on the correct fix, so
 geometry is hard-gated on the logged snapshot being exactly square
@@ -405,10 +406,11 @@ that path instead of assuming it away:
   camera image is frozen; distinct source timestamps prove new visual
   content reached the encoder in the first second.
 - **Muxer drop counters:** `Muxer.write` counts dropped video/audio
-  samples (pre-start or stopped) instead of dropping silently; counts
-  are in `AUDIO-SYNC`/`VIDEO-START` and gated = 0 in smoke (§A1).
-  Buffer-and-flush pre-start samples only if a device log proves the
-  count non-zero after the §A1 ordering change.
+  samples instead of dropping silently; counts are in
+  `AUDIO-SYNC`/`VIDEO-START` and gated = 0 in smoke (§A1).
+  As amended (amendment 1, run 52895041502): pre-start samples are
+  buffered (16 MB cap) and flushed in PTS order at muxer start; only
+  beyond-cap/after-stop samples count as dropped.
 - **Combined start-lag gate fails today:** audio offset ≤0.25 s AND
   audio-track empty edit ≤0.25 s (§A5) AND the content gate above
   with evidence
@@ -472,8 +474,12 @@ scaled by frameWidth/1080. Robust bbox: a row/column counts only if it
 contains ≥5 mask pixels (rejects specks/compression noise); bbox =
 extreme counting rows/columns; require mask pixel count ≥1% of region
 area else CHECK BROKEN (map absent, gate cannot judge). Map aspect =
-robust bbox width/height ∈ **[0.95, 1.05]**, width within ±5% of
+robust bbox width/height, width within ±5% of
 `1080×120/412 = 315` scaled by frameWidth/1080 (today 1.198 → FAIL).
+As amended (amendment 3): geometry is hard-gated on the logged
+snapshot being exactly square (+ mask bbox inside dest rect); mask
+aspect is advisory when snapshot-square evidence exists and hard
+[0.95, 1.05] without it.
 These definitions are validated by the §A5 negative control reproducing
 aspect 1.198 ±0.03 on today's artifact; if they do not, the checker is
 CHECK BROKEN and must be recalibrated before any PASS counts.
@@ -528,7 +534,9 @@ that has not reproduced the negative control cannot PASS the fix head.
   in first 3 s and last 2 s of video ≤ **0.50 s** (regression guards)
 - §A3 first-second content gate + §A1 desync gate (logcat evidence)
 - §A4 end existence/cadence gates; advisory end diff printed only
-- map robust-mask aspect ∈ [0.95, 1.05], width ±5% (§A4 definitions)
+- map geometry as amended (§A4): exactly-square snapshot (width
+  ±5%) + mask inside dest rect hard; mask aspect advisory with
+  snapshot evidence, hard [0.95, 1.05] without it
 Existing MAPBURN mean-diff gate stays.
 
 ### A6. Drain-to-EOS threading + completion contract (finding 6)
@@ -625,16 +633,22 @@ non-square snapshot can never distort. Snapshot size logged on START.
   this pipeline in `docs/`; the ARCHITECTURE.md §2/§5 text is the record.
 
 ## Acceptance criteria
-- [ ] Negative control (§A5): checker reproduces run 52879972726 numbers
+- [x] Negative control (§A5): checker reproduces run 52879972726 numbers
       within tolerance and FAILs there (output in fix PR), before the
-      fix-head PASS is counted.
-- [ ] Smoke run on fix head: `video_defects_check` PASS on raw, burned,
+      fix-head PASS is counted. (Proof numbers above.)
+- [x] Smoke run on fix head: `video_defects_check` PASS on raw, burned,
       long takes with metrics printed, incl. §A1 desync gate and §A3
       first-second content gate from logcat; MAPBURN/GALLERY-SINGLE/BURN
-      PROGRESS/longrec gates unchanged green.
-- [ ] Logcat: `AUDIO-SYNC` + `VIDEO-START` every take; first audio PTS
+      PROGRESS/longrec gates unchanged green. (Run 52921405994, head
+      `892228a`; re-run on the Stage 4 fix head recorded on the PR.)
+- [x] Logcat: `AUDIO-SYNC` + `VIDEO-START` every take; first audio PTS
       and first video PTS ≤250 ms; clamp count 0; muxer dropped 0.
-- [ ] Map mask aspect in [0.95, 1.05] in the same run's artifact.
+      (Run 52921405994: audioStart 0.005/0.007 s, submitted=written,
+      dropped/clamp=0.)
+- [x] Map geometry as amended (amendment 3) in the same run's artifact:
+      snapshot exactly square (315×315, width ±5% gated) + mask inside
+      dest rect hard-gated; mask aspect advisory with snapshot
+      evidence, hard [0.95, 1.05] without it.
 - [ ] Stage 4 PASS on exact head; ship as 0.5.35 per issue; Den phone
       check is Stage 6 (critical user-facing defect) incl. §A3
       controlled first-second motion + start/end clap sync; issue stays
