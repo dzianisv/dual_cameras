@@ -1900,7 +1900,8 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         'snapMaxMs=$snapMaxMs snapOverruns=$overruns '
         'firstSnapStartMs=$firstSnapStartMs '
         'firstSnapDurMs=$firstSnapDurMs '
-        'snapWidth=$snapWidth snapHeight=$snapHeight');
+        'snapWidth=$snapWidth snapHeight=$snapHeight '
+        'snapSize=${snapWidth}x$snapHeight');
     if (captured == 0) return null;
     return MapBurnManifest(
       framesDir: dir.path,

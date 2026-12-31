@@ -1,3 +1,4 @@
 StoryCam — Recorder für Front- und Rückkamera
-- Neu: Der Standort lässt sich jetzt leicht einschalten — tippen Sie auf den Standort-Chip auf dem Aufnahmebildschirm. Wenn der Standort aus ist, zeigt der Kartenbereich das an, statt still nichts zu zeigen.
+- Behoben: Videos hängen nicht mehr am Anfang und frieren am Ende nicht mehr ein — Ton und Bild bleiben synchron.
+- Behoben: Der in Videos eingebrannte Kartenkreis ist wieder rund, ohne Ortslabel.
 - Weiterhin gleichzeitige Aufnahme mit Front- und Rückkamera, Filter und Offline-Untertitel auf Russisch und Englisch.

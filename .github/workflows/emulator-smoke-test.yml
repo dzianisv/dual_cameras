@@ -149,6 +149,21 @@
 # defect numbers. Pixel-motion first/last-second gates are NOT hard
 # here (emulated pattern still gaps >= 3 s, design §A3/§A4); the
 # controlled-motion proof is the Stage 6 phone check.
+#
+# VIDEO TIMING + MAP GEOMETRY GATE (issue #302, permanent): after the
+# burn checks in the first step, tools/video_timing_check.py gates the
+# 6 s take's original + burned pair on the file TIMING structure (the
+# emulator's test pattern moves in bursts, so content diffs cannot
+# gate this): audio start offset <= 0.5 s, A/V end delta and file
+# overhang <= 0.6 s (a longer audio track leaves the file tail with
+# no video frames — players freeze the last frame: the static tail),
+# first-frame / early-gap / last-frame duration guards, and the map
+# snapshot size logged on the [MAPBURN] STOP line (snapSize=WxH) must
+# be square within 2% (the burn stretches it into the square design
+# rect, so a non-square snapshot IS the squashed map circle).
+# Baseline (run 52879972726, unfixed main): audio +1.87 s at the
+# head, +2.54 s at the tail, snapshot 315x420 with the place pill +
+# attribution burned in.
 name: StoryCam emulator smoke test
 
 on:
@@ -375,6 +390,8 @@ jobs:
             python3 tools/video_defects_check.py mapburn-original.mp4 mapburn-burned.mp4 --pair mapburn-original.mp4 mapburn-burned.mp4 --take-index 0 > video-defects-6s.log 2>&1 || (cat video-defects-6s.log; echo 'VIDEO DEFECTS FAILED (issue #302, 6s raw/burned): see video-defects-6s.log'; adb logcat -d | grep -E "AUDIO-SYNC|VIDEO-START" | tail -5 || true; exit 1)
             cat video-defects-6s.log
             echo 'video defects (issue #302): 6s raw+burned A/V alignment, tail, map aspect, AUDIO-SYNC/VIDEO-START gates pass'
+            python3 tools/video_timing_check.py || (echo 'VIDEO TIMING FAILED (issue #302): see video-timing.log'; exit 1)
+            echo 'video timing (issue #302): A/V head+tail alignment and map geometry OK'
             adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
             sleep 5
             adb shell am start -n app.storycam/.MainActivity
@@ -668,6 +685,11 @@ jobs:
             mapburn-burned.mp4
             gallery-single.log
             burn-progress.log
+            video-timing.log
+            video-timing-head.png
+            video-timing-map.png
+            video-timing-map-orig.png
+            video-timing-tail.png
             gallery-single.png
             gallery-single-original.png
             gallery-single.mp4
