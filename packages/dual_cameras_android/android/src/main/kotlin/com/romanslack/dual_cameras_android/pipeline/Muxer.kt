@@ -72,24 +72,30 @@ class Muxer(outputPath: String, private val expectAudio: Boolean) {
     private fun write(
         track: Int, buffer: ByteBuffer, info: MediaCodec.BufferInfo,
         isVideo: Boolean,
-    ) = synchronized(lock) {
-        // Codec config buffers carry CSD; that already went via addTrack().
-        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) return
-        if (info.size <= 0) return
-        if (!started || stopped || track < 0) {
-            if (isVideo) droppedVideoCount++ else droppedAudioCount++
-            return
-        }
-        buffer.position(info.offset)
-        buffer.limit(info.offset + info.size)
-        muxer.writeSampleData(track, buffer, info)
-        if (isVideo) {
-            writtenVideoCount++
-            if (info.presentationTimeUs <= 1_000_000L) {
-                writtenVideoFirst1sCount++
+    ) {
+        synchronized(lock) {
+            // Codec config buffers carry CSD; that already went via
+            // addTrack(). Empty (EOS) buffers are not drops either.
+            val isConfigOrEmpty =
+                info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0 ||
+                    info.size <= 0
+            if (!isConfigOrEmpty) {
+                if (!started || stopped || track < 0) {
+                    if (isVideo) droppedVideoCount++ else droppedAudioCount++
+                } else {
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    muxer.writeSampleData(track, buffer, info)
+                    if (isVideo) {
+                        writtenVideoCount++
+                        if (info.presentationTimeUs <= 1_000_000L) {
+                            writtenVideoFirst1sCount++
+                        }
+                    } else {
+                        writtenAudioCount++
+                    }
+                }
             }
-        } else {
-            writtenAudioCount++
         }
     }
 
