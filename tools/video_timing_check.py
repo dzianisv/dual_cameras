@@ -73,7 +73,6 @@ AFRAME_RE = re.compile(
     r"n:\s*\d+ pts:\s*\d+ pts_time:\s*([\d.]+)\s+.*?rate:\s*(\d+)\s+"
     r"nb_samples:\s*(\d+)")
 DURATION_RE = re.compile(r"Duration: (\d+):(\d+):([\d.]+)")
-)
 
 
 def run(cmd, **kw):
