@@ -15,6 +15,9 @@ import com.romanslack.dual_cameras_android.gl.CompositeLayout
 import com.romanslack.dual_cameras_android.gl.DualCompositor
 import com.romanslack.dual_cameras_android.gl.EglCore
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Owns the sole GL thread and EGLContext (ARCHITECTURE.md §4). Holds the two
@@ -56,11 +59,6 @@ class RenderThread(
     private var muxer: Muxer? = null
     @Volatile private var recording = false
     private var startNanos = 0L
-    // PTS (ns, epoch-relative) of the most recent frame handed to
-    // the encoder surface. stopRecordingResult turns it into the
-    // audio stop ceiling (issue #302): the file must not carry
-    // audio past the last picture.
-    private var lastVideoPtsNs = 0L
     private var outputPath = ""
 
     @Volatile var listener: Listener? = null
@@ -74,6 +72,25 @@ class RenderThread(
     private var backFrameCount = 0L
     private var frontFrameCount = 0L
     private var encoderFrameCount = 0L
+
+    // Per-take video evidence (issue #302 §A3 VIDEO-START + §A1
+    // AUDIO-SYNC video fields), reset in startRecording, updated on
+    // the GL thread in drawFrame, snapshotted at stop.
+    private var videoSubmitted = 0L
+    private var firstVideoPtsUs = -1L
+    private var lastVideoPtsUs = -1L
+    private var submittedFirst1s = 0L
+    private var distinctCamTsFirst1s = 0L
+    private var maxDistinctGapMsFirst1s = 0L
+    private var lastDistinctCamTs = Long.MIN_VALUE
+    private var lastDistinctSubmitPtsUs = -1L
+    private var videoSkippedBacklog = 0L
+
+    // Teardown runs off the GL thread (issue #302 §A6): the GL thread
+    // never blocks on drain, preview continues during teardown.
+    private val teardownExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "dcr-teardown").apply { isDaemon = true }
+    }
 
     init {
         val latch = CountDownLatch(1)
@@ -187,10 +204,9 @@ class RenderThread(
             // creation timeout, setup-watchdog force-release). A
             // throw here previously propagated out of this handler
             // post — crashing the GL thread and leaking whatever
-            // was half-built. Catch it, release the partial setup
-            // guarded, and stay not-recording: a clean no-start.
-            // Fields are only assigned on the success path, so a
-            // failed start leaves no half-live state behind.
+            // was half-built. Catch it, reset recording/fields,
+            // release the partial setup guarded, and stay
+            // not-recording: a clean no-start.
             var mux: Muxer? = null
             var venc: VideoEncoder? = null
             var aenc: AudioEncoder? = null
@@ -198,6 +214,16 @@ class RenderThread(
             try {
                 val m = Muxer(outputPath, expectAudio = recordAudio)
                 mux = m
+                if (recordAudio) {
+                    @Suppress("MissingPermission")
+                    val a = AudioEncoder(m)
+                    aenc = a
+                    // Capture starts FIRST, in discard mode (issue
+                    // #302 §A1): video-encoder setup below absorbs
+                    // AudioRecord HAL start latency pre-epoch instead
+                    // of it becoming a permanent audio offset.
+                    a.prepare()
+                }
                 // Bitrate scales with canvas pixels (720p keeps its 4 Mbps;
                 // 1080p ~9 Mbps, 4K ~36 Mbps) — a fixed 4 Mbps would starve 4K.
                 val bitRate =
@@ -210,30 +236,58 @@ class RenderThread(
                 venc = v
                 encSurface = egl.createWindowSurface(v.inputSurface)
                 v.start()
-                if (recordAudio) {
-                    @Suppress("MissingPermission")
-                    val a = AudioEncoder(m)
-                    aenc = a
-                    // Expensive half (codec configure/start, AudioRecord
-                    // construction) runs BEFORE the epoch; capture itself
-                    // starts in begin(), after it.
-                    a.prepare()
-                }
-                // Shared A/V epoch: taken only now, with both encoders
-                // built and started, so the first video frame and the
-                // first audio chunk both land at PTS ~0 instead of
-                // ~setup-duration. Moving this earlier (or moving only
-                // the video side) either freezes the first frame or
-                // breaks A/V sync by the setup time.
+                // Bounded flowing-wait (issue #302 §A1): if no
+                // discard read has returned yet, wait up to 300 ms
+                // before the epoch. Worst case the preview freezes
+                // <=300 ms at the record press, pre-epoch, so no
+                // A/V offset is created; on timeout we proceed on
+                // the honest-PTS fallback, never shift to hide it.
+                val flowingWaitMs = aenc?.awaitFlowing(300) ?: 0L
+                // Shared A/V epoch: taken only now, with capture
+                // flowing (or the wait timed out) and both encoders
+                // started, so the first video frame and the first
+                // retained audio frame both land at PTS ~0.
                 startNanos = System.nanoTime()
-                aenc?.begin(startNanos)
+                aenc?.begin(startNanos, flowingWaitMs)
                 encoderSurface = encSurface
                 videoEncoder = v
                 audioEncoder = aenc
                 muxer = m
+                // Per-take evidence reset: the first-frame proof and
+                // VIDEO-START stats log every take, not once per
+                // process (issue #302).
+                encoderFrameCount = 0
+                videoSubmitted = 0
+                firstVideoPtsUs = -1
+                lastVideoPtsUs = -1
+                submittedFirst1s = 0
+                distinctCamTsFirst1s = 0
+                maxDistinctGapMsFirst1s = 0
+                lastDistinctCamTs = Long.MIN_VALUE
+                lastDistinctSubmitPtsUs = -1
+                videoSkippedBacklog = 0
                 recording = true
+                // Submit the current composite immediately (issue
+                // #302): waiting for the next back-camera frame made
+                // firstSubmitPts 82-102 ms on the emulator (gate
+                // <=100 ms); the preview composite is already the
+                // latest camera frame, so it is a legitimate first
+                // encoder frame at PTS ~0.
+                submitEncoderFrame(force = true)
             } catch (t: Throwable) {
                 Log.e(TAG, "startRecording failed; recording not started", t)
+                // Reset state FIRST (issue #302 Stage 4): a throw
+                // from the forced first submit lands here AFTER
+                // recording=true and the fields were assigned.
+                // Without this reset the released objects stay
+                // assigned and every later start is ignored as
+                // "already recording". Serialized on this handler
+                // queue, so the fields can only be this attempt's.
+                recording = false
+                encoderSurface = null
+                videoEncoder = null
+                audioEncoder = null
+                muxer = null
                 try { aenc?.stop() } catch (_: Throwable) {}
                 try { venc?.release() } catch (_: Throwable) {}
                 encSurface?.let { s ->
@@ -242,18 +296,49 @@ class RenderThread(
                 // Safe on an unstarted muxer (Muxer.stopAndRelease
                 // only stops after start()).
                 try { mux?.stopAndRelease() } catch (_: Throwable) {}
-                // recording stays false; fields were never assigned.
             }
         }
     }
 
     fun stopRecordingResult(done: (String) -> Unit) {
         handler.post {
+            // Final frame at the stop instant (issue #302): without
+            // it the last submitted frame can be ~0.5 s old under
+            // backlog pacing and the video track ends short of the
+            // audio track (duration diff 0.404 s, run 52903151435).
+            if (recording) {
+                // Guarded (issue #302 §A6, Stage 4): the final
+                // frames are an optimization, never a gate on
+                // completion. A throw here (EGL make-current/blit/
+                // swap on a wedged surface) must not skip teardown
+                // or the exactly-once done(path) in its finally —
+                // done gates save-first. Each submit is guarded
+                // separately so one failure still attempts the
+                // duplicate, and both failures still tear down.
+                try {
+                    submitEncoderFrame(force = true)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "final frame submit failed; " +
+                        "continuing to teardown", t)
+                }
+                // Duplicate final frame 2 ms later (issue #302):
+                // MediaMuxer derives the last sample's duration
+                // from the previous frame interval (~0.3-0.4 s at
+                // emulator frame rates), inflating video end past
+                // audio end (diff 0.406 s, run 52917216756). The
+                // duplicate caps the final interval at 2 ms so the
+                // track ends at the stop instant.
+                try {
+                    submitEncoderFrame(force = true, ptsOffsetUs = 2_000L)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "duplicate final frame submit failed; " +
+                        "continuing to teardown", t)
+                }
+            }
             recording = false
-            // Capture this recording's objects into locals first: the delayed
-            // teardown below must release THEM, never a newer recording's.
-            // A second recording started within the 150 ms flush window used
-            // to get its encoder/muxer released out from under it (v0.5.2).
+            // Capture this recording's objects into locals first: the
+            // teardown below must release THEM, never a newer
+            // recording's (v0.5.2 guard; issue #302 §A6 locals rule).
             val venc = videoEncoder
             videoEncoder = null
             val encSurface = encoderSurface
@@ -262,19 +347,130 @@ class RenderThread(
             muxer = null
             val aenc = audioEncoder
             audioEncoder = null
-            // Audio ceiling (issue #302): the last video frame's
-            // PTS + 100 ms. Sound past the final picture is the
-            // frozen-tail defect, whatever the clocks did.
-            aenc?.stop(ceilingUs = lastVideoPtsNs / 1000 + 100_000)
-            venc?.signalEndOfStream()
             val path = outputPath
-            // Give the encoder a moment to flush EOS before tearing down.
-            handler.postDelayed({
-                venc?.release()
-                encSurface?.let { egl.releaseSurface(it) }
-                mux?.stopAndRelease()
-                done(path)
-            }, 150)
+            // Snapshot per-take video evidence on the GL thread:
+            // recording=false on this same handler queue serializes
+            // after the last frame draw, so these counts are final.
+            val submitted = videoSubmitted
+            val firstPtsUs = firstVideoPtsUs
+            val lastPtsUs = lastVideoPtsUs
+            val subFirst1s = submittedFirst1s
+            val distinctFirst1s = distinctCamTsFirst1s
+            val maxGapFirst1s = maxDistinctGapMsFirst1s
+            val skippedBacklog = videoSkippedBacklog
+            // Signal both EOS concurrently, non-blocking (§A6): audio
+            // requestStop unblocks a parked read; video EOS starts
+            // its drain-to-EOS-flag loop. The GL thread never blocks
+            // on drain — teardown runs on its own executor. Each
+            // signal is guarded for the same reason as the final
+            // submits above: a throw must not skip teardown or
+            // done(path); the teardown deadline + force-release
+            // still bounds a drain that never got its signal.
+            try { aenc?.requestStop() } catch (t: Throwable) {
+                Log.e(TAG, "audio requestStop failed; " +
+                    "continuing to teardown", t)
+            }
+            try { venc?.signalEndOfStream() } catch (t: Throwable) {
+                Log.e(TAG, "video signalEndOfStream failed; " +
+                    "continuing to teardown", t)
+            }
+            val doneFired = AtomicBoolean(false)
+            teardownExecutor.execute {
+                try {
+                    // Common 2 s deadline from the stop signal for
+                    // BOTH drain latches (parallel waits: each await
+                    // gets only the remaining time).
+                    val deadlineNanos =
+                        System.nanoTime() + 2_000_000_000L
+                    fun awaitLatch(latch: CountDownLatch?): Boolean {
+                        if (latch == null) return true
+                        val remainingMs =
+                            (deadlineNanos - System.nanoTime()) / 1_000_000L
+                        if (remainingMs <= 0) return latch.count == 0L
+                        return try {
+                            latch.await(remainingMs, TimeUnit.MILLISECONDS)
+                        } catch (_: InterruptedException) {
+                            latch.count == 0L
+                        }
+                    }
+                    val audioDone = awaitLatch(aenc?.doneLatch)
+                    val videoDone = awaitLatch(venc?.doneLatch)
+                    val audioDrainTimeout = !audioDone
+                    val videoDrainTimeout = !videoDone
+                    if (!audioDone || !videoDone) {
+                        Log.e(TAG, "teardown drain deadline: " +
+                            "audioDone=$audioDone videoDone=$videoDone " +
+                            "videoSubmitted=$submitted " +
+                            "videoWritten=${mux?.writtenVideo} " +
+                            "muxerDroppedVideo=${mux?.droppedVideo} " +
+                            "muxerDroppedAudio=${mux?.droppedAudio}")
+                    }
+                    // Muxer stop only after both latches or deadline
+                    // expiry; encoders released after muxer stop
+                    // (force-release on timeout is this same release,
+                    // cross-thread, which unblocks a wedged dequeue).
+                    mux?.stopAndRelease()
+                    venc?.release()
+                    aenc?.release()
+                    // Per-take evidence lines (issue #302 §A1/§A3),
+                    // logged after drain so every field is final.
+                    Log.i(TAG, "VIDEO-START firstSubmitPtsUs=$firstPtsUs " +
+                        "submittedFirst1s=$subFirst1s " +
+                        "distinctCamTsFirst1s=$distinctFirst1s " +
+                        "maxDistinctGapMsFirst1s=$maxGapFirst1s " +
+                        "writtenFirst1s=${mux?.writtenVideoFirst1s ?: 0} " +
+                        "muxerDroppedVideo=${mux?.droppedVideo ?: 0} " +
+                        "muxerDroppedAudio=${mux?.droppedAudio ?: 0}")
+                    if (aenc != null) {
+                        Log.i(TAG, "AUDIO-SYNC epochNanos=${aenc.epochNanos} " +
+                            "prepareStartNanos=${aenc.prepareStartNanos} " +
+                            "startRecordingReturnNanos=${aenc.startRecordingReturnNanos} " +
+                            "firstReadReturnNanos=${aenc.firstReadReturnNanos} " +
+                            "audioFlowingWaitMs=${aenc.audioFlowingWaitMs} " +
+                            "audioLateStart=${aenc.audioLateStart} " +
+                            "sampleRate=${aenc.sampleRate} " +
+                            "readSizeBytes=${aenc.readSizeBytes} " +
+                            "discardedFramesPreEpoch=${aenc.discardedFramesPreEpoch} " +
+                            "retainedFrames=${aenc.retainedFrames} " +
+                            "totalFramesRead=${aenc.totalFramesRead} " +
+                            "framesInFirstRetainedRead=${aenc.framesInFirstRetainedRead} " +
+                            "firstRetainedPtsUs=${aenc.firstRetainedPtsUs} " +
+                            "lastReadReturnNanos=${aenc.lastReadReturnNanos} " +
+                            "stopCallNanos=${aenc.stopCallNanos} " +
+                            "anchorFramePosition=${aenc.anchorFramePosition} " +
+                            "anchorNanos=${aenc.anchorNanos} " +
+                            "anchorFrame0DeltaMs=${aenc.anchorFrame0DeltaMs} " +
+                            "videoSubmitted=$submitted " +
+                            "videoWritten=${mux?.writtenVideo ?: 0} " +
+                            "firstVideoPtsUs=$firstPtsUs " +
+                            "lastVideoPtsUs=$lastPtsUs " +
+                            "muxerDroppedVideo=${mux?.droppedVideo ?: 0} " +
+                            "muxerDroppedAudio=${mux?.droppedAudio ?: 0} " +
+                            "clampCount=${aenc.clampCount} " +
+                            "inputBufferDropped=${aenc.inputBufferDropped} " +
+                            "videoSkippedBacklog=$skippedBacklog " +
+                            "audioDrainTimeout=$audioDrainTimeout " +
+                            "videoDrainTimeout=$videoDrainTimeout")
+                    }
+                    // EGL encoder surface is GL-context-owned: post
+                    // its release back to the GL handler, no waiting.
+                    if (encSurface != null) {
+                        handler.post {
+                            try { egl.releaseSurface(encSurface) }
+                            catch (_: Throwable) {}
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "teardown failed; still completing stop", t)
+                } finally {
+                    // done(path) exactly once, always (§A6): it gates
+                    // save-first, so a drain hang/timeout/exception
+                    // must never skip the save.
+                    if (doneFired.compareAndSet(false, true)) {
+                        done(path)
+                    }
+                }
+            }
         }
     }
 
@@ -398,25 +594,77 @@ class RenderThread(
             }
         }
 
-        if (recording) {
-            encoderSurface?.let { surface ->
-                egl.makeCurrent(surface)
-                compositor.blit(width, height)
-                // Video + audio must share ONE clock/epoch or the muxer emits a
-                // bogus duration and the tracks drift. AudioEncoder is based on
-                // System.nanoTime()-startNanos, so the video frame uses the same
-                // (the camera SurfaceTexture clock is a different base on some
-                // devices — e.g. ~38h offset on Pixel 8).
-                val ptsNanos = System.nanoTime() - startNanos
-                lastVideoPtsNs = ptsNanos
-                egl.setPresentationTime(surface, ptsNanos)
-                egl.swapBuffers(surface)
-                if (encoderFrameCount == 0L) {
-                    // Proof line for the first-frame freeze: this PTS
-                    // must be ~0-50 ms, not ~500-1000 ms.
-                    Log.i(TAG, "first ENCODER frame written ptsMs=${ptsNanos / 1_000_000}")
+        if (recording) submitEncoderFrame(force = false)
+        egl.makeCurrent(bootstrapSurface!!)
+    }
+
+    /**
+     * Blit the current composite to the encoder surface and stamp it
+     * (GL thread only). [force] submits regardless of backlog pacing:
+     * the first frame at the epoch and the final frame at stop, so
+     * the video track spans the whole take.
+     */
+    private fun submitEncoderFrame(force: Boolean, ptsOffsetUs: Long = 0L) {
+        val surface = encoderSurface ?: return
+        val ptsNanos = System.nanoTime() - startNanos + ptsOffsetUs * 1000L
+        val ptsUs = ptsNanos / 1000
+        // Encoder backlog pacing (issue #302): if submitted frames
+        // run more than MAX_ENCODER_BACKLOG ahead of encoder output
+        // consumption, skip this submit (preview still draws). An
+        // unbounded input-surface queue drops tail frames inside
+        // the codec — smoke run 52895041502 submitted 133, wrote
+        // 124, last submitted PTS 27.13 s vs file video end
+        // 25.50 s. Pacing alone starved submits into 0.53-0.75 s
+        // PTS gaps during encoder warmup/stalls (runs 52897801596,
+        // 52903151435), so a submit is forced at least every
+        // MAX_SUBMIT_GAP_US: cadence stays bounded, backlog grows
+        // by at most a frame or two per stall. Skipped frames are
+        // counted, never submitted, so submitted==written stays
+        // measurable by the gate.
+        val backlog = videoSubmitted - (muxer?.consumedVideo ?: 0L)
+        val gapUs = if (lastVideoPtsUs >= 0) ptsUs - lastVideoPtsUs else 0L
+        if (!force && backlog > MAX_ENCODER_BACKLOG &&
+            gapUs < MAX_SUBMIT_GAP_US
+        ) {
+            videoSkippedBacklog++
+            return
+        }
+        egl.makeCurrent(surface)
+        compositor.blit(width, height)
+        // Video + audio must share ONE clock/epoch or the muxer emits a
+        // bogus duration and the tracks drift. Audio PTS is frame-count
+        // from the same epoch, so the video frame uses it too (the
+        // camera SurfaceTexture clock is a different base on some
+        // devices — e.g. ~38h offset on Pixel 8).
+        egl.setPresentationTime(surface, ptsNanos)
+        egl.swapBuffers(surface)
+        if (encoderFrameCount == 0L) {
+            // Proof line for the first-frame freeze: this PTS
+            // must be ~0-50 ms, not ~500-1000 ms.
+            Log.i(TAG, "first ENCODER frame written ptsMs=${ptsNanos / 1_000_000}")
+        }
+        encoderFrameCount++
+        // Per-take VIDEO-START evidence (issue #302 §A3): distinct
+        // back-camera timestamps in the first second prove new
+        // visual content reached the encoder — PTS cadence alone
+        // passes on a frozen camera image because the GL loop
+        // re-submits.
+        videoSubmitted++
+        if (firstVideoPtsUs < 0) firstVideoPtsUs = ptsUs
+        lastVideoPtsUs = ptsUs
+        if (ptsUs <= 1_000_000L) {
+            submittedFirst1s++
+            val camTs = backSt.timestamp
+            if (camTs != lastDistinctCamTs) {
+                distinctCamTsFirst1s++
+                if (lastDistinctSubmitPtsUs >= 0) {
+                    val gapMs = (ptsUs - lastDistinctSubmitPtsUs) / 1000
+                    if (gapMs > maxDistinctGapMsFirst1s) {
+                        maxDistinctGapMsFirst1s = gapMs
+                    }
                 }
-                encoderFrameCount++
+                lastDistinctCamTs = camTs
+                lastDistinctSubmitPtsUs = ptsUs
             }
         }
         egl.makeCurrent(bootstrapSurface!!)
@@ -469,5 +717,7 @@ class RenderThread(
     companion object {
         private const val MSG_DRAW = 1
         private const val TAG = "DualCam"
+        private const val MAX_ENCODER_BACKLOG = 2L
+        private const val MAX_SUBMIT_GAP_US = 400_000L
     }
 }

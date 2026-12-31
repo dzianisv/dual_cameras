@@ -3,60 +3,45 @@ package com.romanslack.dual_cameras_android.pipeline
 import android.Manifest
 import android.media.AudioFormat
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaRecorder
+import android.os.Build
 import android.util.Log
 import androidx.annotation.RequiresPermission
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToLong
 
 /**
  * Mic capture ([AudioRecord]) -> AAC ([MediaCodec]) on its own thread.
  *
- * The crux is A/V sync (ARCHITECTURE.md §5): the video track is
- * stamped from System.nanoTime() minus the shared startNanos epoch,
- * so the audio PTS are built on System.nanoTime() too — NOT on
- * AudioRecord.getTimestamp. Issue #302 killed the timestamp-based
- * schemes one by one on the emulator smoke rig:
- *  - anchor latched lazily at the first computePtsUs (pre-#302):
- *    the whole track shifted by the first-read delay (+1.87 s at
- *    the head, +2.54 s at the tail, run 52879972726);
- *  - anchor latched in begin(): head fixed (+0.45 s), but the HAL's
- *    sample clock runs ~3.7% fast against the wall clock there
- *    (24.43 s of samples inside a 23.56 s take), so frame-counting
- *    still stretched the track +1.32 s past the video (run
- *    52886629082);
- *  - re-anchoring every chunk through getTimestamp's
- *    (framePosition, nanoTime): no better (+0.82 / +1.92 s, run
- *    52892536950) — that nanoTime is the HAL's own clock domain on
- *    the emulator, not System.nanoTime's.
- * What survives every HAL is a RATE FIT: each read() return pairs
- * the cumulative frame counter with System.nanoTime(); the
- * ns-per-frame rate is fitted through the first and latest pairs,
- * and frame 0 is anchored at the epoch itself (capture starts in
- * [begin], immediately after the epoch is taken). Read latency
- * and burst delivery cancel out of the slope; on a healthy
- * device the measured rate is the nominal one and this reduces
- * to the textbook formula. And the tail is bounded by
- * construction, not by clock quality: stop() receives a PTS
- * ceiling = the last video frame RenderThread stamped (+100 ms)
- * and drops every chunk starting past it — the file can never
- * carry seconds of audio past the final picture, which is the
- * frozen tail Den reported. PTS is clamped monotonic per track.
+ * A/V sync (ARCHITECTURE.md §5, issue #302 design §A1/§A2): capture
+ * starts in [prepare], BEFORE the shared A/V epoch, in discard mode —
+ * the read loop reads and counts frames but queues nothing to the
+ * codec. Video-encoder setup time therefore absorbs AudioRecord HAL
+ * start latency instead of becoming a permanent audio offset (the
+ * pre-#302 anchor trusted `getTimestamp` as-is and every take's first
+ * audio PTS landed 0.99–1.87 s after the epoch). [begin] receives the
+ * epoch; the straddling chunk is head-trimmed by exact frame count and
+ * audio PTS is pure frame-count position relative to the epoch. The
+ * `getTimestamp` anchor is sampled once as a logged cross-check only —
+ * it never moves PTS. If capture was not flowing by the epoch (the
+ * bounded flowing-wait in RenderThread timed out), the first retained
+ * chunk gets honest measured PTS (never shifted early) and the take is
+ * logged `audioLateStart=true` for the smoke desync gate to judge.
  *
- * Setup is split in two so the epoch can be taken AFTER the expensive
- * part: [prepare] creates/configures/starts the codec and builds the
- * [AudioRecord] (no capture yet); [begin] receives the epoch, starts
- * capture and the read loop. Taking the epoch before setup offsets
- * both tracks by the setup duration (~0.5-1 s) and the first video
- * frame sits frozen for that long in players.
+ * No negative PTS is generated. A computed PTS <= the previous one is
+ * a bug by construction: the chunk is dropped and [clampCount]
+ * increments (the old `lastPtsUs + 1` clamp compressed audio into
+ * microsecond spacing and is forbidden).
  */
 class AudioEncoder(
     private val muxer: Muxer,
-    private val sampleRate: Int = 48_000,
+    val sampleRate: Int = 48_000,
 ) {
-    // Shared A/V epoch, set by begin() before capture starts.
-    private var startNanos = 0L
     private val channelConfig = AudioFormat.CHANNEL_IN_MONO
     private val audioFormat = AudioFormat.ENCODING_PCM_16BIT
     private val minBuffer = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
@@ -70,33 +55,56 @@ class AudioEncoder(
         "audio encoder ${MediaFormat.MIMETYPE_AUDIO_AAC}") {
         MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
     }
-    private var record: AudioRecord? = null
+    @Volatile private var record: AudioRecord? = null
 
     @Volatile private var running = false
+    @Volatile private var stopRequested = false
     private var thread: Thread? = null
     private val bufferInfo = MediaCodec.BufferInfo()
+
+    /** Counted down when the audio loop exits (EOS drained or failed). */
+    val doneLatch = CountDownLatch(1)
+
+    // ---- AUDIO-SYNC evidence fields (design §A1; exact names/units) ----
+    @Volatile var epochNanos = 0L; private set
+    @Volatile var prepareStartNanos = 0L; private set
+    @Volatile var startRecordingReturnNanos = 0L; private set
+    // Return of the first read that returned >0 frames (discard-mode on
+    // the flowing path); 0 = no read ever returned (sentinel, not a time).
+    @Volatile var firstReadReturnNanos = 0L; private set
+    @Volatile var audioFlowingWaitMs = 0L; private set
+    @Volatile var audioLateStart = false; private set
+    val readSizeBytes: Int get() = readSize
+    @Volatile var discardedFramesPreEpoch = 0L; private set
+    @Volatile var retainedFrames = 0L; private set
+    @Volatile var totalFramesRead = 0L; private set
+    @Volatile var framesInFirstRetainedRead = 0L; private set
+    @Volatile var firstRetainedPtsUs = -1L; private set
+    @Volatile var lastReadReturnNanos = 0L; private set
+    @Volatile var stopCallNanos = 0L; private set
+    @Volatile var anchorFramePosition = -1L; private set
+    @Volatile var anchorNanos = 0L; private set
+    @Volatile var anchorFrame0DeltaMs = 0L; private set
+    @Volatile var clampCount = 0L; private set
+    @Volatile var inputBufferDropped = 0L; private set
+
+    private var epochDecided = false
+    private var basePtsUs = 0L
     private var lastPtsUs = -1L
 
-    // Wall-clock rate-fit state (issue #302): (cumulative frames,
-    // System.nanoTime) pairs from the first and latest read()
-    // returns; their slope is the HAL's measured ns-per-frame.
-    private var calFirstFrame = -1L
-    private var calFirstWallNs = 0L
-    private var calLastFrame = 0L
-    private var calLastWallNs = 0L
-    private var totalFramesRead = 0L
-
-    // Stop ceiling (issue #302): set by stop() before the loop
-    // winds down; chunks starting at/past it are dropped, so the
-    // audio track never extends past the last video frame.
-    @Volatile private var ptsCeilingUs = Long.MAX_VALUE
-
     /**
-     * Expensive setup half: configure/start the codec and build the
-     * [AudioRecord]. Capture does NOT start here — see [begin].
+     * Setup + capture start: configure/start the codec, build the
+     * [AudioRecord], `startRecording()`, and start the discard-mode
+     * read loop. Called BEFORE video-encoder setup so HAL start
+     * latency is absorbed pre-epoch (design §A1). The discard loop
+     * queues nothing and never drains the codec, so no AAC output
+     * format can arrive pre-epoch — the audio track is added after
+     * the first retained chunk, as before, and any pre-muxer-start
+     * drop is caught by the muxer drop counters.
      */
     @RequiresPermission(Manifest.permission.RECORD_AUDIO)
     fun prepare() {
+        prepareStartNanos = System.nanoTime()
         val format = MediaFormat.createAudioFormat(
             MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 1,
         ).apply {
@@ -112,8 +120,8 @@ class AudioEncoder(
         // surfaces as a setup exception RenderThread can clean up
         // from, instead of wedging its handler thread forever.
         // Disarmed in finally once setup completes (or fails) —
-        // mid-recording recovery stays with stop()'s cross-thread
-        // release, by design (see CodecGuards.SetupWatchdog).
+        // mid-recording recovery stays with the teardown
+        // cross-thread release, by design (see CodecGuards).
         val setupWatchdog = CodecGuards.SetupWatchdog(
             codec, "audio encoder configure/start")
         setupWatchdog.arm()
@@ -123,145 +131,323 @@ class AudioEncoder(
             codec.start()
             setupWatchdog.markProgress() // start completed
 
-            record = AudioRecord(
+            // Buffer well above the read chunk (issue #302): with
+            // readSize*2 (85 ms) the HAL buffer overran during
+            // load stalls and frames vanished silently — retained
+            // duration fell 0.317 s short of wall over a 27 s take
+            // (run 52897801596, desync gate (b) margin 0.033 s).
+            // 32 KB (~341 ms) absorbs stalls; read() still returns
+            // per readSize chunk, so start latency is unchanged.
+            val rec = AudioRecord(
                 MediaRecorder.AudioSource.CAMCORDER,
-                sampleRate, channelConfig, audioFormat, readSize * 2,
+                sampleRate, channelConfig, audioFormat,
+                maxOf(readSize * 8, 32_768),
             )
-            // Capture starts in begin(), after the caller takes the
-            // shared A/V epoch — not here, or the first audio PTS
-            // would include the remaining setup time.
+            record = rec
+            rec.startRecording()
+            startRecordingReturnNanos = System.nanoTime()
+            running = true
+            thread = Thread(::loop, "dcr-audio").apply { start() }
         } finally {
             setupWatchdog.disarm()
         }
     }
 
     /**
-     * Cheap half, called immediately after the caller takes the shared
-     * A/V epoch: latch it, start capture, start the read loop. The
-     * first chunk's PTS is then ~0, matching the first video frame.
+     * Bounded flowing-wait (design §A1): wait up to [timeoutMs] for
+     * the first discard read to return. Called on the GL handler
+     * after video setup, before the epoch is taken — worst case the
+     * preview freezes for the timeout at the record press, before
+     * the epoch, so no A/V offset is created. Returns the wait in
+     * ms (0 if capture was already flowing).
      */
-    @RequiresPermission(Manifest.permission.RECORD_AUDIO)
-    fun begin(epochNanos: Long) {
-        startNanos = epochNanos
-        record?.startRecording()
-        running = true
-        thread = Thread(::loop, "dcr-audio").apply { start() }
+    fun awaitFlowing(timeoutMs: Long): Long {
+        if (firstReadReturnNanos != 0L) return 0L
+        val start = System.nanoTime()
+        val deadline = start + timeoutMs * 1_000_000L
+        while (System.nanoTime() < deadline) {
+            if (firstReadReturnNanos != 0L || stopRequested) break
+            try {
+                Thread.sleep(2)
+            } catch (_: InterruptedException) {
+                break
+            }
+        }
+        return (System.nanoTime() - start) / 1_000_000L
+    }
+
+    /** Latch the shared A/V epoch; retained capture starts from here. */
+    fun begin(epoch: Long, flowingWaitMs: Long) {
+        audioFlowingWaitMs = flowingWaitMs
+        epochNanos = epoch
     }
 
     private fun loop() {
-        val rec = record ?: return
+        val rec = record
+        if (rec == null) {
+            doneLatch.countDown()
+            return
+        }
         val pcm = ByteArray(readSize)
-        while (running) {
-            val read = rec.read(pcm, 0, pcm.size)
-            if (read <= 0) continue
-            val ptsUs = computePtsUs(framesInRead = read / 2)
-            // Contain codec exceptions (issue #139): recovery from
-            // a wedged dequeue is stop()'s cross-thread release,
-            // which makes the blocked codec call throw here — an
-            // uncaught throw on this thread crashes the app. Log
-            // and exit the loop quietly instead; the recording
-            // ends, the app does not.
-            try {
-                // ptsUs < 0: the chunk starts past the stop ceiling
-                // (issue #302) — drop it; the track ends at the
-                // last video frame instead of running past it.
-                if (ptsUs >= 0) {
-                    queueInput(pcm, read, ptsUs, endOfStream = false)
-                    drain()
-                }
-            } catch (t: Throwable) {
-                Log.e(TAG, "audio codec failed; ending audio loop", t)
-                return
-            }
-        }
-        // Flush EOS.
         try {
-            val eosPts = computePtsUs(0)
-            queueInput(pcm, 0,
-                if (eosPts >= 0) eosPts else lastPtsUs.coerceAtLeast(0),
-                endOfStream = true)
-            drain()
-        } catch (t: Throwable) {
-            Log.e(TAG, "audio codec failed on EOS flush; ending audio loop", t)
+            while (true) {
+                val read = try {
+                    rec.read(pcm, 0, pcm.size)
+                } catch (t: Throwable) {
+                    // Force-release cross-thread (teardown deadline)
+                    // makes a parked read throw; that is the designed
+                    // unblock, not a crash.
+                    if (!stopRequested) {
+                        Log.e(TAG, "audio read failed; ending audio loop", t)
+                    }
+                    break
+                }
+                val readReturn = System.nanoTime()
+                if (read < 0) {
+                    // Error code: while running this ends the loop to
+                    // EOS (no busy-spin continue); after stop it is
+                    // the expected unblock outcome.
+                    if (!stopRequested) {
+                        Log.e(TAG, "audio read error $read; ending audio loop")
+                    }
+                    break
+                }
+                if (read > 0) {
+                    try {
+                        onChunk(rec, pcm, read, readReturn)
+                    } catch (t: Throwable) {
+                        // Contain codec exceptions (issue #139):
+                        // recovery from a wedged dequeue is the
+                        // teardown cross-thread release, which makes
+                        // the blocked codec call throw here — an
+                        // uncaught throw on this thread crashes the
+                        // app. Log and exit quietly instead.
+                        Log.e(TAG, "audio codec failed; ending audio loop", t)
+                        break
+                    }
+                }
+                if (stopRequested) break
+                if (!running) break
+            }
+            // EOS: queue end-of-stream at the final retained frame
+            // count and drain until the EOS output flag — never
+            // return early on TRY_AGAIN_LATER (design §A6).
+            try {
+                val eosPtsUs = if (firstRetainedPtsUs >= 0) {
+                    basePtsUs + retainedFrames * 1_000_000L / sampleRate
+                } else {
+                    0L
+                }
+                queueInput(pcm, 0, 0, eosPtsUs, endOfStream = true)
+                drain(endOfStream = true)
+            } catch (t: Throwable) {
+                Log.e(TAG, "audio codec failed on EOS flush; ending audio loop", t)
+            }
+        } finally {
+            doneLatch.countDown()
         }
     }
 
-    private fun computePtsUs(framesInRead: Int): Long {
-        val chunkStartFrame = totalFramesRead
-        totalFramesRead += framesInRead
-        if (calFirstFrame < 0) {
-            calFirstFrame = totalFramesRead
-            calFirstWallNs = System.nanoTime()
+    private fun onChunk(rec: AudioRecord, pcm: ByteArray, readBytes: Int, readReturn: Long) {
+        val n = readBytes / 2 // PCM16 mono: 2 bytes per frame
+        if (n <= 0) return
+        totalFramesRead += n
+        if (firstReadReturnNanos == 0L) firstReadReturnNanos = readReturn
+
+        val epoch = epochNanos
+        if (epoch == 0L) {
+            // Discard mode: capture flowing pre-epoch, queue nothing.
+            discardedFramesPreEpoch += n
+            return
         }
-        calLastFrame = totalFramesRead
-        calLastWallNs = System.nanoTime()
-        val windowNs = calLastWallNs - calFirstWallNs
-        val windowFrames = calLastFrame - calFirstFrame
-        // Rate from the fitted slope once the window is usable;
-        // nominal until then (the first chunks span < 200 ms, so
-        // the nominal-rate error there is bounded by the window).
-        val rateNsPerFrame = if (windowFrames > 0 && windowNs >= 200_000_000L) {
-            windowNs.toDouble() / windowFrames
-        } else {
-            1_000_000_000.0 / sampleRate
+        if (!epochDecided) {
+            epochDecided = true
+            // Flowing iff a discard read returned at/before the epoch.
+            audioLateStart = firstReadReturnNanos > epoch
+            sampleAnchor(rec, epoch)
         }
-        var ptsUs = (chunkStartFrame * rateNsPerFrame / 1000.0).toLong()
-        if (ptsUs >= ptsCeilingUs) return -1
-        if (ptsUs < 0) ptsUs = 0
-        if (ptsUs <= lastPtsUs) ptsUs = lastPtsUs + 1
+        if (readReturn <= epoch) {
+            discardedFramesPreEpoch += n
+            return
+        }
+
+        if (firstRetainedPtsUs < 0) {
+            framesInFirstRetainedRead = n.toLong()
+            if (!audioLateStart) {
+                // Straddling chunk: capture interval estimated as
+                // [readReturn - n/sampleRate, readReturn]; drop the
+                // pre-epoch head frames exactly (design §A2).
+                val captureStartEst = readReturn - n * 1_000_000_000L / sampleRate
+                val preEpochFrames = ((epoch - captureStartEst).toDouble() *
+                    sampleRate / 1_000_000_000.0).roundToLong()
+                    .coerceIn(0L, n.toLong())
+                discardedFramesPreEpoch += preEpochFrames
+                val retainedHere = n - preEpochFrames
+                if (retainedHere <= 0L) return // next chunk straddles again
+                retainedFrames += retainedHere
+                lastReadReturnNanos = readReturn
+                val firstFrameNanos = captureStartEst +
+                    preEpochFrames * 1_000_000_000L / sampleRate
+                basePtsUs = maxOf(0L, (firstFrameNanos - epoch) / 1000)
+                firstRetainedPtsUs = basePtsUs
+                queueChunk(pcm, (preEpochFrames * 2).toInt(),
+                    (retainedHere * 2).toInt(), basePtsUs)
+            } else {
+                // Fallback: honest measured PTS, never shifted early
+                // (design §A1). Latest capture start consistent with
+                // the first read return.
+                retainedFrames += n
+                lastReadReturnNanos = readReturn
+                basePtsUs = maxOf(0L,
+                    (readReturn - n * 1_000_000_000L / sampleRate - epoch) / 1000)
+                firstRetainedPtsUs = basePtsUs
+                queueChunk(pcm, 0, n * 2, basePtsUs)
+            }
+            return
+        }
+
+        val ptsUs = basePtsUs + retainedFrames * 1_000_000L / sampleRate
+        retainedFrames += n
+        lastReadReturnNanos = readReturn
+        queueChunk(pcm, 0, n * 2, ptsUs)
+    }
+
+    private fun sampleAnchor(rec: AudioRecord, epoch: Long) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        try {
+            val ts = AudioTimestamp()
+            if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) ==
+                AudioRecord.SUCCESS
+            ) {
+                anchorFramePosition = ts.framePosition
+                anchorNanos = ts.nanoTime
+                val frame0Nanos = ts.nanoTime -
+                    ts.framePosition * 1_000_000_000L / sampleRate
+                anchorFrame0DeltaMs = (frame0Nanos - epoch) / 1_000_000L
+            }
+        } catch (_: Throwable) {
+            // Cross-check only; a failed anchor never blocks capture.
+        }
+    }
+
+    private fun queueChunk(pcm: ByteArray, offset: Int, size: Int, ptsUs: Long) {
+        if (ptsUs <= lastPtsUs) {
+            // Bug by construction (frame-count PTS is strictly
+            // increasing): drop + count, never clamp-compress (§A2).
+            clampCount++
+            Log.e(TAG, "audio PTS $ptsUs <= last $lastPtsUs; dropping chunk")
+            return
+        }
         lastPtsUs = ptsUs
-        return ptsUs
+        queueInput(pcm, offset, size, ptsUs, endOfStream = false)
+        drain(endOfStream = false)
     }
 
-    private fun queueInput(pcm: ByteArray, size: Int, ptsUs: Long, endOfStream: Boolean) {
-        val index = codec.dequeueInputBuffer(10_000L)
-        if (index < 0) return
-        val buf = codec.getInputBuffer(index) ?: return
+    private fun queueInput(
+        pcm: ByteArray, offset: Int, size: Int, ptsUs: Long, endOfStream: Boolean,
+    ) {
+        var index = codec.dequeueInputBuffer(10_000L)
+        if (index < 0 && !endOfStream) {
+            // One retry after draining output; a chunk that still
+            // cannot queue is counted, never silently lost.
+            drain(endOfStream = false)
+            index = codec.dequeueInputBuffer(10_000L)
+        }
+        if (index < 0) {
+            inputBufferDropped++
+            Log.e(TAG, "audio input buffer unavailable; dropping chunk ptsUs=$ptsUs")
+            return
+        }
+        val buf = codec.getInputBuffer(index)
+        if (buf == null) {
+            inputBufferDropped++
+            return
+        }
         buf.clear()
-        if (size > 0) buf.put(pcm, 0, size)
+        if (size > 0) buf.put(pcm, offset, size)
         val flags = if (endOfStream) MediaCodec.BUFFER_FLAG_END_OF_STREAM else 0
         codec.queueInputBuffer(index, 0, size, ptsUs, flags)
     }
 
-    private fun drain() {
+    private fun drain(endOfStream: Boolean) {
         while (true) {
-            val index = codec.dequeueOutputBuffer(bufferInfo, 0)
+            val index = codec.dequeueOutputBuffer(
+                bufferInfo, if (endOfStream) 10_000L else 0L)
             when {
-                index == MediaCodec.INFO_TRY_AGAIN_LATER -> return
+                index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                    // EOS drain waits for the EOS flag; a wedged
+                    // codec is force-released by teardown at the
+                    // common deadline, which throws here (§A6).
+                    if (!endOfStream) return
+                }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED ->
                     muxer.addAudioTrack(codec.outputFormat)
                 index >= 0 -> {
                     val buf = codec.getOutputBuffer(index)
                     if (buf != null) muxer.writeAudio(buf, bufferInfo)
                     codec.releaseOutputBuffer(index, false)
-                    if (bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                    if (bufferInfo.flags and
+                        MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    ) {
+                        return
+                    }
                 }
             }
         }
     }
 
-    fun stop(ceilingUs: Long = Long.MAX_VALUE) {
-        // Ceiling FIRST (issue #302): chunks the loop still drains
-        // while winding down must already see it.
-        ptsCeilingUs = ceilingUs
+    /**
+     * Non-blocking stop signal (design §A6): `record.stop()` from the
+     * calling thread unblocks a `read()` parked in the HAL — setting
+     * [running] false alone does not. The loop queues any final
+     * partial chunk, then EOS, drains to the EOS flag, and counts
+     * down [doneLatch].
+     */
+    fun requestStop() {
+        if (stopCallNanos == 0L) stopCallNanos = System.nanoTime()
+        stopRequested = true
         running = false
-        thread?.join(500)
         try {
             record?.stop()
         } catch (_: Throwable) {
         }
-        record?.release()
+    }
+
+    /** Force-release codec + record cross-thread (deadline path, §A6). */
+    fun release() {
+        try {
+            record?.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            record?.release()
+        } catch (_: Throwable) {
+        }
         record = null
         try {
             codec.stop()
         } catch (_: Throwable) {
         }
         // Guarded: the setup watchdog may have force-released the
-        // codec already (issue #139), and stop() must stay safe on
-        // a partially-started encoder during RenderThread cleanup.
+        // codec already, and release() must stay safe on a
+        // partially-started encoder during RenderThread cleanup.
         try {
             codec.release()
         } catch (_: Throwable) {
+        }
+    }
+
+    /** Synchronous stop for cleanup paths (failed start, release). */
+    fun stop() {
+        requestStop()
+        try {
+            doneLatch.await(2, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+        }
+        release()
+        try {
+            thread?.join(500)
+        } catch (_: InterruptedException) {
         }
     }
 

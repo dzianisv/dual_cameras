@@ -32,7 +32,7 @@ front cam ─ SurfaceTexture B (GL_TEXTURE_EXTERNAL_OES) ─┤   [ GL THREAD ·
    eglMakeCurrent(encoderWinSurface) → draw FBO quad → eglPresentationTimeANDROID(ns) → swapBuffers ─► MediaCodec(H.264) ─┐
    eglMakeCurrent(flutterWinSurface) → draw FBO quad → swapBuffers ─► preview                                            │
                                                                                                                          ├─► MediaMuxer(mp4)
-   mic ─► AudioRecord ─► AAC MediaCodec ─────── PTS = getTimestamp(MONOTONIC) − startNs ─────────────────────────────────┘
+   mic ─► AudioRecord ─► AAC MediaCodec ─────── PTS = frame-count from epoch (capture starts pre-epoch, discard mode) ─┘
 ```
 Cameras are **texture sources only** (CameraX concurrent `Preview`×2 into *our* `SurfaceTexture`s, or Camera2 for control). We ignore `CompositionSettings` entirely.
 
@@ -94,13 +94,14 @@ The **back camera's `onFrameAvailable` is the record clock.** Front is latched l
 ## 5. A/V sync — one monotonic timebase (the part that desyncs if wrong)
 
 ### Android (we mux ourselves → this is the whole game)
-Both `SurfaceTexture.getTimestamp()` and `AudioRecord.getTimestamp(…, TIMEBASE_MONOTONIC)` report **CLOCK_MONOTONIC nanoseconds** = the same base as `System.nanoTime()`. Capture one `startNs` at record start; every PTS is `(thatClock − startNs)`.
-- **Video PTS:** `eglPresentationTimeANDROID(display, encSurface, backSurfaceTexture.getTimestamp() − startNs)` **before** `swapBuffers()`. **Units: ns for EGL, µs for MediaCodec/Muxer — convert, or you get wrong duration / silent audio.**
-- **Audio PTS:** extrapolate from the `AudioTimestamp` anchor, don't trust read-wall-clock:
-  `ptsNs = anchor.nanoTime + (chunkStartFrame − anchor.framePosition) · 1e9 / sampleRate`, then `(ptsNs − startNs)/1000` µs. Pre-API-24 fallback: `nextPts += frames·1e6/sampleRate` accumulator.
-- **Monotonic clamp per track:** `pts = max(pts, lastPts+1)` — extrapolation can hiccup and the muxer rejects out-of-order samples.
+**Alignment invariant (issue #302): audio and video start within 0.25 s and end within 0.35 s in the output file** — hard-gated in emulator smoke by `tools/video_defects_check.py` on raw/burned/long takes, calibrated by negative control on the pre-fix artifact (audio start offset 0.99–1.87 s, static tail 1.7–3.2 s). Design: `docs/video-defects-302-design.md`.
+- **Capture before epoch:** `AudioEncoder.prepare()` starts `AudioRecord` capture in discard mode (reads counted, nothing queued) BEFORE video-encoder setup, so HAL start latency is absorbed pre-epoch. After video setup, a bounded flowing-wait (≤300 ms, GL handler, pre-epoch) waits for the first discard read; on timeout the take proceeds on honest measured PTS (`audioLateStart=true`), never shifted early to hide a late HAL.
+- **Epoch:** one shared `startNanos` (`System.nanoTime()`, CLOCK_MONOTONIC) taken after setup + flowing-wait. **Video PTS** = `System.nanoTime() − startNanos` stamped via `eglPresentationTimeANDROID` before `swapBuffers()` (the camera `SurfaceTexture` clock is a different base on some devices). **Units: ns for EGL, µs for MediaCodec/Muxer.**
+- **Audio PTS is frame-count, not anchor:** the chunk straddling the epoch is head-trimmed by exact pre-epoch frame count; every later chunk is `retainedFrameIndex · 1e6 / sampleRate` µs. `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` is sampled once as a logged cross-check (`anchorFrame0DeltaMs` in `AUDIO-SYNC`) and never moves PTS — trusting it as-is was the #302 defect (anchor error became a permanent offset + empty `elst` edit). No negative PTS; a non-increasing computed PTS drops the chunk and increments `clampCount` (never `lastPts+1` clamp-compression).
+- **Evidence per take:** `AUDIO-SYNC` (epoch/prepare/first-read times, discarded vs retained frames with `total == discarded + retained`, first/last PTS, anchor, muxer drop counters, clamp count) and `VIDEO-START` (first submit PTS, submitted/written in first 1 s, distinct back-camera `SurfaceTexture.timestamp` count + max distinct-frame gap in first 1 s) logged at stop after drain. Missing lines fail the smoke gate — absence is not a pass. Muxer pre-start samples are buffered (16 MB cap) and flushed in PTS order at muxer start — enabled after smoke run 52895041502 proved 48 audio samples dropped pre-start (video format ~1 s late on emulator) was the head offset; drops beyond cap/after stop are counted (`muxerDroppedVideo/Audio`), gated 0. GL encoder submits are backlog-paced (skip submit when submitted runs >2 ahead of encoder output consumption — `MAX_ENCODER_BACKLOG = 2` — unless 400 ms passed since the last submit, counted `videoSkippedBacklog`; first frame at the epoch and final + duplicate-final frames at stop are forced, each guarded so a submit throw never skips teardown or the exactly-once `done(path)`): an unbounded input-surface queue drops tail frames inside the codec (same run: submitted 133, written 124, file video end 1.6 s before last submitted PTS).
+- **Map snapshots are square:** the `RepaintBoundary` wraps only the 120×120 map circle (place pill + OSM attribution are preview-only, outside the boundary); `MapRenderer` additionally draws with a square source rect so a non-square snapshot can never distort. Snapshot size is logged per take (`SNAPSHOT SIZE`, gated exactly square); the burned-frame diff-mask aspect is advisory when snapshot-square evidence exists (white tiles on a white test pattern shrink the mask to the colored-features band — aspect 1.299 on a correct fix, run 52895041502) and hard [0.95, 1.05] without it.
 
-> **Amendment (v0.5.35, issue #302):** the audio-PTS bullet above — extrapolate from the `AudioRecord.getTimestamp` anchor — is **not what ships**. On the emulator smoke rig that anchor's `nanoTime` proved to be the HAL's own clock domain, not `System.nanoTime()`'s, and the HAL sample clock ran ~3.7% off the wall clock; every anchor-based scheme shipped a shifted or stretched audio track. Shipped audio PTS is an **epoch-anchored rate fit**, and the muxer bounds audio to the written video track. The §2 diagram's audio PTS label is superseded the same way. See **§13**. The video-PTS and monotonic-clamp bullets above stand.
+> **Amendment (v0.5.35, issue #302):** the audio-PTS bullet above — extrapolate from the `AudioRecord.getTimestamp` anchor — is **not what ships**. On the emulator smoke rig that anchor's `nanoTime` proved to be the HAL's own clock domain, not `System.nanoTime()`'s, and the HAL sample clock ran ~3.7% off the wall clock; every anchor-based scheme shipped a shifted or stretched audio track. Shipped audio PTS is an **epoch-anchored rate fit**, and the muxer bounds audio to the written video track. The §2 diagram's audio PTS label is superseded the same way. See **§13**. The video-PTS and monotonic-clamp bullets above stand. (PR #305 supersedes the rate-fit/muxer-bound mechanisms — see the §13 note.)
 
 ### iOS (AVAssetWriter shares the capture clock → mostly free)
 - **Video PTS** = the **primary (back)** sample buffer's `CMSampleBufferGetPresentationTimeStamp` for the composited frame. Don't synthesize off a wall clock.
@@ -193,14 +194,17 @@ ios/Classes/  CameraSource (AVCaptureMultiCamSession, manual connections)
 1. **One `EGLContext`, one GL thread.** All `updateTexImage`/`getTransformMatrix`/draws there; camera callbacks do zero GL.
 2. **Re-query the OES transform matrix every `updateTexImage()`** — it changes per frame; caching it tears/letterboxes.
 3. **ns vs µs** — `eglPresentationTimeANDROID` is ns, `MediaCodec`/`MediaMuxer` PTS is µs. One slip = wrong duration / no audio.
-4. **One monotonic timebase** for video + audio (`SurfaceTexture.getTimestamp()` and `AudioRecord.getTimestamp(MONOTONIC)` minus one `startNs`). Never `System.currentTimeMillis`.
+4. **One monotonic timebase** for video + audio (one `startNanos` epoch; video PTS from `System.nanoTime() − startNanos`, audio PTS frame-count from the epoch — §5). Never `System.currentTimeMillis`, never trust the `getTimestamp` anchor to move audio PTS.
 5. **Surface-input encoder has no `onInputBufferAvailable`** — feed via GL `swapBuffers`, end via `signalEndOfInputStream()`.
-6. **MediaMuxer:** `addTrack` only on `INFO_OUTPUT_FORMAT_CHANGED`; `start()` only after both tracks; serialize all calls under one lock; `stop()` only after both EOS; skip `BUFFER_FLAG_CODEC_CONFIG` buffers. Else corrupt mp4.
+6. **MediaMuxer:** `addTrack` only on `INFO_OUTPUT_FORMAT_CHANGED`; `start()` only after both tracks; serialize all calls under one lock; `stop()` only after both EOS; skip `BUFFER_FLAG_CODEC_CONFIG` buffers. Else corrupt mp4. Pre-start samples are buffered (16 MB cap) and flushed in PTS order at muxer start; only beyond-cap/after-stop samples are counted as dropped (`muxerDroppedVideo/Audio`, gated 0), never silently discarded (issue #302 §A3 as amended).
 7. **iOS: fix mirroring in the shader, not the preview connection** (preview-only fixes are the classic "right in preview, wrong in file").
 8. **iOS: never retain capture sample buffers** and **never `waitUntilCompleted`** on the hot path.
 9. **iOS Flutter texture wants BGRA/IOSurface** — composite YUV→ one BGRA IOSurface that serves both writer and `copyPixelBuffer`. Non-BGRA is misread.
 10. **Flutter Android: `createSurfaceProducer()`**, call `getSurface()` fresh each draw (never cache), stop on `onSurfaceDestroyed` (backgrounding destroys it).
 11. **Concurrency is hardware-gated** (~23% Android, 720p cap; iOS A12+) — probe first, degrade gracefully, handle `ERROR_MAX_CAMERAS_IN_USE` / `isMultiCamSupported==false`.
+12. **Drain to EOS, never fixed-delay teardown (issue #302 §A6).** Record stop: GL handler only flips `recording=false`, captures encoders/muxer into locals, signals audio stop (`record.stop()` unblocks a parked `read()`; a flag alone does not) + video EOS concurrently, and posts teardown to a dedicated executor — the GL thread never blocks on drain. Teardown waits both drain latches against a common 2 s deadline, then `mux.stopAndRelease()`, then releases encoders (force-release cross-thread on timeout unblocks a wedged dequeue), posts the EGL encoder-surface release back to the GL handler, and invokes `done(path)` exactly once in a `finally` (it gates save-first; a drain hang must never skip the save). Drain loops reschedule/continue on `TRY_AGAIN_LATER` until the EOS output flag — returning on it loses tail frames. Burn drain (`CaptionBurner.drainEncoder(true)`): same loop, but `TRY_AGAIN_LATER` must NOT mark watchdog progress (progress = encoder output only, else the 30 s watchdog resets forever and the burn/job lock hangs); 5 s without encoder output during EOS drain throws so the caller falls back to the saved raw video.
+13. **Non-square snapshot into a square rect distorts (issue #302).** A `RepaintBoundary` around a Column (circle + pill + attribution) snapshots ~120×160; drawing that into the square map dest rect squashed the disc to a 315×263 ellipse and burned the preview-only pill in. Boundary wraps the circle only; renderer uses a square source rect as defense.
+14. **Monotonic-clamp compression (issue #302).** `if (pts <= lastPts) pts = lastPts + 1` compresses real audio into microsecond spacing and hides the bug that produced non-increasing PTS. Drop the chunk, count it, fail the gate instead.
 
 ---
 
@@ -215,6 +219,15 @@ Consolidated in the four research briefs that produced this doc; the load-bearin
 ## 13. As-built amendments — A/V timing, the muxer bound, map snapshot geometry (issue #302, shipped in v0.5.35)
 
 §5 and §12 record the design as locked pre-build. This section records where the shipped code deliberately departs from it, and the invariants that now bind. **Where §13 and the earlier sections disagree, §13 is what the code does.** All mechanisms below are as read from the code on `main` at the v0.5.35 tag (`c3db9aa`): `pipeline/AudioEncoder.kt`, `pipeline/Muxer.kt`, `pipeline/RenderThread.kt`, `app/storycam/MapRenderer.kt`, `example/lib/main.dart`, `example/lib/ui/map_circle.dart`, `tools/video_timing_check.py`.
+
+> **Superseded in part by PR #305 (issue #302 design implementation):**
+> §13.2–§13.4 describe v0.5.35 as shipped. PR #305 replaces the
+> rate-fit PTS, muxer audio bound, and stop ceiling with capture-
+> before-epoch audio, frame-count PTS with head-trim, buffer-and-
+> flush pre-start samples, and drain-to-EOS — see
+> `docs/video-defects-302-design.md`. Invariant 4 (circle-only
+> snapshot boundary) stands; both smoke gates
+> (`video_defects_check.py`, `video_timing_check.py`) run.
 
 ### 13.1 Invariants (binding)
 

@@ -130,6 +130,25 @@
 # instrumentation instead; issue #81 stays OPEN, gated on a phone-side
 # repro. #87 owns the root-cause fix for the missing files; this leg is
 # one of the gates that must prove it.
+# VIDEO-DEFECTS GATE (issue #302, design docs/video-defects-302-design.md):
+# tools/video_defects_check.py is HARD (no || echo) on the 6 s leg's
+# raw+burned takes (take-index 0, map aspect pair) and the long leg's
+# pulled take (take-index -1 = last AUDIO-SYNC in
+# logcat-full.txt; the 6 s take's lines may rotate out). Thresholds: audio start
+# offset + audio empty edit <= 0.25 s; container-video end and
+# |audio-video end/duration| <= 0.35 s; first video PTS <= 0.10 s;
+# >=3 frames first 1 s; max PTS gap first 3 s / last 2 s <= 0.50 s;
+# frame displayed at container_end-0.5 s; map geometry hard-gated on
+# exactly-square snapshot (width +-5%) + mask inside dest rect, mask
+# aspect advisory with snapshot evidence, hard [0.95,1.05] without;
+# AUDIO-SYNC desync gate (a)-(e) + VIDEO-START first-second content
+# gate from logcat (missing line = FAIL). Calibrated by negative
+# control on run 52879972726 artifacts: checker FAILs there with
+# audio start 1.868/1.868/1.330 s, container end 25.335/25.335/65.500 s,
+# video end 22.797/22.797/62.298 s, map aspect 1.198 — the pre-fix
+# defect numbers. Pixel-motion first/last-second gates are NOT hard
+# here (emulated pattern still gaps >= 3 s, design §A3/§A4); the
+# controlled-motion proof is the Stage 6 phone check.
 #
 # VIDEO TIMING + MAP GEOMETRY GATE (issue #302, permanent): after the
 # burn checks in the first step, tools/video_timing_check.py gates the
@@ -368,6 +387,9 @@ jobs:
             echo 'single gallery video (issue #284): exactly one gallery video for the recording, carrying the map'
             python3 tools/burn_progress_check.py || (echo 'BURN PROGRESS FAILED (issue #291): see burn-progress.log'; exit 1)
             echo 'burn progress (issue #291): the progress bar moved during the burn and the job completed'
+            python3 tools/video_defects_check.py mapburn-original.mp4 mapburn-burned.mp4 --pair mapburn-original.mp4 mapburn-burned.mp4 --take-index 0 > video-defects-6s.log 2>&1 || (cat video-defects-6s.log; echo 'VIDEO DEFECTS FAILED (issue #302, 6s raw/burned): see video-defects-6s.log'; adb logcat -d | grep -E "AUDIO-SYNC|VIDEO-START" | tail -5 || true; exit 1)
+            cat video-defects-6s.log
+            echo 'video defects (issue #302): 6s raw+burned A/V alignment, tail, map aspect, AUDIO-SYNC/VIDEO-START gates pass'
             python3 tools/video_timing_check.py || (echo 'VIDEO TIMING FAILED (issue #302): see video-timing.log'; exit 1)
             echo 'video timing (issue #302): A/V head+tail alignment and map geometry OK'
             adb shell input keyevent 3 || (sleep 2; adb shell input keyevent 3)
@@ -585,6 +607,9 @@ jobs:
             python3 tools/mapburn_check.py --timeout-secs 180 || echo 'MAPBURN CHECK (long take): non-zero exit — expected on the emulator (decoder cannot run the burn) or when no burn was queued; the hard gates are the checkpoints + longrec_check below'
             # Single-flight floor 40: run 48377901017 captured 51/52 with 80 overruns and 0 failed over 67.7 s — healthy, but the old absolute 60 demanded full-cadence captures single-flight cannot meet on the slow emulator (snapMaxMs=2358). longrec_check.py still fails a stalled tick (liveness vs the 500 ms cadence) and poor snapshot health (ratio/failed).
             python3 tools/longrec_check.py --min-duration-secs 30 --min-captured 40 --label long --pull || (echo 'LONGREC CHECK FAILED (issues #81/#87): see longrec-check-long.log'; exit 1)
+            python3 tools/video_defects_check.py longrec-take-long.mp4 --take-index -1 --logcat-file logcat-full.txt > video-defects-long.log 2>&1 || (cat video-defects-long.log; echo 'VIDEO DEFECTS FAILED (issue #302, long take): see video-defects-long.log'; grep -E "AUDIO-SYNC|VIDEO-START" logcat-full.txt | tail -5 || true; exit 1)
+            cat video-defects-long.log
+            echo 'video defects (issue #302): long take A/V alignment, tail, AUDIO-SYNC/VIDEO-START gates pass'
             echo 'LONGREC LEG DONE — 40 s take with map+captions on, app alive past 30 s, video in MediaStore and ffprobe-valid'
 
       # CAMERA-FLOW INSTRUMENTATION LEG (issue #79, Track B step 2):
@@ -680,6 +705,7 @@ jobs:
             longrec-check-*.log
             longrec-take-*.mp4
             mapburn-6s.log
+            video-defects-*.log
             ui-30s.xml
             ui-35s.xml
             ui-preset.xml

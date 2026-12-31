@@ -250,11 +250,35 @@ object CaptionBurner {
             var noInputBufferSinceMs = -1L
 
             fun drainEncoder(endOfStream: Boolean) {
+                // EOS drain contract (issue #302 §A6): loop until the
+                // EOS output flag; on TRY_AGAIN_LATER never
+                // markProgress (progress is encoder output only, or
+                // the 30 s watchdog keeps resetting and the burn/job
+                // lock hangs). 5 s without encoder output during EOS
+                // drain throws, so the caller's finally releases the
+                // job lock and falls back to the saved raw video.
+                var lastEncoderOutputMs =
+                    android.os.SystemClock.elapsedRealtime()
                 while (true) {
                     val outIndex = encoder.dequeueOutputBuffer(info, TIMEOUT_US)
                     when {
-                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER ->
-                            if (endOfStream) break else return
+                        outIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                            if (!endOfStream) return
+                            if (stalled.get()) {
+                                throw IllegalStateException(
+                                    "encoder EOS drain stalled: watchdog " +
+                                    "fired (frames=${framesBurned.get()})")
+                            }
+                            val sinceOutputMs =
+                                android.os.SystemClock.elapsedRealtime() -
+                                    lastEncoderOutputMs
+                            if (sinceOutputMs >= 5_000) {
+                                throw IllegalStateException(
+                                    "encoder EOS drain: no encoder output " +
+                                    "for ${sinceOutputMs}ms " +
+                                    "(frames=${framesBurned.get()})")
+                            }
+                        }
                         outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                             if (muxerStarted) throw IllegalStateException("format changed twice")
                             videoTrackIndex = muxer.addTrack(encoder.outputFormat)
@@ -270,6 +294,8 @@ object CaptionBurner {
                             audioSamples.samples.clear()
                         }
                         outIndex >= 0 -> {
+                            lastEncoderOutputMs =
+                                android.os.SystemClock.elapsedRealtime()
                             markProgress() // encoder output progress
                             if (!muxerStarted) throw IllegalStateException("no muxer track")
                             if (info.size > 0) {

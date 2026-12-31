@@ -436,13 +436,6 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   int _mapSnapFailed = 0;
   int _mapSnapBytes = 0;
   int _mapSnapMaxBytes = 0;
-  // Issue #302: pixel size of the take's first snapshot, reported on
-  // the STOP line as snapSize=WxH — the burn stretches the snapshot
-  // into the square design rect, so a non-square snapshot IS the
-  // squashed map circle; the smoke gate asserts squareness from this
-  // line (the PNGs themselves are deleted when the burn succeeds).
-  int _mapSnapWidth = 0;
-  int _mapSnapHeight = 0;
   int _mapCapHit = 0;
   // Issue #81 instrumentation: the 500 ms tick has no backpressure — it
   // fires whether or not the previous snapshot finished. When a tick
@@ -454,6 +447,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
   DateTime? _mapSnapInFlightStart;
   int _mapSnapMaxMs = 0;
   int _mapSnapOverruns = 0;
+  // Issue #302 §A3: first-snapshot timing vs the Dart record call
+  // (the only Dart-side reference; Dart has no native epoch signal)
+  // and the snapshot size, logged per take on the STOP line.
+  DateTime? _mapRecordCallAt;
+  int _mapFirstSnapStartMs = -1;
+  int _mapFirstSnapDurMs = -1;
+  int _mapSnapWidth = 0;
+  int _mapSnapHeight = 0;
   // Track: (take-relative tMs, mapVisible, file) — one sample per snapshot
   // plus one on every map toggle (N-D: the tick skips capture when the
   // boundary is unmounted, i.e. map toggled off, but still records the
@@ -1573,12 +1574,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapFailed = 0;
     _mapSnapBytes = 0;
     _mapSnapMaxBytes = 0;
-    _mapSnapWidth = 0;
-    _mapSnapHeight = 0;
     _mapCapHit = 0;
     _mapSnapInFlightStart = null;
     _mapSnapMaxMs = 0;
     _mapSnapOverruns = 0;
+    _mapFirstSnapStartMs = -1;
+    _mapFirstSnapDurMs = -1;
+    _mapSnapWidth = 0;
+    _mapSnapHeight = 0;
     _mapTrack.clear();
     try {
       final cache = await getTemporaryDirectory();
@@ -1705,14 +1708,27 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       return;
     }
     _mapSnapAttempted++;
+    final snapStart = DateTime.now();
     try {
       final image = await boundary.toImage(pixelRatio: _mapPixelRatio);
       if (_mapSnapWidth == 0) {
+        // Snapshot size logged once per take (issue #302): must be
+        // square — the boundary wraps the circle only.
         _mapSnapWidth = image.width;
         _mapSnapHeight = image.height;
+        debugPrint('[MAPBURN] SNAPSHOT SIZE takeId=$takeId '
+            'width=${image.width} height=${image.height}');
       }
       final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       image.dispose();
+      if (_mapFirstSnapStartMs < 0) {
+        final recordCall = _mapRecordCallAt;
+        _mapFirstSnapStartMs = recordCall == null
+            ? tMs
+            : snapStart.difference(recordCall).inMilliseconds;
+        _mapFirstSnapDurMs =
+            DateTime.now().difference(snapStart).inMilliseconds;
+      }
       if (byteData == null) {
         _mapSnapFailed++;
         return;
@@ -1800,8 +1816,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     final capHit = _mapCapHit;
     final snapMaxMs = _mapSnapMaxMs;
     final overruns = _mapSnapOverruns;
-    final snapW = _mapSnapWidth;
-    final snapH = _mapSnapHeight;
+    final firstSnapStartMs = _mapFirstSnapStartMs;
+    final firstSnapDurMs = _mapFirstSnapDurMs;
+    final snapWidth = _mapSnapWidth;
+    final snapHeight = _mapSnapHeight;
     // Re-read the frames dir: a snapshot may have written its file but
     // not yet run its bookkeeping continuation (captured++ + track add)
     // when stop finalizes — the file on disk is the ground truth, and
@@ -1862,12 +1880,14 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
     _mapSnapFailed = 0;
     _mapSnapBytes = 0;
     _mapSnapMaxBytes = 0;
-    _mapSnapWidth = 0;
-    _mapSnapHeight = 0;
     _mapCapHit = 0;
     _mapSnapInFlightStart = null;
     _mapSnapMaxMs = 0;
     _mapSnapOverruns = 0;
+    _mapFirstSnapStartMs = -1;
+    _mapFirstSnapDurMs = -1;
+    _mapSnapWidth = 0;
+    _mapSnapHeight = 0;
     _mapTrack.clear();
     if (takeId == null || dir == null) return null;
     // snapMaxMs/snapOverruns go AFTER dir: tools/mapburn_check.py's
@@ -1878,7 +1898,10 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
         'failed=$failed bytes=$bytes capHit=$capHit '
         'trackSamples=${track.length} dir=${dir.path} '
         'snapMaxMs=$snapMaxMs snapOverruns=$overruns '
-        'snapSize=${snapW}x$snapH');
+        'firstSnapStartMs=$firstSnapStartMs '
+        'firstSnapDurMs=$firstSnapDurMs '
+        'snapWidth=$snapWidth snapHeight=$snapHeight '
+        'snapSize=${snapWidth}x$snapHeight');
     if (captured == 0) return null;
     return MapBurnManifest(
       framesDir: dir.path,
@@ -3517,6 +3540,7 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
       if (_controller.value.isRecording) {
         await _stop();
       } else {
+        _mapRecordCallAt = DateTime.now();
         await _cameraCommand(_controller.startRecording);
         // Issue #49: start the 2 fps map snapshot tick.
         unawaited(_mapStartCapture());
@@ -3592,12 +3616,11 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
           // slot silently — the placeholder below says the map is off
           // and offers the enable action in place (still no crash, no
           // repeated prompt).
-          // Issue #49: the 2 fps snapshot tick captures it for the
-          // burn through a RepaintBoundary (stable State key, N-H).
-          // Issue #302: that boundary wraps ONLY the circle, inside
-          // MapCircle (boundaryKey) — the place pill and attribution
-          // below the circle stay outside it, so the snapshot is
-          // square and the burned circle stays round.
+          // Issue #49: the 2 fps snapshot tick captures the circle
+          // for the burn. Issue #302: the RepaintBoundary (stable
+          // State key, N-H) wraps ONLY the circle inside MapCircle —
+          // wrapping the whole Column made snapshots non-square and
+          // squashed the burned disc.
           // Location chip (issue #294): always on the record screen,
           // under the title — the state (on / off / turn on location)
           // and the enable action in one visible place.
@@ -3619,9 +3642,6 @@ class _DemoScreenState extends State<DemoScreen> with WidgetsBindingObserver {
                   // No tile fetches under `flutter test` (hermetic; the
                   // disc + dot + N arrow still render).
                   showTiles: Platform.environment['FLUTTER_TEST'] != 'true',
-                  // Issue #302: the snapshot boundary sits on the
-                  // circle inside MapCircle, not around the whole
-                  // column — see MapCircle.boundaryKey.
                   boundaryKey: _mapBoundaryKey,
                 )
               : _settings.mapVisible

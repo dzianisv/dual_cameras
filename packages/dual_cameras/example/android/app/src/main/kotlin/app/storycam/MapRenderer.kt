@@ -16,7 +16,9 @@ import kotlin.math.roundToInt
  * (issue #49, design §1 + §5).
  *
  * Snapshots are the complete render: each 2 fps RepaintBoundary snapshot
- * of MapCircle already contains the rotated tiles, the placed N badge, the
+ * of the MapCircle circle only (place pill + OSM attribution are
+ * preview-only and outside the boundary, issue #302) already contains
+ * the rotated tiles, the placed N badge, the
  * centered dot and the circular clip — so [draw]
  * paints the snapshot as-is and never rotates anything. The track's only
  * roles are gating mapVisible (draw nothing from the time the map was
@@ -103,8 +105,14 @@ object MapRenderer {
             return
         }
         val padding = (w * 16 / 412.0).roundToInt()
+        // Square source rect (top square of the bitmap) as defense
+        // in depth (issue #302): snapshots are the 120x120 circle
+        // only, but a future non-square snapshot must never distort
+        // into the square dest rect — that squash (315x263 ellipse,
+        // place pill burned in) was the #302 map-ratio defect.
+        val side = minOf(bitmap.width, bitmap.height)
         canvas.drawBitmap(
-            bitmap, null,
+            bitmap, Rect(0, 0, side, side),
             Rect(padding, padding, padding + d, padding + d),
             null,
         )
